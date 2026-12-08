@@ -14,6 +14,9 @@ function setup(max = 8) {
   const root = mkdtempSync(join(tmpdir(), 'arctri-svc-'));
   const dir = join(root, 'proj');
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  // merge commits need an identity; CI runners (Windows) cannot guess one
+  git(dir, 'config', 'user.name', 't');
+  git(dir, 'config', 'user.email', 't@t');
   commitFile(dir, 'a.txt', '1\n');
   const cwd: EnvPath = { env: 'local', path: dir as never };
   let n = 0;
