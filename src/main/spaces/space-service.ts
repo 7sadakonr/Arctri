@@ -16,12 +16,12 @@ const envPathOf = (env: EnvironmentRef, path: string): EnvPath =>
 /** The folder as the disk names it (a symlinked /var and /private/var are one place); WSL paths are left alone. */
 const real = (p: EnvPath): string => {
   if (p.env === 'wsl') return p.path;
-  // the nearest folder that exists is resolved; what is below it (a path not made yet) is kept as written
+  // the nearest folder that exists is resolved (natively, so a Windows 8.3 name like RUNNER~1 becomes the long name git reports); what is below it (a path not made yet) is kept as written
   let rest = '';
   let cur: string = p.path;
   for (let i = 0; i < 64; i++) {
     try {
-      return rest ? join(realpathSync(cur), rest) : realpathSync(cur);
+      return rest ? join(realpathSync.native(cur), rest) : realpathSync.native(cur);
     } catch {
       const up = dirname(cur);
       if (up === cur) break;
