@@ -5,6 +5,8 @@ import type { ShellPhase } from '../types/session';
 export interface PendingCommand {
   commandId?: number;
   text: string;
+  /** The command with aliases filled in, when the shell sent it. May hold secrets from an alias: never shown or saved. */
+  expanded?: string;
   startedAt?: number;
 }
 
@@ -76,7 +78,7 @@ export class ShellStateMachine {
           return { kind: 'none' };
         }
         if (this.phase === 'executing') return { kind: 'anomaly', reason: 'cmd while executing' };
-        this.pending = { commandId: ev.commandId, text: ev.text };
+        this.pending = { commandId: ev.commandId, text: ev.text, ...(ev.expanded ? { expanded: ev.expanded } : {}) };
         return { kind: 'none' };
       case 'executed': {
         if (this.phase === 'executing' && this.running && this.pending) {
@@ -106,6 +108,18 @@ export class ShellStateMachine {
         return ev.exitCode === undefined ? base : { ...base, exitCode: ev.exitCode };
       }
     }
+  }
+
+  /**
+   * Picks up where an earlier run of the app left the shell (a terminal that kept running while the app was closed). A command that
+   * was executing is taken as still executing, so its end is read like any other; its text is not known any more.
+   */
+  resume(phase: ShellPhase, now: number, command = ''): void {
+    if (phase === 'unknown') return;
+    this.helloSeen = true;
+    this.blocksCapable = true;
+    this.phase = phase;
+    if (phase === 'executing') this.running = { text: command, startedAt: now };
   }
 
   /** PTY exited. A running command is reported as interrupted by the caller. */

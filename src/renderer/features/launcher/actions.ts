@@ -5,8 +5,10 @@ import { tNow } from '@/lib/i18n';
 import { useSessions } from '@/stores/sessions';
 import { useUi } from '@/stores/ui';
 import { disposeHost } from '../terminal/xterm-host';
+import type { Space } from '@shared/types/space';
+import { activeSpaceCwd, claimSession, revealSession, spaceForOpening } from '@/stores/space-layouts';
 import { useBlocks } from '@/stores/blocks';
-import { projectName, pushRecent, removeRecent, toRecent } from '../welcome/recent';
+import { projectName, pushRecent, removeRecent, toRecent, isHomeFolder } from '../welcome/recent';
 import { confirmPreWork } from './preWork';
 import { recoverHint } from './recover';
 import { confirmDiscard, dirtyTabsOf } from '../layout/actions';
@@ -62,20 +64,26 @@ function errText(e: unknown): string {
 
 export async function openShell(
   profile: ShellProfile | undefined,
-  opts: { cwd?: EnvPath; title?: string; onFolderMissing?: () => void } = {}
+  opts: { cwd?: EnvPath; title?: string; onFolderMissing?: () => void; /** The workspace the tab belongs to (needed when two workspaces share a folder). */ space?: Space } = {}
 ): Promise<SessionInfo | undefined> {
   if (!profile) return undefined;
   useSessions.getState().addPending(1);
   try {
+    // a tab without a folder starts in the Space in front
+    const cwd = opts.cwd ?? activeSpaceCwd(profile.env);
+    const space = opts.space ?? (await spaceForOpening(cwd));
     const info = await api.sessions.create({
       profileId: profile.id,
       kind: 'shell',
       ...INITIAL,
       presentation: 'blocks',
-      ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(space ? { spaceId: space.id } : {}),
       ...(opts.title ? { title: opts.title } : {})
     });
+    claimSession(info.id, space);
     useSessions.getState().upsert(info, true);
+    revealSession(info.id, space);
     if (info.launchNote === 'cwd-unmapped') useUi.getState().toast(tNow('session.cwdFallback'));
     return info;
   } catch (e) {
@@ -106,21 +114,27 @@ export async function openAgent(
   profileId: string,
   displayName: string,
   options: AgentLaunchOptions = {},
-  cwd?: EnvPath
+  cwd?: EnvPath,
+  /** Bringing back an agent that was already working there (after a restart): nothing to check or ask. */
+  restoring = false
 ): Promise<SessionInfo | undefined> {
   // Arctri's own buttons look at the repository first (a typed `claude` is never intercepted); the user decides
-  if (cwd && !(await confirmPreWork(cwd))) return undefined;
+  if (cwd && !restoring && !(await confirmPreWork(cwd))) return undefined;
   useSessions.getState().addPending(1);
   try {
+    const space = await spaceForOpening(cwd);
     const info = await api.sessions.create({
       profileId,
       kind: 'agent',
       ...INITIAL,
       agent: { adapterId, options },
-      ...(cwd ? { cwd } : {})
+      ...(cwd ? { cwd } : {}),
+      ...(space ? { spaceId: space.id } : {})
     });
     agentLaunches.set(info.id, { adapterId, profileId, displayName, options });
+    claimSession(info.id, space);
     useSessions.getState().upsert(info, true);
+    revealSession(info.id, space);
     return info;
   } catch (e) {
     useUi.getState().toast(withHint(tNow('agent.launchFailed', { agent: displayName, reason: errText(e) }), errText(e)), 'error');
@@ -192,7 +206,7 @@ export async function openShellHere(info: SessionInfo): Promise<void> {
 }
 
 /** The profile to use for a folder: a WSL folder gets a shell of its own distribution, anything else the default. */
-async function profileForFolder(folder: EnvPath): Promise<ShellProfile | undefined> {
+export async function profileForFolder(folder: EnvPath): Promise<ShellProfile | undefined> {
   if (folder.env !== 'wsl') return resolveDefaultProfile();
   const mineIn = (list: ShellProfile[]) =>
     list.filter((p) => p.env.kind === 'wsl' && p.env.distro.toLowerCase() === folder.distro.toLowerCase());
@@ -209,7 +223,9 @@ async function profileForFolder(folder: EnvPath): Promise<ShellProfile | undefin
   return mineIn(profiles)[0] ?? profiles.find((p) => p.env.kind === 'wsl') ?? (await resolveDefaultProfile());
 }
 
-async function rememberProject(folder: EnvPath): Promise<void> {
+/** Puts a folder on top of the recent projects (a home folder says nothing about a project, so it is left out). */
+export async function rememberProject(folder: EnvPath): Promise<void> {
+  if (isHomeFolder(folder.path)) return;
   const next = pushRecent(useUi.getState().prefs.recentProjects, toRecent(folder));
   try {
     useUi.getState().setPrefs(await api.prefs.set({ recentProjects: next }));
@@ -219,7 +235,7 @@ async function rememberProject(folder: EnvPath): Promise<void> {
 }
 
 /** A folder that is gone is taken off the recent projects, so it is not offered again. */
-async function forgetProject(folder: EnvPath): Promise<void> {
+export async function forgetProject(folder: EnvPath): Promise<void> {
   const next = removeRecent(useUi.getState().prefs.recentProjects, toRecent(folder));
   try {
     useUi.getState().setPrefs(await api.prefs.set({ recentProjects: next }));
@@ -245,9 +261,13 @@ export async function pickAndOpenProject(): Promise<void> {
 export async function cloneRepository(url: string, parent: EnvPath): Promise<void> {
   const info = await openShell(await profileForFolder(parent), { cwd: parent });
   if (!info) return;
-  const command = `git clone ${url}`;
+  await submitWhenReady(info.id, `git clone ${url}`);
+}
+
+/** Runs `command` in a terminal that has just been opened, as soon as its shell is at a prompt. */
+export async function submitWhenReady(sessionId: string, command: string): Promise<void> {
   for (let i = 0; i < 40; i++) {
-    const r = await api.sessions.submit(info.id, command);
+    const r = await api.sessions.submit(sessionId, command);
     if (r.ok) return;
     await new Promise((res) => setTimeout(res, 250));
   }

@@ -52,6 +52,12 @@ describe('parseOsc', () => {
     expect(parseOsc(133, `D;aid=${N}`, N)).toEqual({ t: 'finished' });
   });
 
+  it('reads what an alias expanded to, when the shell sends it', () => {
+    const body = `${N};cmd;3;${encodeB64('claude-work')}`;
+    expect(parseOsc(6973, `${body};${encodeB64('FOO=1 claude')}`, N)).toStrictEqual({ t: 'commandLine', commandId: 3, text: 'claude-work', expanded: 'FOO=1 claude' });
+    expect(parseOsc(6973, body, N)).toStrictEqual({ t: 'commandLine', commandId: 3, text: 'claude-work' });
+  });
+
   it('decodes Thai command text and path', () => {
     const text = 'echo "สวัสดี น้ำ ผู้ใหญ่"';
     expect(parseOsc(6973, `${N};cmd;7;${encodeB64(text)}`, N)).toEqual({

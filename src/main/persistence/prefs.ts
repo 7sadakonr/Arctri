@@ -1,6 +1,7 @@
 import { defaultPrefs, prefsSchema, type Prefs } from '@shared/prefs';
 
 const AGENT_FULLSCREEN = 'agent-fullscreen-default-v2';
+const SOUND_SPLIT = 'agent-sound-split';
 
 export interface KeyValueBackend {
   get(): unknown;
@@ -11,18 +12,26 @@ export interface KeyValueBackend {
 export class PrefsStore {
   private value: Prefs;
   constructor(private readonly backend: KeyValueBackend) {
-    this.value = this.migrate(this.load());
+    const raw = backend.get();
+    this.value = this.migrate(this.load(), raw);
   }
 
   /**
    * Changes to stored values that a new default cannot reach. Each one runs once (its name is kept in `migrations`), so a user who
    * later chooses otherwise keeps their choice.
    */
-  private migrate(value: Prefs): Prefs {
-    if (value.migrations.includes(AGENT_FULLSCREEN)) return value;
-    // 0.4.2 stored `true` for everyone (and a build in between set it back to `true` once more): agents on the main screen repaint from the top on resize and on long output
-    const next: Prefs = { ...value, agentNormalBuffer: false, migrations: [...value.migrations, AGENT_FULLSCREEN] };
-    this.backend.set(next);
+  private migrate(value: Prefs, raw: unknown): Prefs {
+    let next = value;
+    if (!next.migrations.includes(AGENT_FULLSCREEN)) {
+      // 0.4.2 stored `true` for everyone (and a build in between set it back to `true` once more): agents on the main screen repaint from the top on resize and on long output
+      next = { ...next, agentNormalBuffer: false, migrations: [...next.migrations, AGENT_FULLSCREEN] };
+    }
+    if (!next.migrations.includes(SOUND_SPLIT)) {
+      // one switch became two (needs you, finished): someone who had sound off keeps both off
+      const off = (raw as { agentSound?: unknown } | undefined)?.agentSound === false;
+      next = { ...next, ...(off ? { agentSoundAttention: false, agentSoundDone: false } : {}), migrations: [...next.migrations, SOUND_SPLIT] };
+    }
+    if (next !== value) this.backend.set(next);
     return next;
   }
 

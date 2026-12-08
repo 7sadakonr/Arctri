@@ -1,5 +1,6 @@
 import { useSessions } from '@/stores/sessions';
 import { useUi } from '@/stores/ui';
+import { useSidebar } from '@/stores/sidebar-state';
 import { Sidebar } from './Sidebar';
 
 /**
@@ -7,7 +8,7 @@ import { Sidebar } from './Sidebar';
  * so what is expanded in one survives while another is in front; only the sidebar of the session in front is shown.
  */
 export function SidebarDock() {
-  const open = useUi((s) => s.prefs.sidebarOpen);
+  const { open } = useSidebar();
   const order = useSessions((s) => s.order);
   const infos = useSessions((s) => s.infos);
   const activeId = useSessions((s) => s.activeId);

@@ -1,8 +1,6 @@
-import { api } from '@/lib/api';
-import { useUi } from '@/stores/ui';
+import { setSidebar, sidebarOf } from '@/stores/sidebar-state';
 
-/** Shows or hides the sidebar (one setting for the whole window, remembered between runs). */
+/** Shows or hides the panel at the right, for the workspace in front (each one keeps its own). */
 export function toggleSidebar(): void {
-  const open = !useUi.getState().prefs.sidebarOpen;
-  void api.prefs.set({ sidebarOpen: open }).then((p) => useUi.getState().setPrefs(p), () => undefined);
+  setSidebar({ open: !sidebarOf().open });
 }

@@ -210,6 +210,17 @@ describe('SessionManager', () => {
     expect(last().runningAgent).toBeUndefined();
   });
 
+  it('sees an agent started through an alias, without keeping what the alias expands to', async () => {
+    const { m, pty, last, cmds, infos } = setup();
+    const { nonce: n } = await m.create(spec);
+    const aliased = osc(n, `6973;${n};cmd;1;${encodeB64('claude-work')};${encodeB64('TOKEN=s3cret claude')}`);
+    pty.emit(hello(n) + mark(n, 'A') + mark(n, 'B') + aliased + mark(n, 'C'));
+    expect(last().runningAgent).toMatchObject({ agentId: 'claude-code', command: 'claude-work', viaAlias: { name: 'claude-work' } });
+    pty.emit(mark(n, 'D', ';0') + mark(n, 'A') + mark(n, 'B'));
+    expect(cmds[0]).toMatchObject({ command: 'claude-work' });
+    expect(JSON.stringify([infos, cmds])).not.toContain('s3cret');
+  });
+
   it('an agent names its session with its window title; a plain shell does not', async () => {
     const { m, pty, last } = setup();
     const { nonce: n } = await m.create(spec);

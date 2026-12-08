@@ -176,6 +176,18 @@ function splitBeside(s: LayoutState, beside: string, edge: Edge, ratio: number):
   };
 }
 
+/**
+ * Puts a tab in a group of its own beside the one that holds `besideKey`, without moving the focus or changing what that group
+ * shows (a spawned agent appears next to the one that started it; the person keeps typing where they were). Falls back to a plain
+ * insert when `besideKey` is not in the grid.
+ */
+export function insertBeside(s: LayoutState, tab: TabRef, besideKey: string, edge: Edge): LayoutState {
+  const home = groupOf(s, besideKey);
+  if (!home || !s.root) return insertTab(s, tab, { activate: false });
+  const r = splitBeside({ ...s, tabs: { ...s.tabs, [tab.key]: tab } }, home.id, edge, 0.5);
+  return withGroup(r.state, { id: r.id, tabs: [tab.key], active: tab.key });
+}
+
 export interface OpenFile {
   sessionId: string;
   rel: string;

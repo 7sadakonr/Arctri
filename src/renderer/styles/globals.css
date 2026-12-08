@@ -160,10 +160,15 @@ button {
 }
 .xterm-host.has-scrollback .xterm-scrollable-element > .scrollbar.vertical {
   opacity: 1 !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
+  /* inherit, never 'visible'/'auto': the bar must still obey a hidden ancestor (background tab, idle block-mode terminal) */
+  visibility: inherit !important;
+  pointer-events: inherit !important;
   /* xterm only raises it above the screen while it is `.visible` */
   z-index: 11 !important;
+}
+/* An agent's terminal has none: the agent scrolls itself, and a bar beside it can only guess where it is. */
+.xterm-host.is-agent .xterm-scrollable-element > .scrollbar {
+  display: none;
 }
 .xterm .xterm-scrollable-element > .scrollbar > .slider {
   border-radius: 5px;
@@ -171,39 +176,6 @@ button {
 }
 .xterm .xterm-scrollable-element > .scrollbar > .slider:hover {
   background: color-mix(in srgb, var(--ad-fg, currentColor) 50%, transparent) !important;
-}
-
-/* A scroll bar for Claude Code's fullscreen screen. The agent scrolls itself and does not report where it is, so the thumb is an
-   estimate; clicking and dragging are sent to it as paging keys. It sits in the gutter, beside the text grid. */
-.agent-scroll {
-  position: absolute;
-  top: 6px;
-  bottom: 0;
-  right: var(--ad-xterm-pad-r, 0px);
-  width: 14px;
-  z-index: 11;
-  touch-action: none;
-}
-.agent-scroll-thumb {
-  position: absolute;
-  right: 3px;
-  width: 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ad-fg, currentColor) 30%, transparent);
-  opacity: 0;
-  transition: opacity 150ms ease-out, background-color 120ms, top 120ms ease-out, height 120ms ease-out;
-}
-.agent-scroll.scrolled .agent-scroll-thumb,
-.agent-scroll:hover .agent-scroll-thumb,
-.agent-scroll.dragging .agent-scroll-thumb {
-  opacity: 1;
-}
-.agent-scroll-thumb:hover,
-.agent-scroll.dragging .agent-scroll-thumb {
-  background: color-mix(in srgb, var(--ad-fg, currentColor) 50%, transparent);
-}
-.agent-scroll.dragging .agent-scroll-thumb {
-  transition: opacity 150ms ease-out, background-color 120ms;
 }
 
 /* Finished-command output: chunks use content-visibility so long blocks stay cheap. */

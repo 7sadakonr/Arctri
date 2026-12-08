@@ -4,6 +4,7 @@ import type { AgentStatus } from '@shared/types/agent-status';
 import { api } from '@/lib/api';
 import { tNow } from '@/lib/i18n';
 import { useSessions } from '@/stores/sessions';
+import { useSpaces } from '@/stores/spaces';
 import { useUi } from '@/stores/ui';
 import { playAlert } from './sound';
 
@@ -22,14 +23,20 @@ export function notifyStatus(_prev: AgentStatus | undefined, next: AgentStatus):
   if (!n || !ledger.claim(next.sessionId, n.key)) return;
   const prefs = useUi.getState().prefs;
   // the app's own sound and the system notification are separate choices
-  if (prefs.agentSound) playAlert(soundFor(n.kind), false, next.sessionId);
-  if (!prefs.agentNotifications) return;
+  const sound = soundFor(n.kind);
+  if (sound === 'done' ? prefs.agentSoundDone : prefs.agentSoundAttention) playAlert(sound, false, next.sessionId);
   const info = useSessions.getState().infos[next.sessionId];
   const name = AGENT_META[next.agentId].name;
   const title =
     n.kind === 'hint' ? `${name}: ${tNow('agent.needsAttention')}`
     : n.kind === 'error' ? `${name}: ${tNow('agent.state.error')}`
     : `${name}: ${tNow(`agent.state.${n.kind}` as 'agent.state.waiting')}`;
+  // a pop-up in the app: clicking it goes to that agent (its workspace comes to the front)
+  if (prefs.agentToast) {
+    const space = useSpaces.getState().spaces.find((s) => s.id === useSpaces.getState().sessionSpace[next.sessionId]);
+    useUi.getState().toast(space ? `${title}\n${space.name}` : title, 'attention', { onClick: () => useSessions.getState().setActive(next.sessionId) });
+  }
+  if (!prefs.agentNotifications) return;
   const body = info?.cwd?.path.split(/[\\/]/).filter(Boolean).pop() ?? '';
   void api.app.notify(next.sessionId, title, body);
 }

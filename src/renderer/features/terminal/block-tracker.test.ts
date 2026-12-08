@@ -175,4 +175,21 @@ describe('BlockTracker', () => {
     await write(hello + mark('A') + '> ' + mark('B'));
     expect(tracker.promptSnapshot()!.tailSuffix).toBeUndefined();
   });
+
+  it('a tracker that takes over a running shell makes a block for the first command, with no hello in its stream', async () => {
+    const { write, finished, started, tracker } = setup();
+    tracker.resume('editing');
+    // (the shell was at its prompt: no A or B seen by this window, only the command that follows)
+    await write(`$ echo hi\r\n` + cmd(1, 'echo hi') + mark('C') + 'hi\r\n' + mark('D', ';0'));
+    expect(started).toHaveLength(1);
+    expect(finished[0]!.command).toBe('echo hi');
+    expect(blockText(finished[0]!.output)).toBe('hi');
+  });
+
+  it('without resume the same stream is not understood (the window is waiting for a hello)', async () => {
+    const { write, started } = setup();
+    await write(`$ echo hi\r\n` + cmd(1, 'echo hi') + mark('C') + 'hi\r\n' + mark('D', ';0'));
+    expect(started).toHaveLength(0);
+  });
 });
+

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CompletionItem } from '@shared/types/completion';
 import { api } from '@/lib/api';
-import { cn } from '@/lib/cn';
 import { FOCUS_SESSION_EVENT } from '@/lib/focus';
 import { tNow, useT } from '@/lib/i18n';
 import { useBlocks } from '@/stores/blocks';
@@ -267,11 +266,12 @@ export function CommandEditor({ sessionId, focused }: { sessionId: string; focus
           <SnapshotView snapshot={head} dark={dark} grid />
         </div>
       )}
-      <div className={cn('grid items-start gap-x-2', prompt?.tailSuffix ? 'grid-cols-[auto_minmax(0,1fr)_auto]' : 'grid-cols-[auto_minmax(0,1fr)]')}>
-        <div className="min-w-0 max-w-full overflow-hidden whitespace-pre font-mono leading-[1.45]" style={fontSize}>
+      {/* wraps: a prompt that takes (nearly) the whole pane, as in a narrow split, sends the input to its own line instead of squeezing it out of sight */}
+      <div className="flex flex-wrap items-start gap-x-2">
+        <div className="min-w-0 max-w-full shrink-0 overflow-hidden whitespace-pre font-mono leading-[1.45]" style={fontSize}>
           {tail ? <SnapshotView snapshot={tail} dark={dark} grid /> : <span className="text-fg-muted">›</span>}
         </div>
-        <div className="relative min-w-0 font-mono" style={fontSize}>
+        <div className="relative min-w-[12ch] flex-[1_1_12ch] font-mono" style={fontSize}>
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words font-mono leading-[1.45]"
@@ -305,7 +305,7 @@ export function CommandEditor({ sessionId, focused }: { sessionId: string; focus
           />
         </div>
         {prompt?.tailSuffix && (
-          <div className="min-w-0 overflow-hidden whitespace-pre font-mono leading-[1.45]" style={fontSize}>
+          <div className="min-w-0 max-w-full shrink-0 overflow-hidden whitespace-pre font-mono leading-[1.45]" style={fontSize}>
             <SnapshotView snapshot={prompt.tailSuffix} dark={dark} grid />
           </div>
         )}

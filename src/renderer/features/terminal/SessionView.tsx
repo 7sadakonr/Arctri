@@ -1,3 +1,4 @@
+import { visiblePhase } from './phase';
 import { Info, Square, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionInfo } from '@shared/types/session';
@@ -32,7 +33,9 @@ export function SessionView({ info, active, focused }: { info: SessionInfo; acti
   const t = useT();
   const mountRef = useRef<HTMLDivElement>(null);
   const host = getHost(info);
-  const uiPhase = useSessions((s) => s.uiPhase[info.id] ?? 'unknown');
+  const seenPhase = useSessions((s) => s.uiPhase[info.id] ?? 'unknown');
+  // a terminal taken over after a restart has not shown its marks yet: what the main process knows stands in
+  const uiPhase = visiblePhase(seenPhase, info.phase);
   const running = useBlocks((s) => s.blocks[info.id]?.findLast((b) => b.status === 'running'));
 
   const blockMode = info.kind === 'shell' && info.presentation === 'blocks' && info.integration === 'active';
@@ -73,14 +76,7 @@ export function SessionView({ info, active, focused }: { info: SessionInfo; acti
         {blockMode && <BlockList sessionId={info.id} active={active} />}
         <div
           ref={mountRef}
-          style={
-            blockMode
-              ? ({ '--ad-xterm-pad-l': '16px', '--ad-xterm-pad-r': '16px' } as React.CSSProperties)
-              : // room on the right for the scroll indicator, so it never sits over the agent's text
-                info.kind === 'agent'
-                ? ({ '--ad-xterm-pad-r': '16px' } as React.CSSProperties)
-                : undefined
-          }
+          style={blockMode ? ({ '--ad-xterm-pad-l': '16px', '--ad-xterm-pad-r': '16px' } as React.CSSProperties) : undefined}
           // Block mode reserves the top 28px for the status bar for good, so the PTY keeps one size and a
           // full-screen program's first rows are never hidden behind the bar.
           className={cn(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectAgentCommand as d } from './detect-command';
+import { detectAgentCommand as d, detectAgentRun as run } from './detect-command';
 
 describe('detectAgentCommand', () => {
   it('recognises plain invocations on every shell', () => {
@@ -59,5 +59,39 @@ describe('detectAgentCommand', () => {
     expect(d('claude | tee out.txt', 'bash')).toBeUndefined();
     expect(d('npx cowsay hi', 'bash')).toBeUndefined();
     expect(d('', 'bash')).toBeUndefined();
+  });
+});
+
+describe('detectAgentRun (aliases)', () => {
+  // what zsh hands to preexec for `alias claude-work='CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude'`
+  const work = 'CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude';
+
+  it('finds the agent behind an alias and names the alias', () => {
+    expect(run('claude-work', work, 'zsh')).toEqual({ agentId: 'claude-code', viaAlias: { name: 'claude-work' } });
+    expect(run('claude-work --resume', `${work} --resume`, 'zsh')).toEqual({ agentId: 'claude-code', viaAlias: { name: 'claude-work' } });
+    expect(run('cx', 'codex --model gpt-5', 'bash')).toEqual({ agentId: 'codex', viaAlias: { name: 'cx' } });
+  });
+
+  it('says nothing about an alias when the agent is typed by its own name', () => {
+    expect(run('claude --resume', undefined, 'zsh')).toEqual({ agentId: 'claude-code' });
+    expect(run('claude', 'claude --verbose', 'zsh')).toEqual({ agentId: 'claude-code' });
+  });
+
+  it('keeps the one-shot rules for what the alias expands to', () => {
+    expect(run('claude-work -p hi', `${work} -p hi`, 'zsh')).toBeUndefined();
+    expect(run('claude-work --version', `${work} --version`, 'zsh')).toBeUndefined();
+    expect(run('claude-work mcp list', `${work} mcp list`, 'zsh')).toBeUndefined();
+    expect(run('claude-work', undefined, 'zsh')).toBeUndefined();
+  });
+
+  it('gives no alias name when typing it again would not repeat what ran', () => {
+    for (const [typed, expanded] of [
+      ['cd x && claude-work', `cd x && ${work}`],
+      ['FOO=1 claude-work', `FOO=1 ${work}`],
+      ['time claude-work', `time ${work}`],
+      ['./start claude-work', `claude`]
+    ] as const) {
+      expect(run(typed, expanded, 'zsh'), typed).toEqual({ agentId: 'claude-code', viaAlias: {} });
+    }
   });
 });

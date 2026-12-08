@@ -8,6 +8,8 @@ import { cn } from '@/lib/cn';
 import { isMac } from '@/lib/platform';
 import { tNow, useT } from '@/lib/i18n';
 import { useSessions } from '@/stores/sessions';
+import { setSidebar, useSidebar } from '@/stores/sidebar-state';
+import { spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
 import { useUi } from '@/stores/ui';
 import { Button } from '@/components/ui/button';
 import { focusActiveSession } from '@/lib/focus';
@@ -25,9 +27,14 @@ export function TitleBar() {
   const t = useT();
   const id = useSessions((s) => s.activeId);
   const cwd = useSessions((s) => (s.activeId ? s.infos[s.activeId]?.cwd : undefined));
-  const branch = useSessions((s) => (s.activeId ? s.infos[s.activeId]?.gitBranch : undefined));
+  const space = useSpaces((s) => s.spaces.find((x) => x.id === s.activeSpaceId));
+  const tabBranch = useSessions((s) => (s.activeId ? s.infos[s.activeId]?.gitBranch : undefined));
+  const where = useSpaces((s) => (s.activeSpaceId ? s.where[s.activeSpaceId] : undefined));
+  const label = space ? spaceLabel(space, where) : undefined;
+  const shownName = useSpaceNames().get(space?.id ?? '') ?? label?.name;
+  const branch = tabBranch ?? (label?.branch || undefined);
   const hasTabs = useSessions((s) => s.order.length > 0);
-  const filesOpen = useUi((s) => s.prefs.sidebarOpen);
+  const filesOpen = useSidebar().open;
 
   return (
     <>
@@ -48,18 +55,19 @@ export function TitleBar() {
       {!isMac && <ArctriMark size={14} className="mr-1 text-accent" />}
       {isMac ? <NativeMenu /> : <MenuBar />}
       <div className="flex min-w-0 flex-1 justify-center px-3 text-[11px] text-fg-muted">
-        {id && cwd ? (
+        {space || (id && cwd) ? (
           <Tip label={t('toolbar.copyPath')} side="bottom">
             <button
               type="button"
               data-testid="location-path"
               className="no-drag flex min-w-0 items-center gap-1.5 hover:text-fg"
-              onClick={() => void copyText(cwd.path).then(() => useUi.getState().toast(tNow('block.copied')))}
-              onDoubleClick={() => void api.app.openPath(id)}
+              onClick={() => void copyText(label?.path ?? cwd!.path).then(() => useUi.getState().toast(tNow('block.copied')))}
+              onDoubleClick={() => id && void api.app.openPath(id)}
             >
               <Folder size={12} className="shrink-0" />
+              {space && <span className="shrink-0 font-medium text-fg" data-testid="location-space">{shownName}</span>}
               <span className="truncate" dir="rtl">
-                <bdi>{cwd.path}</bdi>
+                <bdi>{label?.path ?? cwd!.path}</bdi>
               </span>
             </button>
           </Tip>
@@ -97,8 +105,7 @@ export function TitleBar() {
           title={t('sidebar.switchTo', { name: branch })}
           aria-label={t('sidebar.quickSwitch')}
           onClick={() => {
-            useUi.getState().setPrefs({ ...useUi.getState().prefs, sidebarView: 'branches', sidebarOpen: true });
-            void api.prefs.set({ sidebarView: 'branches', sidebarOpen: true });
+            setSidebar({ view: 'branches', open: true });
             requestAnimationFrame(() => window.dispatchEvent(new Event(BRANCH_QUICK_SWITCH_EVENT)));
           }}
         >

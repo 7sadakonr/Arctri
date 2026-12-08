@@ -27,6 +27,8 @@ export interface PtySpawnOptions {
   rows: number;
   /** Default is chosen by the backend (bundled conpty.dll). */
   useConptyDll?: boolean;
+  /** Names the terminal for a backend that outlives the app (the session id), so the app can find it again. */
+  tag?: string;
 }
 
 export interface PtyBackend {

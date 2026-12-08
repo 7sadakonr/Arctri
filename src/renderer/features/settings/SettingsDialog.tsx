@@ -112,6 +112,9 @@ export function SettingsDialog() {
         <Row label={t('settings.agentNormalBuffer')} hint={t('settings.agentNormalBuffer.hint')}>
           <Switch checked={prefs.agentNormalBuffer} onCheckedChange={(v) => void save({ agentNormalBuffer: v })} />
         </Row>
+        <Row label={t('settings.backgroundDaemon')} hint={t('settings.backgroundDaemon.hint')}>
+          <Switch checked={prefs.backgroundDaemon} onCheckedChange={(v) => void save({ backgroundDaemon: v })} />
+        </Row>
         <Row label={t('settings.defaultProfile')}>
           <select
             className={`${field} max-w-[220px]`}
@@ -140,10 +143,19 @@ export function SettingsDialog() {
         <Row label={t('settings.agentNotifications')}>
           <Switch checked={prefs.agentNotifications} onCheckedChange={(v) => void save({ agentNotifications: v })} />
         </Row>
-        <Row label={t('settings.agentSound')}>
+        <Row label={t('settings.agentToast')}>
+          <Switch checked={prefs.agentToast} onCheckedChange={(v) => void save({ agentToast: v })} />
+        </Row>
+        <Row label={t('settings.sound.attention')} hint={t('settings.sound.sub')}>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" disabled={!prefs.agentSound} onClick={() => playAlert('done', true)}>{t('settings.testSound')}</Button>
-            <Switch checked={prefs.agentSound} onCheckedChange={(v) => void save({ agentSound: v })} />
+            <Button variant="outline" size="sm" data-testid="play-attention" onClick={() => playAlert('attention', true)}>{t('settings.sound.play')}</Button>
+            <Switch checked={prefs.agentSoundAttention} aria-label={t('settings.sound.attention')} onCheckedChange={(v) => void save({ agentSoundAttention: v })} />
+          </div>
+        </Row>
+        <Row label={t('settings.sound.done')} hint={t('settings.sound.sub')}>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" data-testid="play-done" onClick={() => playAlert('done', true)}>{t('settings.sound.play')}</Button>
+            <Switch checked={prefs.agentSoundDone} aria-label={t('settings.sound.done')} onCheckedChange={(v) => void save({ agentSoundDone: v })} />
           </div>
         </Row>
         <Row label={t('settings.gitAutoFetch')}>

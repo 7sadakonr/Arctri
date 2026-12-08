@@ -1,10 +1,20 @@
 # Changelog
 
+## 0.5.0-beta
+
+- **Agents.** Claude Code or Codex started through a zsh or bash alias (for example one with its own account or API) now gets the agent bar and status, and comes back through the same alias after a restart.
+- **Agents.** Terminals that run an agent no longer have a scroll bar; the mouse wheel scrolls as before.
+- **Workspaces.** A column at the left lists workspaces, one per project folder; each has its own tabs, panes, right-hand panel, title bar and window title, and the same folder can be a workspace twice (Duplicate). Closing the last tab leaves the workspace with a button to open a terminal.
+- **Worktrees.** Right-click a git workspace for New worktree (asks for a branch name), Open worktree (every checkout of the repository) and Close (the files and branch stay); Delete worktree removes them. Worktrees show under their workspace, and their menu has Merge into the branch they started from: the worktree's agent commits, settles conflicts and merges, then the worktree is removed.
+- **Agents.** The column lists every running agent by state (working, blocked, done, idle, unknown). A pop-up in the app tells you when an agent needs you or finishes, and clicking it goes there. Settings has two alert sounds, each with its own Play and switch.
+- **Workspaces remember.** Each workspace's tabs, split panes and file tabs are saved as you work and come back the next time Arctri opens, every terminal in the folder it was in. If agents or commands were running, Arctri asks once before starting them again (agents continue their last conversation). A workspace you close can be brought back with Reopen Closed Workspace (the last 10 are kept).
+- **Agents start agents.** Claude Code and Codex started in Arctri can hand work to other agents over a local MCP server: in a pane beside them (read, wait, send, close) or in a git worktree of their own (merge when done).
+
 ## 0.4.3-beta
 
 - **Autocomplete.** The grey text after the caret now comes from the best earlier command (by folder, frequency and recency, not just the newest), and falls back to the best suggestion that extends what you typed, such as `cd Des` -> `cd Desktop/`.
 - **Attachments.** Clicking an attachment chip opens a preview (images) or the file in its default app; a failed removal from the agent's message now says so.
-- **Agents.** The terminal main screen option for Claude Code and Codex is now off by default, so the input box stays at the bottom and the mouse wheel scrolls inside the agent; turning it on gives the terminal scrollbar. Existing settings are migrated once.
+- **Agents.** The terminal main screen option for Claude Code and Codex is now off by default, so the input box stays at the bottom and the mouse wheel scrolls inside the agent; turning it on gives the terminal's own scrollback. Existing settings are migrated once.
 - **Toolbar.** The agent bar has a More actions menu, and double-clicking the path button opens the folder.
 
 ## 0.4.2-beta

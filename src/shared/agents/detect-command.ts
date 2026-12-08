@@ -96,3 +96,27 @@ export function detectAgentCommand(text: string, shell: ShellKind): AgentId | un
   }
   return undefined;
 }
+
+/** A word that can be typed back into a shell as it is. */
+export const isAliasName = (word: string): boolean => /^[A-Za-z0-9_.-]+$/.test(word);
+
+export interface AgentRun {
+  agentId: AgentId;
+  /** Set when the agent was reached through a shell alias. `name` is there when typing it again starts the same thing. */
+  viaAlias?: { name?: string };
+}
+
+/**
+ * Like `detectAgentCommand`, and also sees through aliases: `expanded` is the command as the shell reports it with aliases
+ * filled in. An alias may point at another account or API, so a caller must not take it for the plain agent.
+ */
+export function detectAgentRun(typed: string, expanded: string | undefined, shell: ShellKind): AgentRun | undefined {
+  const own = detectAgentCommand(typed, shell);
+  if (own) return { agentId: own };
+  const agentId = expanded ? detectAgentCommand(expanded, shell) : undefined;
+  if (!agentId) return undefined;
+  const word = typed.trim().split(/\s+/)[0]!;
+  // the first word is the alias only if it is the one command of the line and the shell replaced it
+  const named = segments(typed).length === 1 && isAliasName(word) && expanded!.trim().split(/\s+/)[0] !== word;
+  return { agentId, viaAlias: named ? { name: word } : {} };
+}

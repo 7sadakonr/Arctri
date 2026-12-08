@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { Prefs } from '@shared/prefs';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
+import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } from '@shared/types/space';
 import type { CompletionResponse } from '@shared/types/completion';
 import type { AgentEntry } from '@shared/types/agent';
 import type { Attachment } from '@shared/types/attachment';
@@ -85,6 +86,16 @@ const api = {
     onChanged: (cb: (i: SessionInfo) => void): Unsub => subscribe('session:changed', cb),
     onClosed: (cb: (id: SessionId) => void): Unsub => subscribe('session:closed', cb),
     onFocusRequested: (cb: (id: SessionId) => void): Unsub => subscribe('app:focus-session', cb)
+  },
+  workspace: {
+    /** Fire and forget: the page may be closing. */
+    save: (snapshots: Record<string, string>): void => ipcRenderer.send('workspace:save', { snapshots }),
+    load: (): Promise<Record<string, string>> => ipcRenderer.invoke('workspace:load'),
+    saveBlocks: (blocks: Record<string, string>): void => ipcRenderer.send('workspace:saveBlocks', { blocks }),
+    loadBlocks: (): Promise<Record<string, string>> => ipcRenderer.invoke('workspace:loadBlocks'),
+    close: (spaceId: string, name: string, path: import('@shared/types/env').EnvPath): Promise<void> => ipcRenderer.invoke('workspace:close', { spaceId, name, path }),
+    closed: (): Promise<Array<{ id: number; name: string; path: import('@shared/types/env').EnvPath; closedAt: number }>> => ipcRenderer.invoke('workspace:closed'),
+    reopen: (id?: number): Promise<{ id: number; name: string; path: import('@shared/types/env').EnvPath; json: string } | null> => ipcRenderer.invoke('workspace:reopen', id === undefined ? {} : { id })
   },
   prefs: {
     get: (): Promise<Prefs> => ipcRenderer.invoke('prefs:get'),
@@ -179,6 +190,34 @@ const api = {
     watch: (sessionId: SessionId, dirs: string[]): Promise<{ polling: boolean }> => ipcRenderer.invoke('fs:watch', { sessionId, dirs }),
     onChanged: (cb: (v: { id: SessionId; dirs: string[] }) => void): Unsub => subscribe('fs:changed', cb)
   },
+  screen: {
+    /** The main process wants the text an agent's terminal shows (for an agent that reads another agent). */
+    onRequest: (cb: (v: { requestId: number; sessionId: SessionId; lines: number }) => void): Unsub => subscribe('screen:request', cb),
+    reply: (requestId: number, text: string | null): Promise<void> => ipcRenderer.invoke('screen:reply', { requestId, text })
+  },
+  spaces: {
+    list: (): Promise<Space[]> => ipcRenderer.invoke('spaces:list'),
+    create: (fromSpaceId: string, branch?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:create', { fromSpaceId, ...(branch ? { branch } : {}) }),
+    checkouts: (id: string): Promise<{ ok: true; value: Array<{ path: string; branch?: string; isMain: boolean; open: boolean; spaceId?: string }> } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:checkouts', { id }),
+    openCheckout: (id: string, path: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path }),
+    ensureProject: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:ensureProject', { cwd }),
+    addWorkspace: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:addWorkspace', { cwd }),
+    duplicate: (id: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:duplicate', { id }),
+    rename: (id: string, name: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:rename', { id, name }),
+    openPr: (id: string): Promise<{ ok: true; value: string } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openPr', { id }),
+    closeProject: (id: string): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:closeProject', { id }),
+    assign: (sessionId: SessionId, spaceId: string): Promise<void> => ipcRenderer.invoke('spaces:assign', { sessionId, spaceId }),
+    diff: (id: string): Promise<{ ok: true; value: SpaceDiffSummary } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:diff', { id }),
+    diffText: (id: string): Promise<{ ok: true; value: string } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:diffText', { id }),
+    risk: (id: string): Promise<{ ok: true; value: { dirty: boolean; unmerged: number } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:risk', { id }),
+    merge: (id: string): Promise<SpaceMergeResult> => ipcRenderer.invoke('spaces:merge', { id }),
+    requestMerge: (id: string): Promise<{ ok: true; value: { opened: boolean; queued: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:requestMerge', { id }),
+    remove: (id: string, force: boolean): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:remove', { id, force }),
+    send: (id: string, message: string): Promise<{ ok: true; value: { queued: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:send', { id, message }),
+    getSettings: (spaceId: string): Promise<{ ok: true; root: string; settings: RepoSpaceSettings } | { ok: false }> => ipcRenderer.invoke('spaces:settingsGet', { spaceId }),
+    setSettings: (spaceId: string, settings: RepoSpaceSettings): Promise<{ ok: boolean }> => ipcRenderer.invoke('spaces:settingsSet', { spaceId, settings }),
+    onChanged: (cb: (spaces: Space[]) => void): Unsub => subscribe('spaces:changed', cb)
+  },
   gitSync: {
     status: (sessionId: SessionId): Promise<RepoSyncSnapshot | null> => ipcRenderer.invoke('git:syncStatus', { sessionId }),
     fetch: (sessionId: SessionId): Promise<GitSyncResult> => ipcRenderer.invoke('git:syncFetch', { sessionId }),
@@ -229,7 +268,8 @@ const api = {
     onConfirmQuit: (cb: (v: { sessionIds: SessionId[] }) => void): Unsub => subscribe('app:confirm-quit', cb),
     /** The page can show the quit prompt itself (its listener is mounted). */
     quitPromptReady: (): Promise<void> => ipcRenderer.invoke('app:quitPromptReady'),
-    quitConfirmed: (): Promise<void> => ipcRenderer.invoke('app:quitConfirmed')
+    quitConfirmed: (): Promise<void> => ipcRenderer.invoke('app:quitConfirmed'),
+    quitAll: (): Promise<void> => ipcRenderer.invoke('app:quitAll')
   }
 };
 

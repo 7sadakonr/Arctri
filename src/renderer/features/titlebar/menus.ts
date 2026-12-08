@@ -1,6 +1,7 @@
 import { useT } from '@/lib/i18n';
 import { api } from '@/lib/api';
 import { useSessions } from '@/stores/sessions';
+import { useSidebar } from '@/stores/sidebar-state';
 import { useUi } from '@/stores/ui';
 import type { Prefs } from '@shared/prefs';
 import { blockProfiles, openProject, openShell } from '../launcher/actions';
@@ -38,7 +39,7 @@ export function useMenus(): Array<{ id: string; label: string; entries: Entry[] 
   // the enabled-state of each command is read from the stores while this renders, so the menu follows these
   useSessions((s) => (s.activeId ? s.infos[s.activeId] : undefined));
   useSessions((s) => s.order.length);
-  const sidebar = useUi((s) => s.prefs.sidebarOpen);
+  const sidebar = useSidebar().open;
   const defaultId = (prefs.defaultProfile ?? windowsDefault ?? profiles[0]?.id ?? '').toLowerCase();
 
   const save = async (patch: Partial<Prefs>) => {
