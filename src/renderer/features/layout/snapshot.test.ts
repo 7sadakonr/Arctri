@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import type { SessionInfo } from '@shared/types/session';
+import { activeSessionOf, dropOnEdge, emptyLayout, fileKey, insertTab, openFile, sessionKey, type LayoutState, type TabRef } from './model';
+import { groupIds } from './tree';
+import { buildSnapshot, parseSnapshot, remapLayout, restorePlan } from './snapshot';
+
+const tab = (id: string): TabRef => ({ kind: 'session', key: sessionKey(id), sessionId: id });
+const info = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo =>
+  ({ id, title: `t-${id}`, titleSource: 'auto', profileId: 'zsh', kind: 'shell', state: 'running', cwd: { env: 'local', path: `/p/${id}` }, ...extra }) as SessionInfo;
+
+function grid(): LayoutState {
+  let s = [ 'a', 'b', 'c' ].reduce((acc, id) => insertTab(acc, tab(id)), emptyLayout());
+  s = dropOnEdge(s, sessionKey('c'), s.focused!, 'right');
+  return openFile(s, { sessionId: 'a', rel: 'src/x.ts', mode: 'file' });
+}
+
+describe('workspace snapshot', () => {
+  it('round-trips a split grid with a file tab onto new session ids', () => {
+    const layout = grid();
+    const snap = buildSnapshot(layout, [info('a'), info('b'), info('c')], { now: 7 });
+    const back = parseSnapshot(JSON.stringify(snap))!;
+    expect(back.panes.map((p) => p.cwd?.path)).toEqual(['/p/a', '/p/b', '/p/c']);
+
+    const next = remapLayout(back.layout, { a: 'A', b: 'B', c: 'C' });
+    expect(Object.keys(next.tabs).sort()).toEqual([sessionKey('A'), sessionKey('B'), sessionKey('C'), fileKey('A', 'src/x.ts')].sort());
+    expect(groupIds(next.root)).toHaveLength(groupIds(layout.root).length);
+    expect(next.tabs[fileKey('A', 'src/x.ts')]).toMatchObject({ kind: 'file', sessionId: 'A', rel: 'src/x.ts' });
+    // the same groups hold the same tabs, renamed
+    for (const g of Object.values(layout.groups)) {
+      const m = next.groups[g.id]!;
+      expect(m.tabs).toEqual(g.tabs.map((k) => k.replace(/^s:(.)$/, (_, i) => `s:${i.toUpperCase()}`).replace(/^f:a:/, 'f:A:')));
+    }
+    expect(activeSessionOf(next)).toBe(activeSessionOf(layout)!.toUpperCase());
+  });
+
+  it('a session that could not be opened takes its tabs along and the grid closes up', () => {
+    const snap = buildSnapshot(grid(), [info('a'), info('b'), info('c')]);
+    const next = remapLayout(snap.layout, { a: 'A', b: 'B', c: undefined });
+    expect(Object.keys(next.tabs)).not.toContain(sessionKey('c'));
+    expect(Object.values(next.groups).every((g) => g.tabs.length > 0)).toBe(true);
+    expect(groupIds(next.root).every((id) => next.groups[id])).toBe(true);
+  });
+
+  it('leaves out tabs of sessions that are gone or failed', () => {
+    const snap = buildSnapshot(grid(), [info('a'), info('b', { state: 'failed' })]);
+    expect(snap.panes.map((p) => p.id)).toEqual(['a']);
+    expect(Object.keys(snap.layout.tabs).sort()).toEqual([sessionKey('a'), fileKey('a', 'src/x.ts')].sort());
+  });
+
+  it('remembers an agent and what a shell was running, but nothing else about running things', () => {
+    const snap = buildSnapshot(
+      insertTab(insertTab(emptyLayout(), tab('a')), tab('b')),
+      [
+        info('a', { kind: 'agent', agentId: 'claude-code' }),
+        info('b', { runningAgent: { agentId: 'codex', startedAt: 1, command: 'codex fix it' } })
+      ],
+      { launchOf: (id) => (id === 'a' ? { adapterId: 'claude-code', displayName: 'Claude Code', options: { model: 'opus' } } : undefined) }
+    );
+    expect(snap.panes[0]).toMatchObject({ kind: 'agent', agent: { adapterId: 'claude-code', model: 'opus' } });
+    expect(snap.panes[1]).toMatchObject({ kind: 'shell', command: 'codex fix it', agent: { adapterId: 'codex' } });
+    expect(JSON.stringify(snap)).not.toContain('permissionMode');
+  });
+
+  it('ignores text that is not a snapshot', () => {
+    expect(parseSnapshot('nope')).toBeUndefined();
+    expect(parseSnapshot('{"v":2}')).toBeUndefined();
+    expect(parseSnapshot('{"v":1,"layout":{},"panes":[]}')).toBeUndefined();
+  });
+
+  const savedPane = (extra: Partial<SessionInfo>) =>
+    parseSnapshot(JSON.stringify(buildSnapshot(insertTab(emptyLayout(), tab('a')), [info('a', extra)])))!.panes[0]!;
+  const running = (command: string, viaAlias?: { name?: string }) => ({ agentId: 'claude-code' as const, startedAt: 1, command, ...(viaAlias ? { viaAlias } : {}) });
+
+  it('an agent started through an alias comes back through the same alias, never as the plain agent', () => {
+    const pane = savedPane({ runningAgent: running('claude-work --resume', { name: 'claude-work' }) });
+    expect(restorePlan(pane)).toEqual({ kind: 'shell', submit: 'claude-work --continue' });
+  });
+
+  it('a codex alias resumes the way codex does', () => {
+    const pane = savedPane({ runningAgent: { agentId: 'codex', startedAt: 1, command: 'cx', viaAlias: { name: 'cx' } } });
+    expect(restorePlan(pane)).toEqual({ kind: 'shell', submit: 'cx resume --last' });
+  });
+
+  it('an alias that cannot be typed again leaves a plain shell', () => {
+    expect(restorePlan(savedPane({ runningAgent: running('cd x && claude-work', {}) }))).toEqual({ kind: 'shell' });
+  });
+
+  it('a stored alias name that is not a plain word is never typed', () => {
+    const pane = savedPane({ runningAgent: running('x', { name: 'x; rm -rf ~' }) });
+    expect(restorePlan(pane)).toEqual({ kind: 'shell' });
+  });
+
+  it('agents typed by name or opened from the button resume as before', () => {
+    expect(restorePlan(savedPane({ runningAgent: running('claude') }))).toEqual({ kind: 'agent' });
+    expect(restorePlan(savedPane({ kind: 'agent', agentId: 'claude-code' }))).toEqual({ kind: 'agent' });
+    expect(restorePlan(savedPane({}))).toEqual({ kind: 'shell' });
+  });
+});

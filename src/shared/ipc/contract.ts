@@ -21,6 +21,8 @@ export const sessionSpecSchema = z.object({
   agent: z.object({ adapterId: z.enum(['claude-code', 'codex']), options: launchOptions }).optional(),
   presentation: z.enum(['blocks', 'classic']).optional(),
   title: z.string().max(80).optional(),
+  spaceId: z.string().min(1).max(100).optional(),
+  placement: z.object({ beside: z.string().min(1).max(100), edge: z.enum(['right', 'bottom']) }).optional(),
   cols: z.number().int().min(2).max(1000),
   rows: z.number().int().min(1).max(1000)
 });
@@ -57,6 +59,14 @@ export const requestSchemas = {
   'session:ack': z.object({ id, length: z.number().int().min(0).max(1e9) }),
   'session:list': z.undefined().or(z.null()),
   'session:saved': z.undefined().or(z.null()),
+  /** Snapshots are JSON text the page writes and reads; the main process stores them as they are. */
+  'workspace:save': z.object({ snapshots: z.record(id, z.string().max(1_000_000)) }),
+  'workspace:load': z.undefined().or(z.null()),
+  'workspace:saveBlocks': z.object({ blocks: z.record(id, z.string().max(8_000_000)) }),
+  'workspace:loadBlocks': z.undefined().or(z.null()),
+  'workspace:close': z.object({ spaceId: id, name: z.string().max(200), path: envPath }),
+  'workspace:closed': z.undefined().or(z.null()),
+  'workspace:reopen': z.object({ id: z.number().int().optional() }),
   'prefs:get': z.undefined().or(z.null()),
   'prefs:set': prefsPatchSchema,
   'history:search': z.object({ sessionId: id, prefix: z.string().max(1000), limit: z.number().int().min(1).max(500) }),
@@ -119,12 +129,42 @@ export const requestSchemas = {
   'app:notify': z.object({ sessionId: id, title: z.string().max(200), body: z.string().max(1000) }),
   'app:quitPromptReady': z.undefined().or(z.null()),
   'app:quitConfirmed': z.undefined().or(z.null()),
+  /** Quit and also stop every terminal the background process holds. */
+  'app:quitAll': z.undefined().or(z.null()),
   'app:diagnostics': z.undefined().or(z.null()),
   'app:logTail': z.undefined().or(z.null()),
   'app:openExternal': z.object({ url: z.string().max(2000) }),
   'app:openPath': z.object({ sessionId: id }),
   'update:getStatus': z.undefined().or(z.null()),
   'update:check': z.undefined().or(z.null()),
+  'spaces:list': z.undefined().or(z.null()),
+  'spaces:create': z.object({ fromSpaceId: id, branch: z.string().min(1).max(200).optional() }),
+  'spaces:checkouts': z.object({ id }),
+  'spaces:openCheckout': z.object({ id, path: z.string().min(1).max(4096) }),
+  'spaces:ensureProject': z.object({ cwd: envPath }),
+  'spaces:addWorkspace': z.object({ cwd: envPath }),
+  'spaces:duplicate': z.object({ id }),
+  'spaces:rename': z.object({ id, name: z.string().min(1).max(60) }),
+  'spaces:openPr': z.object({ id }),
+  'spaces:closeProject': z.object({ id }),
+  'spaces:assign': z.object({ sessionId: id, spaceId: id }),
+  'spaces:diff': z.object({ id }),
+  'spaces:diffText': z.object({ id }),
+  'spaces:risk': z.object({ id }),
+  'spaces:merge': z.object({ id }),
+  'spaces:requestMerge': z.object({ id }),
+  'spaces:remove': z.object({ id, force: z.boolean() }),
+  'spaces:send': z.object({ id, message: z.string().min(1).max(20_000) }),
+  'spaces:settingsGet': z.object({ spaceId: id }),
+  'spaces:settingsSet': z.object({
+    spaceId: id,
+    settings: z.object({
+      setupCommand: z.string().max(2000).optional(),
+      copyGlobs: z.array(z.string().max(500)).max(50).optional(),
+      maxAgentSpaces: z.number().int().min(1).max(32).optional()
+    })
+  }),
+  'screen:reply': z.object({ requestId: z.number().int(), text: z.string().max(400_000).nullable() }),
   'update:download': z.undefined().or(z.null()),
   'update:install': z.object({ confirmBusy: z.boolean() }),
   'update:openReleasePage': z.undefined().or(z.null()),
@@ -134,5 +174,5 @@ export const requestSchemas = {
 export type RequestChannel = keyof typeof requestSchemas;
 export type Req<C extends RequestChannel> = z.infer<(typeof requestSchemas)[C]>;
 
-export const eventChannels = ['session:changed', 'session:closed', 'session:port', 'app:menu', 'app:focus-session', 'app:confirm-quit', 'agentStatus:changed', 'git:syncChanged', 'git:repoChanged', 'update:status'] as const;
+export const eventChannels = ['session:changed', 'session:closed', 'session:port', 'app:menu', 'app:focus-session', 'app:confirm-quit', 'agentStatus:changed', 'git:syncChanged', 'git:repoChanged', 'update:status', 'spaces:changed', 'screen:request'] as const;
 export type EventChannel = (typeof eventChannels)[number];

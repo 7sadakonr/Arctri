@@ -31,7 +31,7 @@ const WSL_FORWARD = ['ARCTRI_NONCE', 'ARCTRI_BLOCKS', 'ARCTRI_SESSION', 'TERM_PR
  * Per-tab values Arctri itself puts into a shell. When Arctri is started from an Arctri tab (e.g. `npm run dev`) they arrive in
  * process.env from the outer app and would override this app's own choices, so they are never inherited.
  */
-const OWN_TAB_VARS = ['ARCTRI_NONCE', 'ARCTRI_BLOCKS', 'ARCTRI_NO_ALT_SCREEN', ...SHELL_STATUS_VARS];
+const OWN_TAB_VARS = ['ARCTRI_NONCE', 'ARCTRI_BLOCKS', 'ARCTRI_NO_ALT_SCREEN', 'ARCTRI_SPACE', 'ARCTRI_SPACE_SLOT', ...SHELL_STATUS_VARS];
 
 function baseEnv(ctx: LaunchContext, withIntegration: boolean): Record<string, string> {
   const env: Record<string, string> = {};

@@ -50,7 +50,7 @@ describe('PrefsStore', () => {
   it('records the migration on a fresh store too, with the main screen off', () => {
     const p = new PrefsStore(new MemoryBackend());
     expect(p.get().agentNormalBuffer).toBe(false);
-    expect(p.get().migrations).toEqual(['agent-fullscreen-default-v2']);
+    expect(p.get().migrations).toEqual(['agent-fullscreen-default-v2', 'agent-sound-split']);
   });
 
   it('does not let the window write the migrations list', () => {
@@ -131,5 +131,29 @@ describe('openDb backup before a migration', () => {
     openDb(file, v1).db.close();
     for (const m of [v2, v3, v4]) openDb(file, m).db.close();
     expect(readdirSync(join(file, '..')).filter((n) => n.includes('.bak-')).sort()).toEqual(['arctri.db.bak-v2', 'arctri.db.bak-v3']);
+  });
+});
+
+describe('sound prefs', () => {
+  it('has the two sounds on by default', () => {
+    const p = new PrefsStore(new MemoryBackend()).get();
+    expect([p.agentSoundAttention, p.agentSoundDone]).toEqual([true, true]);
+  });
+
+  it('keeps both off for someone who had the one switch off, once, and leaves a later choice alone', () => {
+    const b = new MemoryBackend();
+    b.set({ agentSound: false });
+    const first = new PrefsStore(b);
+    expect([first.get().agentSoundAttention, first.get().agentSoundDone]).toEqual([false, false]);
+    first.set({ agentSoundDone: true });
+    const again = new PrefsStore(b);
+    expect([again.get().agentSoundAttention, again.get().agentSoundDone]).toEqual([false, true]);
+  });
+
+  it('does not touch someone who had sound on', () => {
+    const b = new MemoryBackend();
+    b.set({ agentSound: true });
+    const p = new PrefsStore(b).get();
+    expect([p.agentSoundAttention, p.agentSoundDone]).toEqual([true, true]);
   });
 });

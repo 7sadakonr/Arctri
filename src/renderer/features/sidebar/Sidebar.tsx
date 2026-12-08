@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import type { MessageKey } from '@shared/i18n';
 import { useUi } from '@/stores/ui';
+import { setSidebar, useSidebar } from '@/stores/sidebar-state';
 import { useChanges } from '../agents/useChanges';
 import { BranchesView } from './BranchesView';
 import { ChangesView } from './ChangesView';
@@ -27,7 +28,7 @@ const VIEWS: Array<{ id: View; label: MessageKey; tip: MessageKey; Icon: Compone
 /** The panel beside the terminal, open by default: files, changes, branches and history of the tab's folder. */
 export function Sidebar({ info, active }: { info: SessionInfo; active: boolean }) {
   const t = useT();
-  const view = useUi((s) => s.prefs.sidebarView);
+  const { view } = useSidebar();
   const savedWidth = useUi((s) => s.prefs.filePanelWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const width = dragWidth ?? savedWidth;
@@ -69,7 +70,7 @@ export function Sidebar({ info, active }: { info: SessionInfo; active: boolean }
                 aria-pressed={on}
                 aria-label={t(label)}
                 data-view={id}
-                onClick={() => save({ sidebarView: id })}
+                onClick={() => setSidebar({ view: id })}
                 className={cn(
                   'relative flex items-center gap-1.5 px-2 text-[11px] font-medium outline-none',
                   on ? 'text-fg' : 'text-fg-muted hover:text-fg'
@@ -86,7 +87,7 @@ export function Sidebar({ info, active }: { info: SessionInfo; active: boolean }
           );
         })}
         <span className="flex-1" />
-        <Button variant="ghost" size="icon" aria-label={t('sidebar.close')} title={t('sidebar.close')} onClick={() => save({ sidebarOpen: false })}>
+        <Button variant="ghost" size="icon" aria-label={t('sidebar.close')} title={t('sidebar.close')} onClick={() => setSidebar({ open: false })}>
           <ChevronRight size={12} />
         </Button>
       </div>

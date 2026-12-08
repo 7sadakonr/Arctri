@@ -7,12 +7,16 @@ import { stepZoom } from '@/lib/zoom';
 import { useBlocks } from '@/stores/blocks';
 import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
+import { setSidebar } from '@/stores/sidebar-state';
+import { useSpaces } from '@/stores/spaces';
 import { useUpdate } from '@/stores/update';
 import { useUi } from '@/stores/ui';
 import { TOGGLE_RICH_EVENT } from '../features/agents/AgentBar';
 import { closeActiveTab, splitActive } from '../features/layout/actions';
 import { openSimilarTab, pickAndOpenProject, restartSession } from '../features/launcher/actions';
 import { toggleSidebar } from '../features/sidebar/toggle';
+import { newSpace, stepSpace, tabsOf, toggleRail } from '../features/spaces/actions';
+import { reopenClosedWorkspace } from '../features/spaces/restore';
 import { matchKey, type PlatformKeys } from './keys';
 
 export interface CommandCtx {
@@ -66,21 +70,25 @@ function step(dir: 1 | -1): void {
 }
 
 function showSidebar(view: 'changes' | 'branches'): void {
-  const prefs = { sidebarView: view, sidebarOpen: true } as const;
-  useUi.getState().setPrefs({ ...useUi.getState().prefs, ...prefs });
-  void api.prefs.set(prefs);
+  setSidebar({ view, open: true });
 }
 
 export const OPEN_PALETTE_EVENT = 'arctri:open-palette';
+
+/** The tabs of the workspace in front, in the order they were opened (all of them while there is no workspace). */
+function frontTabs(): string[] {
+  const space = useSpaces.getState().activeSpaceId;
+  return space ? tabsOf(space) : useSessions.getState().order;
+}
 
 const gotoTab = (n: number): Command => ({
   id: `tab.goto${n}`,
   title: 'menu.gotoTab',
   hidden: true,
   keys: { key: String(n), mod: true },
-  when: () => !!useSessions.getState().order[n - 1],
+  when: () => !!frontTabs()[n - 1],
   run: () => {
-    const id = useSessions.getState().order[n - 1];
+    const id = frontTabs()[n - 1];
     if (id) useSessions.getState().setActive(id);
   }
 });
@@ -114,7 +122,17 @@ export const COMMANDS: Command[] = [
   { id: 'pane.zoom', title: 'cmd.zoomPane', keywords: 'pane group maximize fullscreen', when: NEEDS_TAB, run: () => useLayout.getState().zoom() },
   { id: 'app.openFolder', title: 'menu.openFolder', shortcut: 'Ctrl+K Ctrl+O', keywords: 'project', run: () => void pickAndOpenProject() },
   { id: 'app.clone', title: 'menu.clone', keywords: 'git repository', run: () => useUi.getState().setCloneOpen(true) },
+  { id: 'app.quitAll', title: 'cmd.app.quitAll', keywords: 'exit stop background terminals daemon', run: () => void api.app.quitAll() },
   { id: 'app.settings', title: 'menu.settings', keywords: 'preferences options', shortcut: 'Ctrl+,', keys: { key: ',', mod: true }, run: () => useUi.getState().openSettings(true) },
+  { id: 'space.new', title: 'cmd.space.new', keywords: 'worktree branch agent parallel', shortcut: 'Ctrl+Shift+N', keys: { key: 'n', mod: true, shift: true }, run: () => void newSpace() },
+  { id: 'space.reopenClosed', title: 'cmd.space.reopenClosed', keywords: 'restore undo close workspace', run: () => void reopenClosedWorkspace() },
+  { id: 'space.toggleRail', title: 'cmd.space.toggleRail', keywords: 'spaces column agents', shortcut: 'Ctrl+Shift+B', keys: { key: 'b', mod: true, shift: true }, run: () => toggleRail() },
+  {
+    id: 'space.rename', title: 'cmd.space.rename', shortcut: 'Shift+F2', keys: { key: 'f2', shift: true }, when: () => !!useSpaces.getState().activeSpaceId,
+    run: () => useSpaces.getState().setRenaming(useSpaces.getState().activeSpaceId)
+  },
+  { id: 'space.next', title: 'cmd.space.next', shortcut: 'Ctrl+Alt+Down', keys: { key: 'arrowdown', ctrl: true, alt: true }, run: () => stepSpace(1) },
+  { id: 'space.prev', title: 'cmd.space.prev', shortcut: 'Ctrl+Alt+Up', keys: { key: 'arrowup', ctrl: true, alt: true }, run: () => stepSpace(-1) },
   { id: 'view.sidebar', title: 'menu.filesPanel', shortcut: 'Ctrl+Shift+E', keys: { key: 'e', mod: true, shift: true }, run: () => toggleSidebar() },
   { id: 'changes.open', title: 'cmd.openChanges', keywords: 'git diff modified', when: (c) => c.hasFolder, run: () => showSidebar('changes') },
   {

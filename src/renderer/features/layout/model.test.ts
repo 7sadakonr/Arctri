@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  activeSessionOf, applyDrop, closeSessionTabs, closeTab, dropOnDivider, dropOnEdge, dropOnRoot, emptyLayout, fileKey, insertTab, moveTab, openFile,
+  activeSessionOf, applyDrop, insertBeside, closeSessionTabs, closeTab, dropOnDivider, dropOnEdge, dropOnRoot, emptyLayout, fileKey, insertTab, moveTab, openFile,
   sessionKey, type LayoutState, type TabRef
 } from './model';
 import { groupIds } from './tree';
@@ -145,4 +145,30 @@ describe('layout model', () => {
       expect(groupIds(applyDrop(s0, key, { kind: 'pane', groupId: g, zone: 'center' }).root)).toHaveLength(1);
     });
   });
+
+  it('a spawned tab gets a group beside the one that started it, and the focus stays where it was', () => {
+    const s0 = withSessions('a', 'b');
+    const focused = s0.focused;
+    const front = s0.groups[focused!]!.active;
+    for (const edge of ['right', 'bottom'] as const) {
+      const s1 = insertBeside(s0, session('c'), sessionKey('a'), edge);
+      expect(groupIds(s1.root)).toHaveLength(2);
+      expect(s1.focused).toBe(focused);
+      expect(s1.groups[focused!]!.active).toBe(front);
+      expect(s1.groups[focused!]!.tabs).toEqual([sessionKey('a'), sessionKey('b')]);
+      const g = Object.values(s1.groups).find((x) => x.tabs.includes(sessionKey('c')))!;
+      expect(g.tabs).toEqual([sessionKey('c')]);
+      expect(g.active).toBe(sessionKey('c'));
+    }
+  });
+
+  it('a spawned tab whose parent is not in the grid is simply added, without taking the focus', () => {
+    const s0 = withSessions('a');
+    const s1 = insertBeside(s0, session('c'), sessionKey('gone'), 'right');
+    expect(groupIds(s1.root)).toHaveLength(1);
+    expect(s1.focused).toBe(s0.focused);
+    expect(s1.groups[s1.focused!]!.tabs).toContain(sessionKey('c'));
+    expect(s1.groups[s1.focused!]!.active).toBe(sessionKey('a'));
+  });
 });
+

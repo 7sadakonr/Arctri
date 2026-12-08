@@ -8,14 +8,19 @@ export function Toasts() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          role="status"
           className={cn(
             'fade-in pointer-events-auto max-w-sm rounded-lg border px-3 py-2 text-xs shadow-lg',
-            t.kind === 'error' ? 'border-danger/50 bg-panel text-danger' : 'border-border bg-panel text-fg'
+            t.kind === 'error' ? 'border-danger/50 bg-panel text-danger' : t.kind === 'attention' ? 'border-warn/60 bg-panel text-fg' : 'border-border bg-panel text-fg',
+            t.onClick && 'cursor-pointer hover:bg-hover'
           )}
-          onClick={() => useUi.getState().dismissToast(t.id)}
+          role={t.onClick ? 'button' : 'status'}
+          data-testid="toast"
+          onClick={() => {
+            useUi.getState().dismissToast(t.id);
+            t.onClick?.();
+          }}
         >
-          {t.text}
+          <span className="whitespace-pre-line">{t.text}</span>
         </div>
       ))}
     </div>

@@ -27,10 +27,21 @@ __ad_original() {
   if [ -n "$b" ]; then printf '%s' "$b" | base64 -d 2>/dev/null; else printf '%s' "$line"; fi
 }
 
+# The command with an alias in its first word filled in, where that names an agent (so `claude-work` is recognised); else nothing.
+__ad_expanded() {
+  local word=${1%%[[:space:]]*} full
+  case "$word" in ''|*[!A-Za-z0-9_.-]*) return ;; esac
+  [ -n "${BASH_ALIASES[$word]+x}" ] || return 0
+  full="${BASH_ALIASES[$word]}${1#"$word"}"
+  case "$full" in *claude*|*codex*) printf '%s' "${full:0:4096}" ;; esac
+}
+
 __ad_ps0() {
-  local text
+  local text x
   text=$(__ad_original)
-  printf '\033]6973;%s;cmd;%s;%s\007' "$ARCTRI_NONCE" "$1" "$(printf '%s' "$text" | __ad_b64)"
+  x=$(__ad_expanded "$text")
+  [ -n "$x" ] && x=";$(printf '%s' "$x" | __ad_b64)"
+  printf '\033]6973;%s;cmd;%s;%s%s\007' "$ARCTRI_NONCE" "$1" "$(printf '%s' "$text" | __ad_b64)" "$x"
   # Block mode: wipe the echoed command so the output always starts at row 0. Terminal resizes (ConPTY
   # re-wraps the echo) can then never shift where the output begins. Only for the first command of an
   # input buffer: later ones (a multi-line paste) must not wipe the output of the earlier ones.
@@ -74,17 +85,24 @@ if [ -n "$ARCTRI_EVENTS_DIR" ] && [ -f "$ARCTRI_HOOK_SCRIPT" ]; then
   if [ -f "$ARCTRI_CLAUDE_SETTINGS" ]; then
     case "$(type -t claude 2>/dev/null)" in
       function|alias) ;;
-      *) claude() { command claude --settings "$ARCTRI_CLAUDE_SETTINGS" "$@"; } ;;
+      *) claude() {
+         # `--mcp-config=PATH` (not two words): the option takes a list, and a path with spaces must stay one argument
+         if [ -n "$ARCTRI_MCP_CONFIG" ]; then
+           command claude --settings "$ARCTRI_CLAUDE_SETTINGS" --mcp-config="$ARCTRI_MCP_CONFIG" "$@"
+         else
+           command claude --settings "$ARCTRI_CLAUDE_SETTINGS" "$@"
+         fi
+       } ;;
     esac
   fi
   case "$(type -t codex 2>/dev/null)" in
     function|alias) ;;
     *) codex() {
-         if [ -n "$ARCTRI_NO_ALT_SCREEN" ]; then
-           command codex -c "notify=[\"sh\",\"$ARCTRI_HOOK_SCRIPT\",\"codex\"]" -c 'tui.alternate_screen="never"' "$@"
-         else
-           command codex -c "notify=[\"sh\",\"$ARCTRI_HOOK_SCRIPT\",\"codex\"]" "$@"
-         fi
+         local __ad_args
+         __ad_args=(-c "notify=[\"sh\",\"$ARCTRI_HOOK_SCRIPT\",\"codex\"]")
+         [ -n "$ARCTRI_NO_ALT_SCREEN" ] && __ad_args+=(-c 'tui.alternate_screen="never"')
+         [ -n "$ARCTRI_MCP_URL" ] && __ad_args+=(-c "mcp_servers.arctri.url=\"$ARCTRI_MCP_URL\"" -c 'mcp_servers.arctri.bearer_token_env_var="ARCTRI_MCP_TOKEN"')
+         command codex "${__ad_args[@]}" "$@"
        } ;;
   esac
 fi

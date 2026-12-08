@@ -4,7 +4,8 @@ import type { ShellKind } from '../types/env';
  * Arctri shell integration protocol.
  *  - OSC 133;A|B|C|D[;exit];aid=<nonce>   FinalTerm-compatible prompt marks
  *  - OSC 6973;<nonce>;hello;<shell>;<version>;<blocks 0|1>
- *  - OSC 6973;<nonce>;cmd;<commandId>;<base64 utf8 command text>
+ *  - OSC 6973;<nonce>;cmd;<commandId>;<base64 utf8 command text>[;<base64 utf8 command with aliases expanded>]
+ *    (the last field only where an alias leads to an agent CLI; it is used to recognise that and is kept nowhere)
  *  - OSC 6973;<nonce>;cwd;<base64 utf8 path>
  *  - OSC 6973;<nonce>;cwdp;<plain path>   (cmd.exe)
  * Anything without the session nonce is ignored (a `cat`-ed file must not forge events).
@@ -16,7 +17,7 @@ export type ShellEvent =
   | { t: 'hello'; shell: ShellKind; version: string; blocks: boolean }
   | { t: 'promptStart' }
   | { t: 'inputStart' }
-  | { t: 'commandLine'; commandId: number; text: string }
+  | { t: 'commandLine'; commandId: number; text: string; expanded?: string }
   | { t: 'executed' }
   | { t: 'finished'; exitCode?: number }
   | { t: 'cwd'; path: string };
@@ -74,7 +75,8 @@ export function parseOsc(id: number, payload: string, nonce: string): ShellEvent
       case 'cmd': {
         const commandId = Number(parts[2]);
         if (!Number.isInteger(commandId)) return null;
-        return { t: 'commandLine', commandId, text: decodeB64(parts[3] ?? '') };
+        const expanded = decodeB64(parts[4] ?? '');
+        return { t: 'commandLine', commandId, text: decodeB64(parts[3] ?? ''), ...(expanded ? { expanded } : {}) };
       }
       case 'cwd':
         return { t: 'cwd', path: decodeB64(parts[2] ?? '') };

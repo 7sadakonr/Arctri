@@ -1,0 +1,83 @@
+import type { AgentState, AgentStatus } from '@shared/types/agent-status';
+import type { SessionInfo } from '@shared/types/session';
+
+/** Lower comes first: what needs the user before what is merely running. */
+export function urgency(state: AgentState | undefined, unread: boolean): number {
+  switch (state) {
+    case 'needs-approval': return 0;
+    case 'waiting': return 1;
+    case 'finished': return unread ? 2 : 5;
+    case 'working':
+    case 'starting': return 3;
+    case 'ready': return 4;
+    case 'exited': return 7;
+    default: return 6;
+  }
+}
+
+export interface AgentRow {
+  sessionId: string;
+  spaceId: string | undefined;
+  /** Position of the tab among its Space's tabs, from 1. */
+  n: number;
+  agent: string;
+  agentId: 'claude-code' | 'codex';
+  /** When the state last changed (ms). */
+  since: number;
+  state: AgentState | undefined;
+  unread: boolean;
+  rank: number;
+}
+
+const agentName = (i: SessionInfo): string => ((i.agentId ?? i.runningAgent?.agentId) === 'codex' ? 'codex' : 'claude');
+
+/** Every agent running in any Space (an agent tab, or a shell where one was typed), most urgent first; ties keep tab order. */
+export function agentRows(input: {
+  order: string[];
+  infos: Record<string, SessionInfo | undefined>;
+  status: Record<string, AgentStatus | undefined>;
+  spaceOf: (sessionId: string) => string | undefined;
+}): AgentRow[] {
+  const counters = new Map<string | undefined, number>();
+  const rows: AgentRow[] = [];
+  input.order.forEach((id, index) => {
+    const info = input.infos[id];
+    if (!info) return;
+    const space = input.spaceOf(id);
+    const n = (counters.get(space) ?? 0) + 1;
+    counters.set(space, n);
+    if (info.kind !== 'agent' && !info.runningAgent) return;
+    if (info.state === 'exited' || info.state === 'failed') return;
+    const st = input.status[id];
+    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: (info.agentId ?? info.runningAgent?.agentId) === 'codex' ? 'codex' : 'claude-code', since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
+  });
+  return rows.sort((a, b) => a.rank - b.rank);
+}
+
+/** The most urgent state among a Space's agents, for the dot in front of its name. */
+export function spaceState(rows: AgentRow[], spaceId: string): AgentState | undefined {
+  return rows.find((r) => r.spaceId === spaceId)?.state;
+}
+
+export type FiveState = 'working' | 'blocked' | 'done' | 'idle' | 'unknown';
+
+/** The five words the left column uses: what the agent is doing, in terms a person scans at a glance. */
+export function fiveState(state: AgentState | undefined, unread: boolean): FiveState {
+  switch (state) {
+    case 'working':
+    case 'starting': return 'working';
+    case 'waiting':
+    case 'needs-approval': return 'blocked';
+    case 'finished': return unread ? 'done' : 'idle';
+    case 'ready': return 'idle';
+    default: return 'unknown';
+  }
+}
+
+const FIVE_ORDER: FiveState[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
+
+/** A workspace's state is the most urgent one among its agents; undefined when it has none. */
+export function spaceFive(rows: AgentRow[], spaceId: string): FiveState | undefined {
+  const own = rows.filter((r) => r.spaceId === spaceId).map((r) => fiveState(r.state, r.unread));
+  return FIVE_ORDER.find((s) => own.includes(s));
+}

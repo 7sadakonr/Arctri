@@ -16,6 +16,10 @@ export interface SessionSpec {
   agent?: { adapterId: AgentId; options: AgentLaunchOptions };
   presentation?: Presentation;
   title?: string;
+  /** The Space the tab belongs to: the page puts the tab on that Space's grid from the first moment. */
+  spaceId?: string;
+  /** Where the tab is put in the grid: in a group of its own beside the tab of `beside` (the session that spawned it). */
+  placement?: { beside: string; edge: 'right' | 'bottom' };
   cols: number;
   rows: number;
 }
@@ -39,6 +43,8 @@ export interface SessionInfo {
   shell: ShellKind;
   kind: 'shell' | 'agent';
   agentId?: AgentId;
+  spaceId?: string;
+  placement?: { beside: string; edge: 'right' | 'bottom' };
   presentation: Presentation;
   integration: IntegrationStatus;
   phase: ShellPhase;
@@ -50,8 +56,8 @@ export interface SessionInfo {
   /** Per-session secret that authenticates shell-integration sequences. */
   nonce: string;
   launchNote?: string;
-  /** An agent CLI the user started inside this shell tab; set while that command runs. */
-  runningAgent?: { agentId: AgentId; startedAt: number; command: string };
+  /** An agent CLI the user started inside this shell tab; set while that command runs. `viaAlias`: through a shell alias. */
+  runningAgent?: { agentId: AgentId; startedAt: number; command: string; viaAlias?: { name?: string } };
   /** What the agent says it is working on (its own window title), cleaned. Only a label, never a status. */
   agentTopic?: string;
   /** What the agent is doing right now (a tool's description, a file); not saved. The tab shows it while the agent works. */

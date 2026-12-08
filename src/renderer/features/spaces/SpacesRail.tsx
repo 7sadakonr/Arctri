@@ -1,0 +1,348 @@
+import { Clock, Copy, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Space } from '@shared/types/space';
+import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
+import { useT } from '@/lib/i18n';
+import { kbd } from '@/lib/platform';
+import { useAgentStatus } from '@/stores/agent-status';
+import { useSessions } from '@/stores/sessions';
+import { spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
+import { useUi } from '@/stores/ui';
+import { NewWorkspaceMenu } from './NewWorkspaceMenu';
+import { useRecentFolders } from './useRecentFolders';
+import { AgentLogo } from '../agents/AgentLogo';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
+import { closeSpaceOnly, discardSpace, duplicateSpace, mergeSpace, newSpace, openRecent, toggleRail, newWorktreeFrom, openWorktreeOf, railTree, selectSpace } from './actions';
+import { agentRows, fiveState, spaceFive, type FiveState } from './priority';
+
+/** The five states of an agent: filled while something waits for the user, a ring otherwise. */
+const ring = (five: FiveState | undefined): string => {
+  switch (five) {
+    case 'blocked': return 'bg-warn border-warn';
+    case 'done': return 'bg-ok border-ok';
+    case 'working': return 'border-accent animate-pulse';
+    case 'idle': return 'border-ok';
+    default: return 'border-fg-muted border-dashed';
+  }
+};
+
+const Dot = ({ five }: { five: FiveState | undefined }) => <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px]', ring(five))} />;
+
+const GROUPS: FiveState[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
+
+/**
+ * A small square with the first letter of the name, in the app's own greys: the workspace in front is the one that is lit
+ * (the accent of the theme), the others recede. Colour is left to the status dots, so a colour always means something.
+ */
+function Avatar({ name, active }: { name: string; active: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[12px] font-semibold',
+        active ? 'bg-accent text-accent-fg' : 'border border-border-strong bg-surface text-fg-muted'
+      )}
+    >
+      {[...name][0]?.toUpperCase() ?? '?'}
+    </span>
+  );
+}
+
+/** "<1m", "5m", "3h", "2d": short, for a list that is scanned. */
+function ago(ms: number, now: number): string {
+  const s = Math.max(0, (now - ms) / 1000);
+  return s < 60 ? '<1m' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+}
+
+/** The column at the left: the workspaces, one per folder, and below them the agents that are running. */
+export function SpacesRail() {
+  const t = useT();
+  const spaces = useSpaces((s) => s.spaces);
+  const activeSpaceId = useSpaces((s) => s.activeSpaceId);
+  const sessionSpace = useSpaces((s) => s.sessionSpace);
+  const order = useSessions((s) => s.order);
+  const infos = useSessions((s) => s.infos);
+  const activeId = useSessions((s) => s.activeId);
+  const status = useAgentStatus((s) => s.byId);
+  const width = useUi((s) => s.prefs.spacesRailWidth);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const renaming = useSpaces((s) => s.renaming);
+  const setRenaming = useSpaces((s) => s.setRenaming);
+  const [recent, setRecent] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const rows = useMemo(() => agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), [order, infos, status, sessionSpace]);
+  const names = useSpaceNames();
+  const recentList = useRecentFolders(5);
+  const listRef = useRef<HTMLDivElement>(null);
+  const list = useMemo(() => railTree(spaces), [spaces]);
+
+  const save = (patch: { spacesRailWidth?: number }) => void api.prefs.set(patch).then((p) => useUi.getState().setPrefs(p), () => undefined);
+  const w = dragWidth ?? width;
+  const byFive = (f: FiveState) => rows.filter((r) => fiveState(r.state, r.unread) === f);
+  const groups = recent ? [{ five: undefined as FiveState | undefined, rows: [...rows].sort((a, b) => b.since - a.since) }] : GROUPS.map((f) => ({ five: f as FiveState | undefined, rows: byFive(f) })).filter((g) => g.rows.length > 0);
+
+  return (
+    <aside data-testid="spaces-rail" style={{ width: w }} className="relative flex shrink-0 flex-col border-r border-border bg-bg text-[13px]">
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDragWidth(w);
+        }}
+        onPointerMove={(e) => {
+          if (dragWidth === null) return;
+          const left = e.currentTarget.parentElement!.getBoundingClientRect().left;
+          setDragWidth(Math.round(Math.min(400, Math.max(180, e.clientX - left))));
+        }}
+        onPointerUp={() => {
+          if (dragWidth !== null && dragWidth !== width) save({ spacesRailWidth: dragWidth });
+          setDragWidth(null);
+        }}
+        onDoubleClick={() => save({ spacesRailWidth: 220 })}
+      />
+      <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-4 text-fg-muted">
+        <span className="text-[14px]">{t('spaces.title')}</span>
+        <NewWorkspaceMenu />
+      </div>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div
+            ref={listRef}
+            className="min-h-0 flex-1 overflow-y-auto px-2"
+            role="list"
+            data-testid="space-list"
+            onKeyDown={(e) => {
+              // arrows move between the rows; the row itself handles Enter, F2 and Delete
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+              const rowsEl = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-testid="space-row"]') ?? [])];
+              const at = rowsEl.indexOf(document.activeElement as HTMLElement);
+              if (at < 0) return;
+              e.preventDefault();
+              rowsEl[Math.max(0, Math.min(rowsEl.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+            }}
+          >
+            {list.map(({ space, depth }) => (
+              <SpaceRow
+                key={space.id}
+                space={space}
+                depth={depth}
+                five={spaceFive(rows, space.id)}
+                active={space.id === activeSpaceId}
+                tabStop={space.id === (activeSpaceId ?? list[0]?.space.id)}
+                renaming={renaming === space.id}
+                onRename={(on) => setRenaming(on ? space.id : undefined)}
+              />
+            ))}
+            {list.length === 0 && (
+              <div className="flex flex-col items-start gap-3 px-2 py-3" data-testid="space-list-empty">
+                <p className="text-[12px] leading-snug text-fg-muted">{t('spaces.listEmpty')}</p>
+                <button type="button" className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-fg outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent" onClick={() => void newSpace()}>
+                  <FolderOpen size={14} /> {t('spaces.openFolder')}
+                </button>
+              </div>
+            )}
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent onCloseAutoFocus={(e) => e.preventDefault()}>
+          <ContextMenuItem onSelect={() => void newSpace()}><Plus size={14} className="text-fg-muted" /> {t('spaces.menu.new')}</ContextMenuItem>
+          {recentList.length > 0 && (
+            <>
+              <ContextMenuSeparator />
+              <div className="px-2 py-1 text-[11px] text-fg-muted">{t('spaces.recent')}</div>
+              {recentList.map((r) => (
+                <ContextMenuItem key={`${r.project.env}:${r.project.distro ?? ''}:${r.project.path}`} onSelect={() => void openRecent(r.project)} title={r.project.path}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{r.name}</span>
+                    <span className="block truncate text-[11px] text-fg-muted">{r.path}</span>
+                  </span>
+                  {r.open && <span className="shrink-0 text-[11px] text-fg-muted">{t('spaces.opened')}</span>}
+                </ContextMenuItem>
+              ))}
+            </>
+          )}
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => toggleRail()}><PanelLeftClose size={14} className="text-fg-muted" /> {t('spaces.menu.hide')}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => setTimeout(() => useUi.getState().openSettings(true), 0)}><Settings size={14} className="text-fg-muted" /> {t('spaces.menu.settings')}</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      <div className="mx-0 h-px shrink-0 bg-border" />
+      <div className="flex shrink-0 items-center justify-between px-4 pb-1 pt-4 text-fg-muted">
+        <span className="text-[14px]">{t('spaces.agents')}</span>
+        <button
+          type="button"
+          aria-pressed={recent}
+          aria-label={t('spaces.sortRecent')}
+          title={t('spaces.sortRecent')}
+          className={cn('rounded p-1 outline-none hover:bg-hover hover:text-fg focus-visible:ring-1 focus-visible:ring-accent', recent && 'text-fg')}
+          onClick={() => setRecent((v) => !v)}
+        >
+          <Clock size={16} />
+        </button>
+      </div>
+      <div className="max-h-[45%] min-h-[48px] shrink-0 overflow-y-auto px-2 pb-2" role="list">
+        {rows.length === 0 && <p className="px-2 py-1 text-[12px] text-fg-muted">{t('spaces.noAgents')}</p>}
+        {groups.map((g) => (
+          <div key={g.five ?? 'recent'} className="mb-1">
+            {g.five && (
+              <div className="px-2 pb-1 pt-2 text-[13px] text-fg-muted">
+                {t(`spaces.five.${g.five}` as 'spaces.five.idle')} <span className="ml-1">{g.rows.length}</span>
+              </div>
+            )}
+            {g.rows.map((r) => {
+              const five = fiveState(r.state, r.unread);
+              return (
+                <button
+                  key={r.sessionId}
+                  type="button"
+                  role="listitem"
+                  data-testid="space-agent"
+                  title={`${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}`}
+                  onClick={() => useSessions.getState().setActive(r.sessionId)}
+                  className={cn('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover', r.sessionId === activeId && 'bg-hover')}
+                >
+                  <AgentLogo agent={r.agentId} size={16} />
+                  <span className="min-w-0 flex-1 truncate font-medium text-fg">
+                    {r.spaceId ? (names.get(r.spaceId) ?? '—') : '—'}
+                    {r.n > 1 && <span className="font-normal text-fg-muted"> · {r.n}</span>}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-fg-muted">{ago(r.since, now)}</span>
+                  <Dot five={five} />
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        data-testid="space-settings"
+        className="flex shrink-0 items-center gap-2.5 border-t border-border px-4 py-3 text-fg-muted hover:bg-hover hover:text-fg"
+        onClick={() => useUi.getState().openSettings(true)}
+      >
+        <Settings size={16} /> {t('spaces.settingsLabel')}
+      </button>
+    </aside>
+  );
+}
+
+function SpaceRow({ space, depth, five, active, tabStop, renaming, onRename }: {
+  space: Space; depth: number; five: FiveState | undefined; active: boolean; tabStop: boolean; renaming: boolean; onRename: (on: boolean) => void;
+}) {
+  const t = useT();
+  const label = spaceLabel(space, useSpaces((s) => s.where[space.id]));
+  const shown = useSpaceNames().get(space.id) ?? label.name;
+  const git = space.kind === 'worktree' || !!label.branch;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const wasRenaming = useRef(false);
+  useEffect(() => {
+    // after a rename the focus goes back to the row, so the keyboard carries on from there
+    if (wasRenaming.current && !renaming) rowRef.current?.focus();
+    wasRenaming.current = renaming;
+  }, [renaming]);
+  // (a dialog opened in the same moment as the menu closes would leave the page unclickable: Radix restores pointer events for the menu last)
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          ref={rowRef}
+          role="listitem"
+          tabIndex={tabStop ? 0 : -1}
+          data-testid="space-row"
+          data-space={space.name}
+          data-active={active}
+          title={[label.path, label.branch].filter(Boolean).join(' · ')}
+          style={{ marginLeft: depth * 16 }}
+          className={cn('flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent', active && 'bg-hover')}
+          onClick={() => !renaming && void selectSpace(space)}
+          onDoubleClick={() => onRename(true)}
+          onContextMenu={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === 'Enter') void selectSpace(space);
+            else if (e.key === 'F2') onRename(true);
+            else if (e.key === 'Delete' || e.key === 'Backspace') void closeSpaceOnly(space);
+            else return;
+            // handled here: F2 would otherwise also rename the tab (the window's own shortcut for it)
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          {depth > 0 ? <GitBranch size={16} className="shrink-0 text-fg-muted" /> : <Avatar name={shown} active={active} />}
+          <span className="min-w-0 flex-1">
+            {renaming ? (
+              <RenameInput space={space} current={label.name} onDone={() => onRename(false)} />
+            ) : (
+              <span className="block truncate font-medium text-fg">{shown}</span>
+            )}
+            {space.state === 'failed' && <span className="block truncate text-[12px] text-danger" title={space.error}>{t('spaces.failedShort')}</span>}
+          </span>
+          {five && <Dot five={five} />}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent onCloseAutoFocus={(e) => e.preventDefault()}>
+        <ContextMenuItem onSelect={() => setTimeout(() => onRename(true), 0)}>
+          <Pencil size={14} className="text-fg-muted" /> {t('spaces.menu.rename')} <ContextMenuShortcut>{kbd('Shift+F2')}</ContextMenuShortcut>
+        </ContextMenuItem>
+        {space.kind === 'project' && (
+          <ContextMenuItem onSelect={() => void duplicateSpace(space)}><Copy size={14} className="text-fg-muted" /> {t('spaces.menu.duplicate')}</ContextMenuItem>
+        )}
+        {git && (
+          <>
+            <ContextMenuItem onSelect={() => setTimeout(() => newWorktreeFrom(space), 0)}><GitBranchPlus size={14} className="text-fg-muted" /> {t('spaces.menu.newWorktree')}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => setTimeout(() => openWorktreeOf(space), 0)}><GitBranch size={14} className="text-fg-muted" /> {t('spaces.menu.openWorktree')}</ContextMenuItem>
+          </>
+        )}
+        <ContextMenuSeparator />
+        {space.kind === 'worktree' && space.state === 'ready' && space.baseBranch && (
+          <ContextMenuItem onSelect={() => void mergeSpace(space)}><GitMerge size={14} className="text-fg-muted" /> {t('spaces.menu.merge', { branch: space.baseBranch })}</ContextMenuItem>
+        )}
+        <ContextMenuItem onSelect={() => void closeSpaceOnly(space)}><X size={14} className="text-fg-muted" /> {t('spaces.menu.close')}</ContextMenuItem>
+        {space.kind === 'worktree' && (
+          <ContextMenuItem className="text-danger" onSelect={() => void discardSpace(space)}><Trash2 size={14} /> {t('spaces.discard')}</ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+function RenameInput({ space, current, onDone }: { space: Space; current: string; onDone: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [value, setValue] = useState(current);
+  const shownAt = useRef(Date.now());
+  useEffect(() => {
+    ref.current?.select();
+  }, []);
+  const commit = () => {
+    const name = value.trim();
+    if (name && name !== current) void api.spaces.rename(space.id, name);
+    onDone();
+  };
+  return (
+    <input
+      ref={ref}
+      value={value}
+      maxLength={60}
+      aria-label="Name"
+      className="w-full rounded border border-accent bg-bg px-1 font-medium text-fg outline-none"
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={() => {
+        // a terminal opening in the workspace that this click selected takes the focus a moment later: that is not the end of the edit
+        if (Date.now() - shownAt.current < 800) setTimeout(() => ref.current?.focus(), 0);
+        else commit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') onDone();
+      }}
+    />
+  );
+}

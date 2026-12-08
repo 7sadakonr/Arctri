@@ -1,5 +1,14 @@
 import { useEffect } from 'react';
 import { useGitSyncStore } from '@/stores/git-sync';
+import { lastSpaceId, uniqueNames, useSpaces } from '@/stores/spaces';
+import { adoptSession, claimSession, spaceForOpening } from '@/stores/space-layouts';
+import { SpacesRail } from './features/spaces/SpacesRail';
+import { restoreWorkspaces } from './features/spaces/restore';
+import { startWorkspaceSaving } from '@/stores/workspace-persist';
+import { EmptySpace } from './features/spaces/EmptySpace';
+import { RailHandle } from './features/spaces/RailHandle';
+import { NewWorktreeDialog } from './features/spaces/NewWorktreeDialog';
+import { OpenWorktreeDialog } from './features/spaces/OpenWorktreeDialog';
 import { refreshChanges } from '@/features/agents/useChanges';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
@@ -11,7 +20,7 @@ import { QuitConfirmDialog } from '@/features/quit/QuitConfirmDialog';
 import { PreWorkCheckDialog } from '@/features/launcher/PreWorkCheckDialog';
 import { useAgentStatus } from '@/stores/agent-status';
 import { forgetNotified, notifyStatus } from '@/features/attention/notify';
-import { defaultProfile, openShell, wasClosedHere } from '@/features/launcher/actions';
+import { defaultProfile, openShell, rememberProject, wasClosedHere } from '@/features/launcher/actions';
 import { refreshAgents } from '@/features/launcher/NewTabMenu';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
 import { TitleBar } from '@/features/titlebar/TitleBar';
@@ -45,16 +54,48 @@ async function bootstrap(): Promise<void> {
       screen: (id?: string) => screenText(id ?? useSessions.getState().activeId ?? ''),
       activeId: () => useSessions.getState().activeId,
       sessions: () => Object.values(useSessions.getState().infos),
+      setPrefs: (p: import('@shared/prefs').Prefs) => useUi.getState().setPrefs(p),
+      spaces: () => JSON.parse(JSON.stringify({ active: useSpaces.getState().activeSpaceId, sessionSpace: useSpaces.getState().sessionSpace, shelved: Object.fromEntries(Object.entries(useSpaces.getState().layouts).map(([k, l]) => [k, Object.keys(l.tabs)])), spaces: useSpaces.getState().spaces.map((x) => ({ id: x.id, name: x.name, kind: x.kind, path: x.path.path, sessionIds: x.sessionIds })) })),
       layout: () => JSON.parse(JSON.stringify({ root: useLayout.getState().root, groups: useLayout.getState().groups, tabs: useLayout.getState().tabs, focused: useLayout.getState().focused, zoomed: useLayout.getState().zoomed }))
     };
   }
 
+  // Spaces come first: a tab is placed by the folder it is in
+  try {
+    useSpaces.getState().set(await api.spaces.list());
+  } catch {
+    /* the rail starts empty */
+  }
+  // the workspaces that exist are on the recent list too (they were opened before that list followed every way of opening one)
+  for (const sp of useSpaces.getState().spaces) if (sp.kind === 'project' && !prefs.recentProjects.some((r) => r.path === sp.path.path && r.env === sp.path.env)) void rememberProject(sp.path);
   // Sessions that outlived a page reload (development) come back first.
   const live = await api.sessions.list();
-  for (const info of live) useSessions.getState().upsert(info);
-  if (live.length > 0) return;
+  for (const info of live) {
+    // a terminal the background process kept knows its workspace; otherwise the folder it is in decides
+    const known = info.spaceId ? useSpaces.getState().spaces.find((s) => s.id === info.spaceId) : undefined;
+    const space = known ?? (await spaceForOpening(info.cwd));
+    claimSession(info.id, space);
+    useSessions.getState().upsert(info);
+  }
+  if (live.length > 0) {
+    // the saved arrangement goes over the terminals that are still running (the same ids, so nothing is opened again)
+    try {
+      await restoreWorkspaces(new Set(live.map((i) => i.id)));
+    } catch (err) {
+      console.error('restoring workspaces failed', err);
+    }
+    return void startWorkspaceSaving();
+  }
 
-  // Tabs from the last run are not reopened: their folders go to the recent list on the welcome page instead.
+  // The tabs of each workspace come back (in their folders); saving starts only after, so an empty window never overwrites them.
+  try {
+    await restoreWorkspaces();
+  } catch (err) {
+    console.error('restoring workspaces failed', err);
+  }
+  startWorkspaceSaving();
+
+  // The folders of the last run's tabs also go to the recent list on the welcome page.
   const savedTabs = await api.sessions.saved();
   let recent = prefs.recentProjects;
   for (const saved of [...savedTabs].reverse()) {
@@ -80,6 +121,9 @@ async function bootstrap(): Promise<void> {
 
 export function App() {
   const order = useSessions((s) => s.order);
+  const railOpen = useUi((s) => s.prefs.spacesRailOpen);
+  const hasSpaces = useSpaces((s) => s.spaces.length > 0);
+  const liveTabs = useLayout((s) => Object.keys(s.tabs).length);
   const activeId = useSessions((s) => s.activeId);
   const booting = useSessions((s) => !s.booted || s.pendingOpen > 0);
   const prefs = useUi((s) => s.prefs);
@@ -89,6 +133,7 @@ export function App() {
       if (wasClosedHere(info.id)) return;
       const startedAgent = !!info.runningAgent && !useSessions.getState().infos[info.id]?.runningAgent;
       useSessions.getState().upsert(info);
+      void adoptSession(info);
       if (startedAgent) void warnAgentStarted(info.id);
       const h = peekHost(info.id);
       if (h) {
@@ -109,6 +154,15 @@ export function App() {
       useAgentStatus.getState().set(id, status);
       if (status) notifyStatus(prev, status);
     });
+    // an agent reads another agent: the main process asks what that tab shows
+    const offScreen = api.screen.onRequest(({ requestId, sessionId, lines }) => {
+      if (!peekHost(sessionId)) return void api.screen.reply(requestId, null);
+      const all = screenText(sessionId).split('\n').map((l) => l.replace(/\s+$/, ''));
+      while (all.length && all[all.length - 1] === '') all.pop();
+      void api.screen.reply(requestId, all.slice(-Math.max(1, lines)).join('\n'));
+    });
+    const offSpaces = api.spaces.onChanged((list) => useSpaces.getState().set(list));
+    void api.spaces.list().then((l) => useSpaces.getState().set(l), () => undefined);
     const offUpdate = api.update.onStatus((s) => useUpdate.getState().setStatus(s));
     void api.update.getStatus().then((s) => useUpdate.getState().setStatus(s), () => undefined);
     const offSync = api.gitSync.onChanged(({ sessionIds, snapshot }) => useGitSyncStore.getState().set(sessionIds, snapshot));
@@ -128,6 +182,8 @@ export function App() {
     void bootstrap().finally(() => useSessions.getState().setBooted());
     return () => {
       offStatus();
+      offSpaces();
+      offScreen();
       offUpdate();
       offSync();
       offRepo();
@@ -139,6 +195,25 @@ export function App() {
   }, []);
 
   useReportUnsaved();
+  const spaceCount = useSpaces((s) => s.spaces.length);
+  const activeSpace = useSpaces((s) => s.activeSpaceId);
+  useEffect(() => {
+    // workspaces come back with the app; the one used last is the one in front (else the first)
+    if (activeSpace || spaceCount === 0) return;
+    // tabs on screen that no workspace holds yet (the first terminal of a fresh window) are about to join one: leave them be
+    if (Object.keys(useLayout.getState().tabs).length > 0) return;
+    const { spaces } = useSpaces.getState();
+    const last = lastSpaceId();
+    const pick = spaces.find((x) => x.id === last) ?? spaces[0];
+    if (pick) useSpaces.getState().requestSwitch?.(pick.id);
+  }, [activeSpace, spaceCount]);
+  const titleSpace = useSpaces((s) => {
+    const sp = s.spaces.find((x) => x.id === s.activeSpaceId);
+    return sp ? uniqueNames(s.spaces, s.where).get(sp.id) : undefined;
+  });
+  useEffect(() => {
+    document.title = titleSpace ? `${titleSpace} — Arctri` : 'Arctri';
+  }, [titleSpace]);
 
   useEffect(() => {
     void api.agentStatus.active(activeId ?? null);
@@ -171,21 +246,31 @@ export function App() {
       <div className="flex h-full flex-col bg-bg pt-9 text-fg">
         <TitleBar />
         <main className="relative min-h-0 flex-1">
-          {order.length > 0 ? (
-            <div className="flex h-full min-h-0">
-              <div className="min-w-0 flex-1">
-                <Workspace />
-              </div>
-              <SidebarDock />
+          <div className="flex h-full min-h-0">
+            {(hasSpaces || order.length > 0) && (railOpen ? <SpacesRail /> : <RailHandle />)}
+            <div className="relative h-full min-h-0 min-w-0 flex-1">
+              {order.length > 0 && liveTabs > 0 ? (
+                <div className="flex h-full min-h-0">
+                  <div className="min-w-0 flex-1">
+                    <Workspace />
+                  </div>
+                  <SidebarDock />
+                </div>
+              ) : booting ? (
+                <SessionSkeleton />
+              ) : hasSpaces ? (
+                // a workspace with no tab left (or none yet) stays: the welcome page is for a window with no workspace at all
+                <EmptySpace />
+              ) : (
+                <WelcomeScreen />
+              )}
             </div>
-          ) : booting ? (
-            <SessionSkeleton />
-          ) : (
-            <WelcomeScreen />
-          )}
+          </div>
         </main>
       </div>
       <SettingsDialog />
+      <NewWorktreeDialog />
+      <OpenWorktreeDialog />
       <PreWorkCheckDialog />
       <QuitConfirmDialog />
       <CloneDialog />

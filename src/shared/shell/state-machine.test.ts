@@ -21,6 +21,13 @@ describe('ShellStateMachine', () => {
     expect(m.phase).toBe('prompt');
   });
 
+  it('hands the expanded form of an alias on to the block that starts', () => {
+    const m = new ShellStateMachine();
+    run(m);
+    m.apply({ t: 'commandLine', commandId: 1, text: 'cx', expanded: 'codex' }, 3);
+    expect(m.apply({ t: 'executed' }, 4)).toMatchObject({ kind: 'blockStarted', command: { text: 'cx', expanded: 'codex' } });
+  });
+
   it('marks success and unknown statuses', () => {
     const m = new ShellStateMachine();
     run(m);
@@ -79,5 +86,25 @@ describe('ShellStateMachine', () => {
     const m = new ShellStateMachine();
     m.apply({ t: 'hello', shell: 'zsh', version: '5.9', blocks: true }, 0);
     expect(m.helloShell).toBe('zsh');
+  });
+});
+
+describe('resume', () => {
+  it('a command that was executing is finished by its end mark, like any other', () => {
+    const sm = new ShellStateMachine();
+    sm.resume('executing', 1, 'claude');
+    expect(sm.phase).toBe('executing');
+    const tr = sm.apply({ t: 'finished', exitCode: 0 } as never, 5);
+    expect(tr).toMatchObject({ kind: 'blockFinished', status: 'success', command: { text: 'claude', startedAt: 1 } });
+    expect(sm.phase).toBe('prompt');
+  });
+  it('a shell waiting at its prompt carries on from there, and an unknown state stays unknown', () => {
+    const a = new ShellStateMachine();
+    a.resume('editing', 1);
+    expect(a.phase).toBe('editing');
+    const b = new ShellStateMachine();
+    b.resume('unknown', 1);
+    expect(b.phase).toBe('unknown');
+    expect(b.helloSeen).toBe(false);
   });
 });

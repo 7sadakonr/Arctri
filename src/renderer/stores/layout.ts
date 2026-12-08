@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import {
   activeSessionOf, applyDrop, closeSessionTabs, closeTab, dropOnEdge, dropOnRoot, emptyLayout, focusGroup, focusStep, groupOf,
-  insertTab, moveTab, openEmptyGroup, openFile, pinFirst, pruneEmpty, reveal, sessionKey, toggleZoom, updateFile, type DropTarget, type LayoutState, type OpenFile
+  insertBeside, insertTab, moveTab, openEmptyGroup, openFile, pinFirst, pruneEmpty, reveal, sessionKey, toggleZoom, updateFile, type DropTarget, type LayoutState, type OpenFile
 } from '@/features/layout/model';
 import { setSizes as setTreeSizes, type Edge } from '@/features/layout/tree';
 import { useEditors, parkedText } from './editors';
 import { useSessions } from './sessions';
+import { placeSession, useSpaces } from './spaces';
 
 export type { FileTab, TabRef, Group } from '@/features/layout/model';
 
@@ -92,13 +93,40 @@ useSessions.subscribe((s, prev) => {
       useEditors.getState().setDirty(t.key, false);
     }
     layout.apply((l) => closeSessionTabs(l, id));
+    // tabs of Spaces that are not on screen
+    const sp = useSpaces.getState();
+    for (const [spaceId, l] of Object.entries(sp.layouts)) if (Object.values(l.tabs).some((t) => t.sessionId === id)) sp.setLayout(spaceId, closeSessionTabs(l, id));
     // the sessions store has already picked a neighbour in order; prefer what the focused group shows now
     const sid = activeSessionOf(useLayout.getState());
     if (sid && useSessions.getState().infos[sid] && sid !== useSessions.getState().activeId) useSessions.setState({ activeId: sid });
+    // the last tab of the workspace in front went: nothing is in front (the sessions store picked a tab of another workspace)
+    else if (!sid && useSessions.getState().activeId && useSpaces.getState().sessionSpace[useSessions.getState().activeId!] !== useSpaces.getState().activeSpaceId) useSessions.setState({ activeId: undefined });
   }
-  for (const id of added) useLayout.getState().apply((l) => insertTab(l, { kind: 'session', key: sessionKey(id), sessionId: id }, { activate: s.activeId === id }));
+  for (const id of added) {
+    const info = s.infos[id]!;
+    const tab = { kind: 'session' as const, key: sessionKey(id), sessionId: id };
+    const sp = useSpaces.getState();
+    const spaceId = placeSession(info);
+    if (spaceId) sp.assign(id, spaceId);
+    // a spawned agent opens in a group beside the tab that started it, and does not take the focus
+    const place = (l: LayoutState): LayoutState => (info.placement ? insertBeside(l, tab, sessionKey(info.placement.beside), info.placement.edge) : insertTab(l, tab, { activate: s.activeId === id }));
+    if (spaceId && sp.activeSpaceId && spaceId !== sp.activeSpaceId) {
+      // another Space's tab: it goes on that Space's shelf, and the sessions store must not call it the one in front
+      sp.setLayout(spaceId, info.placement ? place(sp.layouts[spaceId] ?? emptyLayout()) : insertTab(sp.layouts[spaceId] ?? emptyLayout(), tab, { activate: false }));
+      if (s.activeId === id) useSessions.setState({ activeId: prev.activeId });
+    } else {
+      useLayout.getState().apply(place);
+      if (spaceId && !sp.activeSpaceId) sp.setActive(spaceId);
+    }
+  }
   if (s.pinned !== prev.pinned) useLayout.getState().apply((l) => pinFirst(l, s.pinned));
-  if (s.activeId && s.activeId !== prev.activeId && s.activeId !== activeSessionOf(useLayout.getState()) && s.infos[s.activeId]) {
-    useLayout.getState().apply((l) => (groupOf(l, sessionKey(s.activeId!)) ? reveal(l, sessionKey(s.activeId!)) : l));
+  if (removed.length === 0 && s.activeId && s.activeId !== prev.activeId && s.activeId !== activeSessionOf(useLayout.getState()) && s.infos[s.activeId]) {
+    const key = sessionKey(s.activeId);
+    if (groupOf(useLayout.getState(), key)) useLayout.getState().apply((l) => reveal(l, key));
+    else {
+      // activated from elsewhere (a notification, the agents list): its Space comes to the front
+      const spaceId = useSpaces.getState().sessionSpace[s.activeId];
+      if (spaceId && spaceId !== useSpaces.getState().activeSpaceId) useSpaces.getState().requestSwitch?.(spaceId, s.activeId);
+    }
   }
 });

@@ -6,7 +6,7 @@ import { OscTokenizer } from '@shared/osc/tokenizer';
 import { ShellStateMachine, type Transition } from '@shared/shell/state-machine';
 import type { EnvPath, ShellProfile } from '@shared/types/env';
 import { FOLDER_MISSING, type SessionId, type SessionInfo, type SessionSpec } from '@shared/types/session';
-import { detectAgentCommand } from '@shared/agents/detect-command';
+import { detectAgentRun } from '@shared/agents/detect-command';
 import { cleanAgentTopic } from '@shared/agents/topic';
 import { buildShellLaunch, type LaunchPlan } from '../shell/launch';
 import { submitSteps } from '../shell/submit';
@@ -16,6 +16,7 @@ import { DataPump } from './data-pump';
 import { traceBlock } from './pty-trace';
 import { killRecorded, killTree, killTreeSync, snapshotTrees, type ProcRef } from './process-cleanup';
 import type { PtyBackend, PtyProcess } from './pty-backend';
+import { appendRecent, stripAnsi, tailLines } from '../spaces/text';
 
 export interface FinishedCommand {
   sessionId: SessionId;
@@ -48,9 +49,11 @@ export interface SessionManagerDeps {
   /** Builds the launch for agent sessions (Phase 4). */
   agentLaunch?: (spec: SessionSpec, ctx: { id: string; nonce: string }) => Promise<AgentLaunch>;
   /** Extra environment for a shell tab so agents typed into it can report their status (bash and zsh). */
-  shellStatusEnv?: (c: { id: string; nonce: string; env: SessionInfo['env']; shell: string }) => Promise<Record<string, string> | null>;
+  shellStatusEnv?: (c: { id: string; nonce: string; env: SessionInfo['env']; shell: string; spaceId?: string }) => Promise<Record<string, string> | null>;
   /** Environment added to every shell tab (e.g. keeping Claude Code on the main screen so xterm keeps its scrollback). */
   extraShellEnv?: () => Record<string, string>;
+  /** Environment for the tabs of one Space (its name and a port of its own, so dev servers in two worktrees do not collide). */
+  spaceEnv?: (spaceId: string) => Record<string, string>;
   wslBranch?: (cwd: Extract<EnvPath, { env: 'wsl' }>) => Promise<string | undefined>;
   onData: (id: SessionId, chunk: string) => void;
   onInfo: (info: SessionInfo) => void;
@@ -88,6 +91,8 @@ interface Session {
   activityTimer?: ReturnType<typeof setTimeout>;
   /** The folder the session was asked to start in (only for the log). */
   startCwd?: string;
+  /** The latest output of an agent tab, for an agent that reads another agent (see `recentText`). */
+  recent?: string;
 }
 
 /** How long the tab keeps a tool's label after the tool call ends. */
@@ -169,6 +174,12 @@ export class SessionManager {
     this.emit(s);
   }
 
+  /** What an agent tab printed most recently as text (no escape sequences), for when the page has no screen to read. */
+  recentText(id: SessionId, lines: number): string | undefined {
+    const s = this.sessions.get(id);
+    return s?.recent === undefined ? undefined : tailLines(stripAnsi(s.recent), lines);
+  }
+
   get(id: SessionId): SessionInfo | undefined {
     const s = this.sessions.get(id);
     return s ? { ...s.info } : undefined;
@@ -226,7 +237,7 @@ export class SessionManager {
         ...(spec.cwd ? { cwd: spec.cwd } : {})
       });
       if (profile.integration === 'blocks') {
-        const extra = await this.deps.shellStatusEnv?.({ id, nonce, env: profile.env, shell: profile.shell }).catch(() => null);
+        const extra = await this.deps.shellStatusEnv?.({ id, nonce, env: profile.env, shell: profile.shell, ...(spec.spaceId ? { spaceId: spec.spaceId } : {}) }).catch(() => null);
         if (extra) {
           Object.assign(plan.env, extra);
           if (profile.env.kind === 'wsl') plan.env['WSLENV'] = [plan.env['WSLENV'], ...Object.keys(extra)].filter(Boolean).join(':');
@@ -247,6 +258,12 @@ export class SessionManager {
       if (info.env.kind === 'wsl') plan.env['WSLENV'] = [plan.env['WSLENV'], ...Object.keys(always)].filter(Boolean).join(':');
     }
 
+    const inSpace = spec.spaceId ? this.deps.spaceEnv?.(spec.spaceId) : undefined;
+    if (inSpace && Object.keys(inSpace).length) {
+      Object.assign(plan.env, inSpace);
+      if (info.env.kind === 'wsl') plan.env['WSLENV'] = [plan.env['WSLENV'], ...Object.keys(inSpace)].filter(Boolean).join(':');
+    }
+
     mark('launchBuilt');
     let markExited!: () => void;
     const exited = new Promise<void>((r) => (markExited = r));
@@ -261,7 +278,7 @@ export class SessionManager {
     let pty: PtyProcess;
     try {
       pty = this.deps.backend.spawn({
-        file: plan.file, args: plan.args, cwd: plan.cwd, env: plan.env, cols: spec.cols, rows: spec.rows
+        file: plan.file, args: plan.args, cwd: plan.cwd, env: plan.env, cols: spec.cols, rows: spec.rows, tag: id
       });
     } catch (e) {
       this.deps.log?.('error', 'pty spawn failed', { session: id, shell: info.shell, message: e instanceof Error ? e.message : String(e) });
@@ -300,6 +317,45 @@ export class SessionManager {
     return { ...info };
   }
 
+  /**
+   * Takes over a terminal that kept running while the app was closed (a background process held it). The session is what the app
+   * stored for it; what happens next on the terminal is read as usual. Where the shell was is trusted until its next prompt says
+   * otherwise, so the command bar is there at once.
+   */
+  adopt(stored: SessionInfo, pty: PtyProcess): SessionInfo {
+    const info: SessionInfo = { ...stored, state: stored.state === 'starting' ? 'running' : stored.state, pid: pty.pid || stored.pid };
+    let markExited!: () => void;
+    const exited = new Promise<void>((r) => (markExited = r));
+    const s: Session = {
+      info, tokenizer: new OscTokenizer(), sm: new ShellStateMachine(), anomalies: 0, expectsHello: false,
+      exited, markExited, exitedFlag: false, closing: false,
+      ...(info.cwd ? { startCwd: info.cwd.path } : {})
+    };
+    if (info.integration === 'active' || info.integration === 'degraded') s.sm.resume(info.phase, Date.now(), info.runningAgent?.command);
+    s.sm.blocksCapable = info.integration === 'active';
+    this.sessions.set(info.id, s);
+    this.watchBusy();
+    s.pty = pty;
+    s.pump = new DataPump((chunk) => this.deps.onData(info.id, chunk), () => pty.pause(), () => pty.resume());
+    pty.onError((message) => this.handleFailure(s, message));
+    pty.onData((d) => this.handleData(s, d));
+    pty.onExit((e) => this.handleExit(s, e.exitCode));
+    this.emit(s);
+    return { ...info };
+  }
+
+  /** The app is going away and the terminals stay: nothing is ended, and nobody is told. */
+  detachAll(): void {
+    if (this.busyTimer) clearInterval(this.busyTimer);
+    this.busyTimer = undefined;
+    for (const s of this.sessions.values()) {
+      s.pump?.dispose();
+      if (s.helloTimer) clearTimeout(s.helloTimer);
+      if (s.activityTimer) clearTimeout(s.activityTimer);
+    }
+    this.sessions.clear();
+  }
+
   private baseInfo(
     id: string, nonce: string, spec: SessionSpec, env: SessionInfo['env'],
     shell: SessionInfo['shell'], title: string
@@ -307,7 +363,9 @@ export class SessionManager {
     return {
       id, title, titleSource: spec.title ? 'user' : 'auto', profileId: spec.profileId, env, shell,
       kind: 'shell', presentation: 'classic', integration: 'unavailable', phase: 'unknown',
-      pid: 0, state: 'starting', nonce, createdAt: Date.now()
+      pid: 0, state: 'starting', nonce, createdAt: Date.now(),
+      ...(spec.spaceId ? { spaceId: spec.spaceId } : {}),
+      ...(spec.placement ? { placement: spec.placement } : {})
     };
   }
 
@@ -318,6 +376,7 @@ export class SessionManager {
   private handleData(s: Session, data: string): void {
     traceBlock(s.info.id, { k: 'data', d: data });
     s.pump?.push(data);
+    if (s.info.kind === 'agent' || s.info.runningAgent) s.recent = appendRecent(s.recent ?? '', data);
     let changed = false;
     for (const tok of s.tokenizer.push(data)) {
       // OSC 0 / 2 is the window title: from an agent it names the subject of the session (a label only)
@@ -362,9 +421,9 @@ export class SessionManager {
     }
     if (evType === 'cwd' && s.sm.cwd) changed = this.setCwd(s, s.sm.cwd) || changed;
     if (tr.kind === 'blockStarted' && s.info.kind === 'shell') {
-      const agentId = detectAgentCommand(tr.command.text, s.info.shell);
-      if (agentId) {
-        s.info.runningAgent = { agentId, startedAt: tr.command.startedAt, command: tr.command.text };
+      const run = detectAgentRun(tr.command.text, tr.command.expanded, s.info.shell);
+      if (run) {
+        s.info.runningAgent = { ...run, startedAt: tr.command.startedAt, command: tr.command.text };
         changed = true;
       }
     }

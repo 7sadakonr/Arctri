@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn';
 import { iconUrl } from '@/lib/file-icon';
 import { tNow, useT } from '@/lib/i18n';
 import { useLayout } from '@/stores/layout';
+import { setSidebar } from '@/stores/sidebar-state';
 import { useUi } from '@/stores/ui';
 import { refreshChanges, refreshChangesNow, useChanges, type ChangesData } from '../agents/useChanges';
 import { useGitEpoch, useGitSync } from '@/stores/git-sync';
@@ -307,7 +308,7 @@ export function ChangesView({ info, active }: { info: SessionInfo; active: boole
             type="button"
             data-testid="branch-name"
             title={t('sidebar.branches')}
-            onClick={() => void api.prefs.set({ sidebarView: 'branches' }).then((p) => useUi.getState().setPrefs(p), () => undefined)}
+            onClick={() => setSidebar({ view: 'branches' })}
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-left text-[12px] text-fg hover:bg-hover"
           >
             <GitBranch size={13} className="shrink-0 text-fg-muted" />

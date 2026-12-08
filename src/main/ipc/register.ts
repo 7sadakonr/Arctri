@@ -28,7 +28,10 @@ import { applyUiScale, approveQuit, setQuitPromptReady } from '../window';
 import { setAppMenus } from '../app-menu';
 import type { GitSyncService } from '../git/sync-service';
 import type { UpdateService } from '../update/update-service';
-import type { EnvironmentRef } from '@shared/types/env';
+import type { EnvironmentRef, EnvPath } from '@shared/types/env';
+import type { RepoSpaceSettings } from '@shared/types/space';
+import type { SpaceService } from '../spaces/space-service';
+import type { ScreenReader } from '../spaces/screen-reader';
 
 export interface Services {
   sessions: SessionManager;
@@ -39,6 +42,11 @@ export interface Services {
   agents?: { detect(refresh: boolean): Promise<AgentEntry[]> };
   agentStatus: AgentStatusService;
   savedSessions: () => SavedSession[];
+  workspaces: import('../persistence/workspace-repo').WorkspaceRepo;
+  /** Quits the app and ends the terminals the background process holds (after asking when work is running). */
+  quitAll: () => void;
+  /** Once the sessions are being ended, what the page still reports is no longer what the person left. */
+  workspacesFrozen: () => boolean;
   onPrefsChanged?: (prefs: import('@shared/prefs').Prefs) => void;
   diagnostics: () => Record<string, unknown>;
   envQuery: EnvironmentQuery & GitHistoryQuery;
@@ -46,6 +54,9 @@ export interface Services {
   fileWatcher: FileWatcher;
   gitSync: GitSyncService;
   update: UpdateService;
+  spaces: SpaceService;
+  screens: ScreenReader;
+  spaceSettings: { get(repo: EnvPath): RepoSpaceSettings; set(repo: EnvPath, v: RepoSpaceSettings): void };
   getWindow: () => BrowserWindow | undefined;
   origins: () => string[];
 }
@@ -80,6 +91,25 @@ export function registerIpc(s: Services, hub: PortHub): void {
     return list;
   });
   r.handle('session:saved', () => s.savedSessions());
+  r.on('workspace:save', ({ snapshots }) => {
+    if (!s.workspacesFrozen()) s.workspaces.save(snapshots);
+  });
+  r.on('workspace:saveBlocks', ({ blocks }) => {
+    if (!s.workspacesFrozen()) s.workspaces.saveBlocks(blocks);
+  });
+  r.handle('workspace:loadBlocks', () => s.workspaces.loadBlocks());
+  r.handle('workspace:load', () => {
+    s.workspaces.prune(s.spaces.list().map((x) => x.id));
+    return s.workspaces.loadAll();
+  });
+  r.handle('workspace:close', ({ spaceId, name, path }) => {
+    if (!s.workspacesFrozen()) s.workspaces.close(spaceId, { name, path: path as EnvPath });
+  });
+  r.handle('workspace:closed', () => s.workspaces.listClosed().map(({ json: _json, ...rest }) => rest));
+  r.handle('workspace:reopen', ({ id }) => {
+    const c = s.workspaces.take(id);
+    return c ? { id: c.id, name: c.name, path: c.path, json: c.json } : null;
+  });
   r.on('session:write', ({ id, data }) => s.sessions.write(id, data));
   r.on('session:ack', ({ id, length }) => s.sessions.ack(id, length));
 
@@ -107,6 +137,37 @@ export function registerIpc(s: Services, hub: PortHub): void {
     return s.completion.query(req);
   });
   r.handle('agents:detect', (a) => (s.agents ? s.agents.detect(a?.refresh ?? false) : []));
+
+  // Spaces: a worktree + branch + agent tabs of their own. The page asks; the service decides.
+  r.handle('screen:reply', ({ requestId, text }) => s.screens.reply(requestId, text));
+  r.handle('spaces:list', () => s.spaces.list());
+  r.handle('spaces:create', ({ fromSpaceId, branch }) => s.spaces.create({ fromSpaceId, open: 'shell', ...(branch ? { branch } : {}) }));
+  r.handle('spaces:checkouts', ({ id }) => s.spaces.listCheckouts(id));
+  r.handle('spaces:openCheckout', ({ id, path }) => s.spaces.openCheckout(id, path));
+  r.handle('spaces:ensureProject', ({ cwd }) => s.spaces.ensureProject(cwd as EnvPath));
+  r.handle('spaces:addWorkspace', ({ cwd }) => s.spaces.addWorkspace(cwd as EnvPath));
+  r.handle('spaces:duplicate', ({ id }) => s.spaces.duplicate(id));
+  r.handle('spaces:rename', ({ id, name }) => s.spaces.rename(id, name));
+  r.handle('spaces:openPr', ({ id }) => s.spaces.openPr(id));
+  r.handle('spaces:closeProject', ({ id }) => s.spaces.closeProject(id));
+  r.handle('spaces:assign', ({ sessionId, spaceId }) => s.spaces.assignSession(sessionId, spaceId));
+  r.handle('spaces:diff', ({ id }) => s.spaces.diff(id));
+  r.handle('spaces:diffText', ({ id }) => s.spaces.diffText(id));
+  r.handle('spaces:risk', ({ id }) => s.spaces.risk(id));
+  r.handle('spaces:merge', ({ id }) => s.spaces.merge(id));
+  r.handle('spaces:requestMerge', ({ id }) => s.spaces.requestMerge(id));
+  r.handle('spaces:remove', ({ id, force }) => s.spaces.remove(id, force));
+  r.handle('spaces:send', ({ id, message }) => s.spaces.send(id, message));
+  r.handle('spaces:settingsGet', ({ spaceId }) => {
+    const repo = s.spaces.get(spaceId)?.repoRoot;
+    return repo ? { ok: true as const, root: repo.path as string, settings: s.spaceSettings.get(repo) } : { ok: false as const };
+  });
+  r.handle('spaces:settingsSet', ({ spaceId, settings }) => {
+    const repo = s.spaces.get(spaceId)?.repoRoot;
+    if (!repo) return { ok: false as const };
+    s.spaceSettings.set(repo, settings);
+    return { ok: true as const };
+  });
 
   r.handle('git:changes', async ({ sessionId }) => {
     const info = s.sessions.get(sessionId);
@@ -420,7 +481,7 @@ export function registerIpc(s: Services, hub: PortHub): void {
     if (process.env['ARCTRI_E2E']) notified.push({ sessionId, title, body });
     if (!s.prefs.get().agentNotifications || !Notification.isSupported()) return;
     // the page plays the app's own sound; the system one only when that is off
-    const n = new Notification({ title, body, silent: s.prefs.get().agentSound });
+    const n = new Notification({ title, body, silent: s.prefs.get().agentSoundAttention || s.prefs.get().agentSoundDone });
     n.on('click', () => {
       const win = s.getWindow();
       if (!win) return;
@@ -433,6 +494,7 @@ export function registerIpc(s: Services, hub: PortHub): void {
   });
 
   r.handle('app:quitPromptReady', () => setQuitPromptReady(true));
+  r.handle('app:quitAll', () => s.quitAll());
   r.handle('app:quitConfirmed', () => {
     approveQuit();
     app.quit();

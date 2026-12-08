@@ -16,6 +16,16 @@ describe('buildShellStatusEnv', () => {
     expect(env).toMatchObject({ ARCTRI_EVENT_TOKEN: 'n1', ARCTRI_HOOK_SCRIPT: '/opt/arctri/hook.sh', ARCTRI_EVENTS_DIR: i.eventsDir });
     expect(JSON.parse(readFileSync(i.settingsPath, 'utf8')).hooks.Stop[0].hooks[0].command).toBe("sh '/opt/arctri/hook.sh' claude");
   });
+  it.skipIf(process.platform === 'win32')('adds the Spaces MCP config for claude and the URL and token for codex', async () => {
+    const i = base();
+    const token = 'b'.repeat(48);
+    const mcpFile = join(i.settingsPath, '..', 'mcp.json');
+    const env = await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh', mcp: { url: 'http://127.0.0.1:5000/mcp', token, file: mcpFile } });
+    expect(env).toMatchObject({ ARCTRI_MCP_CONFIG: mcpFile, ARCTRI_MCP_URL: 'http://127.0.0.1:5000/mcp', ARCTRI_MCP_TOKEN: token });
+    expect(JSON.parse(readFileSync(mcpFile, 'utf8')).mcpServers.arctri.headers.Authorization).toBe(`Bearer ${token}`);
+    const none = await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh', mcp: { url: 'http://evil/mcp', token, file: mcpFile } });
+    expect(none).not.toHaveProperty('ARCTRI_MCP_URL');
+  });
   it('WSL paths are translated into the distro', async () => {
     const i = base();
     const env = await buildShellStatusEnv({ ...i, env: { kind: 'wsl', distro: 'Ubuntu' }, shell: 'bash' });

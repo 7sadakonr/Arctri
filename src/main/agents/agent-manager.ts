@@ -6,9 +6,10 @@ import type { AgentLaunch } from '../pty/session-manager';
 import type { ProfileRegistry } from '../shell/registry';
 import { wslExePath, type WslManager } from '../wsl/wsl-manager';
 import { statusLaunch, hooksSupported } from './status/launch';
+import { mcpLaunch } from '../spaces/mcp/launch';
 import { hookScript } from '../paths';
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ADAPTERS, adapterById, isSafeValue, isUnsafeArgs, type AgentAdapter } from './adapters';
 import { userShell, localCwd } from '../shell/local';
 import { findInWsl, findLocal, findOnWindowsPath, isCmdShim, parseVersion, probeLocal, probeWindows, probeWsl } from './detect';
@@ -22,6 +23,8 @@ export interface AgentLaunchContext {
   /** Spool directory the hook script writes status events to, and where the settings file for it goes. */
   eventsDir: string;
   settingsPath: string;
+  /** Where the Spaces MCP server listens and the token this session presents; absent when it is not running. */
+  mcp?: { url: string; token: string };
 }
 
 interface Detected {
@@ -174,8 +177,29 @@ export class AgentManager {
         statusArgs = []; // no hooks is never a reason to fail the launch
       }
     }
+    // Spaces: tell the agent about Arctri's MCP server so it can hand work to agents in other worktrees.
+    let mcpArgs: string[] = [];
+    const mcpEnv: Record<string, string> = {};
+    if (ctx.mcp && !(env.kind === 'windows' && isCmdShim(inst.resolvedPath ?? inst.command))) {
+      try {
+        const file = join(dirname(ctx.settingsPath), `mcp-${ctx.id}.json`);
+        const agentFile = env.kind === 'wsl' ? ((await this.wsl.toPosix(env.distro, file)) ?? '') : file;
+        const m = mcpLaunch(a.id, ctx.mcp.url, ctx.mcp.token, agentFile);
+        if (m.args.length && (!m.file || agentFile)) {
+          if (m.file) {
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, m.file.contents, { mode: 0o600 });
+          }
+          mcpArgs = m.args;
+          Object.assign(mcpEnv, m.env);
+          Object.assign(baseEnv, m.env);
+        }
+      } catch {
+        mcpArgs = []; // no MCP is never a reason to fail the launch
+      }
+    }
     const screenArgs = this.keepMainScreen() ? (a.normalBufferArgs?.(d.capabilities) ?? []) : [];
-    const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs];
+    const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs];
     const summary = a.buildArgs(d.capabilities, o).join(' ');
     const unsafe = isUnsafeArgs(o.extraArgs);
 
@@ -208,7 +232,7 @@ export class AgentManager {
     } else {
       const { cwd, note } = await resolveLinuxCwd(env.distro, spec.cwd, (dn, p) => this.wsl.toPosix(dn, p));
       // the events directory was already translated to a path inside the distro, so it is forwarded as it is
-      baseEnv['WSLENV'] = [baseEnv['WSLENV'], ...WSL_ENV_FORWARD, ...(statusArgs.length ? ['ARCTRI_EVENTS_DIR', 'ARCTRI_EVENT_TOKEN'] : [])].filter(Boolean).join(':');
+      baseEnv['WSLENV'] = [baseEnv['WSLENV'], ...WSL_ENV_FORWARD, ...(statusArgs.length ? ['ARCTRI_EVENTS_DIR', 'ARCTRI_EVENT_TOKEN'] : []), ...Object.keys(mcpEnv)].filter(Boolean).join(':');
       plan = {
         file: wslExePath(),
         args: ['-d', env.distro, '--cd', cwd, '--exec', 'bash', '-lic', 'exec "$0" "$@"', inst.resolvedPath ?? inst.command, ...args],

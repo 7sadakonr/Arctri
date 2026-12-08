@@ -2,6 +2,7 @@ import { OSC_ARCTRI, OSC_MARK, parseOsc } from '@shared/osc/protocol';
 import { ShellStateMachine, type Transition } from '@shared/shell/state-machine';
 import type { BlockSnapshot, CommandBlock } from '@shared/types/block';
 import type { EnvPath, EnvironmentRef, ShellKind } from '@shared/types/env';
+import type { ShellPhase } from '@shared/types/session';
 import { snapshotRange, type BufferLike } from './snapshot';
 
 interface MarkerLike {
@@ -89,6 +90,16 @@ export class BlockTracker {
         if (b.type === 'alternate' && this.current) this.altSeen = true;
       })
     );
+  }
+
+  /**
+   * A terminal taken over after the app was closed and opened again: the shell is where the main process says it is, and the marks that
+   * told so were seen by an earlier window. Without this, the first command typed would find the tracker still waiting for a hello.
+   */
+  resume(phase: ShellPhase): void {
+    if (this.sm.phase !== 'unknown') return;
+    this.sm.resume(phase, this.now());
+    this.events.onPhase?.(this.sm.phase);
   }
 
   update(session: Partial<TrackerSession>): void {

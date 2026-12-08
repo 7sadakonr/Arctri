@@ -27,7 +27,29 @@ const MIGRATIONS: string[] = [
      cwd_distro TEXT,
      cwd_path TEXT,
      updated_at INTEGER NOT NULL
-   );`
+   );`,
+  `CREATE TABLE spaces (
+     id TEXT PRIMARY KEY,
+     repo_env TEXT NOT NULL,
+     repo_distro TEXT,
+     repo_path TEXT NOT NULL,
+     name TEXT NOT NULL,
+     branch TEXT NOT NULL,
+     base_branch TEXT NOT NULL,
+     path TEXT NOT NULL,
+     parent_id TEXT,
+     created_by TEXT NOT NULL,
+     creator_session TEXT,
+     agent_id TEXT,
+     session_ids TEXT NOT NULL DEFAULT '[]',
+     state TEXT NOT NULL,
+     error TEXT,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX spaces_repo ON spaces (repo_env, repo_distro, repo_path);`,
+  `ALTER TABLE spaces ADD COLUMN kind TEXT NOT NULL DEFAULT 'worktree';`,
+  `ALTER TABLE spaces ADD COLUMN slot INTEGER;`,
+  `ALTER TABLE spaces ADD COLUMN custom_name INTEGER;`
 ];
 
 const KEEP_BACKUPS = 2;

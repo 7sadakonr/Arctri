@@ -14,8 +14,10 @@ export interface AppFixture {
 
 export async function launch(extraEnv: Record<string, string> = {}, userData?: string): Promise<AppFixture> {
   const dir = userData ?? mkdtempSync(join(tmpdir(), 'arctri-e2e-'));
+  // ARCTRI_E2E_EXE runs the suite against a built app (e.g. release/mac-arm64/Arctri.app/Contents/MacOS/Arctri)
+  const exe = process.env['ARCTRI_E2E_EXE'];
   const app = await electron.launch({
-    args: ['.'],
+    ...(exe ? { executablePath: exe, args: [] } : { args: ['.'] }),
     cwd: process.cwd(),
     env: { ...process.env, ARCTRI_USER_DATA: dir, ARCTRI_E2E: '1', ...extraEnv } as Record<string, string>
   });

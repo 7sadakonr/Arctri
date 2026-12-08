@@ -6,6 +6,7 @@ import { focusActiveSession } from '@/lib/focus';
 import { useT } from '@/lib/i18n';
 import { useAgentStatus } from '@/stores/agent-status';
 import { useSessions } from '@/stores/sessions';
+import { useSpaces } from '@/stores/spaces';
 import { COMMANDS, OPEN_PALETTE_EVENT, commandCtx, commandShortcut, commandTitle, isEnabled, runCommand, type Command } from '@/commands/registry';
 import { filterRanked } from '@/commands/filter';
 import { runsAgent, tabStatus, type TabStatus } from '@shared/agents/tab-status';
@@ -26,6 +27,8 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const infos = useSessions((s) => s.infos);
   const order = useSessions((s) => s.order);
+  const activeSpaceId = useSpaces((s) => s.activeSpaceId);
+  const sessionSpace = useSpaces((s) => s.sessionSpace);
   const statuses = useAgentStatus((s) => s.byId);
 
   useEffect(() => {
@@ -50,7 +53,8 @@ export function CommandPalette() {
 
     const sessions = order.flatMap((id) => {
       const info = infos[id];
-      if (!info) return [];
+      // like the tab strip, the list is the tabs of the workspace in front
+      if (!info || (activeSpaceId && sessionSpace[id] !== activeSpaceId)) return [];
       const st = statuses[id];
       const agentId = info.kind === 'agent' ? info.agentId : info.runningAgent?.agentId;
       const agent = agentId ? AGENT_META[agentId].name : '';
@@ -65,7 +69,7 @@ export function CommandPalette() {
     // sessions only join the command list once something is typed, so the empty palette stays a list of commands
     const sesRows = mode === 'tabs' || query.trim() ? filterRanked(sessions, query) : [];
     return mode === 'tabs' ? sesRows : [...cmdRows, ...sesRows];
-  }, [open, mode, query, order, infos, statuses, t]);
+  }, [open, mode, query, order, infos, statuses, t, activeSpaceId, sessionSpace]);
 
   useEffect(() => setCursor(0), [query, mode]);
   useEffect(() => {

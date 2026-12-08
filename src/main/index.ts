@@ -1,8 +1,10 @@
+import { spawn } from 'node:child_process';
 import { app, BrowserWindow } from 'electron';
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import Store from 'electron-store';
-import { envKeyOf } from '@shared/types/env';
+import { envKeyOf, sameEnv } from '@shared/types/env';
+import type { RepoSpaceSettings } from '@shared/types/space';
 import { appOrigins, approveQuit, confirmEndRunning, createMainWindow } from './window';
 import { PortHub, registerIpc, sendInfo } from './ipc/register';
 import { FileWatcher } from './files/watcher';
@@ -12,7 +14,15 @@ import { HistoryRepo } from './persistence/history-repo';
 import { PrefsStore } from './persistence/prefs';
 import { migrateLegacyUserData } from './persistence/migrate-legacy';
 import { SessionRepo } from './persistence/session-repo';
+import { openUiDb, WorkspaceRepo } from './persistence/workspace-repo';
 import { WorkerPtyBackend } from './pty/pty-worker-backend';
+import { connectToDaemon } from './daemon/supervisor';
+import { DAEMON_FLAG, runDaemon } from './daemon/daemon-main';
+import { shouldLaunchUi } from './daemon/reopen';
+import type { DaemonServer } from './daemon/daemon-server';
+
+import type { DaemonClient } from './daemon/daemon-client';
+import type { SessionInfo } from '@shared/types/session';
 import { SessionManager } from './pty/session-manager';
 import type { WslDistro } from '@shared/types/wsl';
 import { ProfileRegistry } from './shell/registry';
@@ -28,15 +38,48 @@ import { logger } from './logger';
 import { createUpdateService } from './update/create';
 import { runUpdateSmoke } from './update/smoke';
 import { mark, timing } from './timing';
+import { SpaceRepo } from './spaces/space-repo';
+import { SpaceService, repoKey } from './spaces/space-service';
+import { SpaceMcpServer } from './spaces/mcp/server';
+import { runGh } from './spaces/gh';
+import { ScreenReader } from './spaces/screen-reader';
 
 // Tests run with an isolated profile so they never touch (or lock) the real one. So does a development run (`npm run dev`):
 // the single-instance lock, the database and the preferences all live in the profile folder, and sharing it with an installed
 // Arctri would make whichever starts second quit at once.
 const customProfile = !!process.env['ARCTRI_USER_DATA'] || !app.isPackaged;
 if (process.env['ARCTRI_USER_DATA']) app.setPath('userData', process.env['ARCTRI_USER_DATA']);
-else if (!app.isPackaged) app.setPath('userData', `${app.getPath('userData')}-dev`);
+else if (!app.isPackaged) {
+  // `npm run dev` typed in a Space's terminal: a profile of its own, so it neither fights the one already running for the single-instance lock nor shares its tabs and database
+  const space = (process.env['ARCTRI_SPACE'] ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  app.setPath('userData', `${app.getPath('userData')}-dev${space ? `-${space}` : ''}`);
+}
 
-if (!app.requestSingleInstanceLock()) {
+if (process.argv.includes(DAEMON_FLAG)) {
+  // The background copy of the app: no window, no Dock icon, no single-instance lock (the app itself holds it). Its own Chromium
+  // profile keeps it from touching the app's.
+  app.setPath('userData', join(app.getPath('userData'), 'daemon-profile'));
+  app.dock?.hide();
+  app.on('window-all-closed', () => undefined);
+  // macOS counts this copy as "Arctri is running", so a click on the app's icon (or Spotlight, or Launchpad) comes here once the window
+  // is gone: it brings the window forward when there is one, and starts one when there is not.
+  const startedAt = Date.now();
+  let held: DaemonServer | undefined;
+  let lastLaunch: number | undefined;
+  const wake = (): void => {
+    if (!held) return;
+    if (held.hasClient) return held.focusClient();
+    if (!shouldLaunchUi({ hasClient: false, msSinceStart: Date.now() - startedAt, msSinceLastLaunch: lastLaunch === undefined ? undefined : Date.now() - lastLaunch })) return;
+    lastLaunch = Date.now();
+    // started directly (not through LaunchServices, which would hand the click back to this process)
+    spawn(process.execPath, app.isPackaged ? [] : [app.getAppPath()], { detached: true, stdio: 'ignore', env: { ...process.env, ARCTRI_OPENED_BY_DAEMON: '1' } }).unref();
+  };
+  app.on('activate', wake);
+  app.on('did-become-active', wake);
+  void app.whenReady().then(async () => {
+    held = await runDaemon((code) => app.exit(code));
+  });
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   void start();
@@ -104,12 +147,39 @@ async function start(): Promise<void> {
   mark('appReady');
 
   if (!customProfile) migrateLegacyUserData(app.getPath('userData'), app.getPath('appData'));
-  const store = new Store<{ prefs: unknown; wslZsh: Record<string, boolean>; wslDistros: WslDistro[] }>({ name: 'preferences' });
+  const store = new Store<{ prefs: unknown; wslZsh: Record<string, boolean>; wslDistros: WslDistro[]; spaceSettings: Record<string, RepoSpaceSettings> }>({ name: 'preferences' });
   const prefs = new PrefsStore({ get: () => store.get('prefs'), set: (v) => store.set('prefs', v) });
   const { db, recovered } = openDb(join(app.getPath('userData'), 'arctri.db'));
   if (recovered) logger.warn('database was corrupt and has been recreated');
   const history = new HistoryRepo(db, prefs.get().historyLimit);
   const sessionRepo = new SessionRepo(db);
+  const { db: uiDb, recovered: uiRecovered } = openUiDb(join(app.getPath('userData'), 'ui.db'));
+  if (uiRecovered) logger.warn('ui database was corrupt and has been recreated');
+  const workspaces = new WorkspaceRepo(uiDb);
+  let workspacesFrozen = false;
+  // The background process that holds the terminals. It is experimental and off unless Settings turns it on (ARCTRI_DAEMON=1 on Windows). A test run starts without one (ARCTRI_E2E_DAEMON=1 asks for it), and ARCTRI_NO_DAEMON=1 turns it off anywhere.
+  const daemonWanted =
+    (prefs.get().backgroundDaemon || process.env['ARCTRI_E2E_DAEMON'] === '1') && process.env['ARCTRI_NO_DAEMON'] !== '1' &&
+    (process.platform !== 'win32' || process.env['ARCTRI_DAEMON'] === '1') &&
+    (!process.env['ARCTRI_E2E'] || process.env['ARCTRI_E2E_DAEMON'] === '1') && !process.env['ARCTRI_SMOKE_OUT'];
+  const daemon: DaemonClient | undefined = daemonWanted
+    ? await connectToDaemon({
+        userData: app.getPath('userData'), appVersion: app.getVersion(), args: app.isPackaged ? [DAEMON_FLAG] : [app.getAppPath(), DAEMON_FLAG],
+        conptyBundled: prefs.get().conptyMode === 'bundled', log: (level, msg, detail) => logger[level](msg, detail),
+        ...(process.env['ARCTRI_DAEMON_IDLE_MS'] ? { idleExitMs: Number(process.env['ARCTRI_DAEMON_IDLE_MS']) } : {})
+      }).catch((e) => {
+        logger.warn('connecting to the background process failed', { message: String(e) });
+        return undefined;
+      })
+    : undefined;
+  if (daemonWanted && !daemon) logger.warn('terminals will run inside the app this time');
+  // a click on the app while its window is hidden or behind others
+  daemon?.onFocus(() => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
   const wsl = new WslManager();
   const registry = new ProfileRegistry(wsl, {
     zsh: {
@@ -136,6 +206,7 @@ async function start(): Promise<void> {
   });
 
   const gitSyncRef: { current?: GitSyncService } = {};
+  const spacesRef: { service?: SpaceService; mcp?: SpaceMcpServer } = {};
   const agentStatus = new AgentStatusService({
     root: join(app.getPath('userData'), 'agent-events'),
     log: (message, extra) => logger.info(message, extra),
@@ -152,6 +223,7 @@ async function start(): Promise<void> {
     },
     onChanged: (status, id) => {
       if (win && !win.isDestroyed()) win.webContents.send('agentStatus:changed', { id, status });
+      spacesRef.service?.onStatus(id);
       gitSyncRef.current?.agentChanged(id);
     }
   });
@@ -163,7 +235,8 @@ async function start(): Promise<void> {
     agentLaunch: async (spec, ctx) => {
       const eventsDir = agentStatus.watch(ctx.id, ctx.nonce);
       try {
-        const launch = await agents.launch(spec, { ...ctx, eventsDir, settingsPath: agentStatus.settingsPath(ctx.id) });
+        const mcp = spacesRef.mcp?.port ? { url: spacesRef.mcp.url, token: spacesRef.mcp.issue(ctx.id) } : undefined;
+        const launch = await agents.launch(spec, { ...ctx, eventsDir, settingsPath: agentStatus.settingsPath(ctx.id), ...(mcp ? { mcp } : {}) });
         agentStatus.begin(ctx.id, launch.agentId, launch.statusHooks ? undefined : (launch.noHooksReason ?? 'no-hooks-cli'));
         return launch;
       } catch (e) {
@@ -175,7 +248,8 @@ async function start(): Promise<void> {
       const eventsDir = agentStatus.watch(c.id, c.nonce);
       const env = await buildShellStatusEnv({
         env: c.env, shell: c.shell, nonce: c.nonce, eventsDir, settingsPath: agentStatus.settingsPath(c.id),
-        script: hookScript(), toPosix: (d, p) => wsl.toPosix(d, p)
+        script: hookScript(), toPosix: (d, p) => wsl.toPosix(d, p),
+        ...(spacesRef.mcp?.port ? { mcp: { url: spacesRef.mcp.url, token: spacesRef.mcp.issue(c.id), file: join(dirname(agentStatus.settingsPath(c.id)), `mcp-${c.id}.json`) } } : {})
       });
       if (env) agentStatus.expectHooks(c.id);
       else {
@@ -184,13 +258,15 @@ async function start(): Promise<void> {
       }
       return env;
     },
+    spaceEnv: (id) => spacesRef.service?.envFor(id) ?? {},
     extraShellEnv: (): Record<string, string> => (prefs.get().agentNormalBuffer ? { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1', ARCTRI_NO_ALT_SCREEN: '1' } : {}),
     wslBranch: (cwd) => envQuery.gitBranch({ kind: 'wsl', distro: cwd.distro }, cwd.path),
-    backend: new WorkerPtyBackend(join(import.meta.dirname, 'pty-worker.js'), prefs.get().conptyMode === 'bundled'),
+    backend: daemon ?? new WorkerPtyBackend(join(import.meta.dirname, 'pty-worker.js'), prefs.get().conptyMode === 'bundled'),
     getProfile: (id) => registry.get(id),
     toPosix: (d, p) => wsl.toPosix(d, p),
     onData: (id, chunk) => hub.send(id, chunk),
     onInfo: (info) => {
+      daemon?.setMeta(info.id, info); // what the app needs to take the terminal over again
       if (info.state === 'running') mark('shellSpawned');
       if (info.integration === 'active') {
         mark('shellHello');
@@ -218,8 +294,13 @@ async function start(): Promise<void> {
       sendInfo(win, info);
     },
     onClosed: (id) => {
+      daemon?.forget(id);
+      // a tab closed by hand takes its history with it; the ones ended by quitting keep theirs for next time
+      if (!workspacesFrozen) workspaces.dropBlocks(id);
       hub.detach(id);
       agentStatus.forget(id);
+      spacesRef.mcp?.revoke(id);
+      spacesRef.service?.sessionClosed(id);
       fileWatcher.clear(id);
       attachedAt.delete(id);
       gitSyncRef.current?.detach(id);
@@ -257,24 +338,80 @@ async function start(): Promise<void> {
   });
 
   gitSyncRef.current = gitSync;
+
+  // Spaces: a git worktree + branch + agent per task, and the MCP server that lets an agent hand work to another Space.
+  const spaceStore = {
+    get: (repo: import('@shared/types/env').EnvPath): RepoSpaceSettings => (store.get('spaceSettings') ?? {})[repoKey(repo)] ?? {},
+    set: (repo: import('@shared/types/env').EnvPath, v: RepoSpaceSettings) => store.set('spaceSettings', { ...(store.get('spaceSettings') ?? {}), [repoKey(repo)]: v })
+  };
+  const screens = new ScreenReader(send);
+  const spaces = new SpaceService({
+    store: new SpaceRepo(db),
+    settings: spaceStore.get,
+    sessions: {
+      create: (spec) => sessions.create(spec),
+      get: (id) => sessions.get(id),
+      write: (id, data) => sessions.write(id, data),
+      close: (id) => sessions.close(id)
+    },
+    statusOf: (id) => agentStatus.list().find((a) => a.sessionId === id)?.state,
+    profileFor: (env, kind) => {
+      const all = registry.snapshot().profiles.filter((p) => sameEnv(p.env, env));
+      return (kind === 'shell' ? (all.find((p) => p.integration === 'blocks') ?? all[0]) : all[0])?.id;
+    },
+    lastAgent: () => [...sessions.list()].reverse().find((i) => i.kind === 'agent' && i.agentId)?.agentId ?? 'claude-code',
+    onSession: (info) => hub.attach(info.id),
+    emit: (list) => send('spaces:changed', list),
+    notify: (message) => logger.info(message),
+    runGh,
+    screenOf: async (id, lines) => (await screens.request(id, lines)) ?? sessions.recentText(id, lines)
+  });
+  const spacesMcp = new SpaceMcpServer({
+    service: spaces,
+    cwdOf: (id) => sessions.get(id)?.cwd,
+    statusOf: (id) => agentStatus.list().find((a) => a.sessionId === id)?.state
+  });
+  spacesRef.service = spaces;
+  spacesRef.mcp = spacesMcp;
+  void spacesMcp.start().catch((e) => logger.error('spaces MCP server failed to start', e));
   // Running work: agent tabs, and shells with a command executing. Closing the window and installing an update both ask first.
   const busyCount = () => sessions.busyCount();
   // Saving the tabs and ending every session: once, whichever comes first (quitting, or an update about to install).
   let ended: Promise<void> | undefined;
+  /** "Quit and stop everything": the background process ends its terminals too (also what an update on Windows needs). */
+  let stopDaemonUntil = 0;
+  const stopDaemon = (): boolean => Date.now() < stopDaemonUntil;
   const endSessions = (): Promise<void> =>
     (ended ??= (async () => {
+      workspacesFrozen = true;
       try {
         sessionRepo.saveAll(sessions.list());
       } catch (err) {
         logger.error('saving sessions failed', err);
       }
+      if (daemon && !stopDaemon()) {
+        // the terminals stay where they are; this app only lets go of them
+        await new Promise((r) => setTimeout(r, 150)); // the last info updates reach the background process first
+        sessions.detachAll();
+        daemon.detach();
+        return;
+      }
       await sessions.closeAll(5000);
+      if (daemon) await daemon.shutdown().catch(() => undefined);
     })());
+  const quitAll = (): void => {
+    // the person may take a while over the question, so "stop everything" stays asked for a minute
+    stopDaemonUntil = Date.now() + 60_000;
+    if (!confirmEndRunning(win, sessions.busyIds())) return;
+    app.quit();
+  };
   // An update the user confirmed ends the sessions before the installer starts, so the installer never finds the app still closing them.
   const update = createUpdateService({
     busyCount,
     emit: send,
     onInstall: () => {
+      // the installer replaces files the background process has open (Windows)
+      if (process.platform === 'win32') stopDaemonUntil = Infinity;
       approveQuit();
       return endSessions();
     }
@@ -284,9 +421,12 @@ async function start(): Promise<void> {
 
   registerIpc(
     {
-      sessions, registry, prefs, history, completion, envQuery, fileWatcher, gitSync, wsl, agentStatus, update,
+      sessions, registry, prefs, history, completion, envQuery, fileWatcher, gitSync, wsl, agentStatus, update, spaces, screens, spaceSettings: spaceStore,
       agents: { detect: (refresh) => agents.detect(refresh) },
       savedSessions: () => startupSaved,
+      workspaces,
+      workspacesFrozen: () => workspacesFrozen,
+      quitAll,
       onPrefsChanged: (p) => {
         update.configure(p.updates);
         const dark = p.theme === 'dark';
@@ -306,16 +446,37 @@ async function start(): Promise<void> {
     hub
   );
 
+  // Terminals the background process kept while the app was closed: taken over before the window asks for its sessions.
+  if (daemon) {
+    for (const row of await daemon.list()) {
+      const stored = row.meta as SessionInfo | null | undefined;
+      if (!stored || typeof stored !== 'object' || stored.id !== row.sid) {
+        daemon.forget(row.sid); // nothing is known about it
+        continue;
+      }
+      const held = await daemon.adopt(row.sid, row);
+      if (!held) continue;
+      hub.send(row.sid, held.screen); // what was on the screen, before anything new
+      const info = sessions.adopt(stored, held.pty);
+      if (info.kind === 'agent' || info.runningAgent) agentStatus.watch(info.id, info.nonce);
+      logger.info('took over a terminal from the background process', { session: info.id, pid: info.pid });
+    }
+  }
+
   const create = () => {
     win = createMainWindow(prefs, {
-      busyIds: () => sessions.busyIds()
+      // with a background process the terminals outlive the window: closing it is not what ends the work, so it does not ask
+      busyIds: () => (daemon ? [] : sessions.busyIds())
     });
     win.on('closed', () => (win = undefined));
     win.on('focus', () => gitSync.setFocused(true));
     win.on('blur', () => gitSync.setFocused(false));
     win.once('ready-to-show', () => mark('windowShown'));
+    // opened because the app was clicked: the window comes to the front, not up behind another app
+    if (process.env['ARCTRI_OPENED_BY_DAEMON']) win.once('ready-to-show', () => app.focus({ steal: true }));
   };
   create();
+  void registry.refresh(false).then(() => spaces.restore(new Set(sessions.list().map((i) => i.id)))).catch((e) => logger.error('restoring spaces failed', e));
 
   // Used by scripts/smoke-installed.mjs to check a built or installed app without a debugger.
   if (process.env['ARCTRI_SMOKE_OUT']) void runSmoke(sessions, registry, process.env['ARCTRI_SMOKE_OUT']);
@@ -335,7 +496,7 @@ async function start(): Promise<void> {
   app.on('before-quit', (e) => {
     if (quitting) return;
     // Ask first: by the time the window's own close prompt would run, the sessions would already be closed.
-    if (!confirmEndRunning(win, sessions.busyIds())) {
+    if (!daemon && !confirmEndRunning(win, sessions.busyIds())) {
       e.preventDefault();
       return;
     }
@@ -343,10 +504,12 @@ async function start(): Promise<void> {
     quitting = true;
     void endSessions().finally(() => {
       update.dispose();
+      spacesMcp.stop();
       fileWatcher.dispose();
       gitSync.dispose();
       envQuery.dispose();
       db.close();
+      uiDb.close();
       app.quit();
     });
   });

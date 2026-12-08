@@ -8,7 +8,9 @@ import type { AgentEntry } from '@shared/types/agent';
 export interface Toast {
   id: number;
   text: string;
-  kind: 'info' | 'error';
+  kind: 'info' | 'error' | 'attention';
+  /** A toast that leads somewhere: clicking it runs this (and closes it). */
+  onClick?: () => void;
 }
 
 interface UiState {
@@ -32,7 +34,7 @@ interface UiState {
   openSettings(open: boolean): void;
   setCloneOpen(open: boolean): void;
   setHelpDialog(d: UiState['helpDialog']): void;
-  toast(text: string, kind?: Toast['kind']): void;
+  toast(text: string, kind?: Toast['kind'], opts?: { onClick?: () => void; ms?: number }): void;
   dismissToast(id: number): void;
 }
 
@@ -58,10 +60,10 @@ export const useUi = create<UiState>()((set, get) => ({
   openSettings: (settingsOpen) => set({ settingsOpen }),
   setCloneOpen: (cloneOpen) => set({ cloneOpen }),
   setHelpDialog: (helpDialog) => set({ helpDialog }),
-  toast: (text, kind = 'info') => {
+  toast: (text, kind = 'info', opts = {}) => {
     const id = ++toastId;
-    set((s) => ({ toasts: [...s.toasts, { id, text, kind }].slice(-4) }));
-    setTimeout(() => get().dismissToast(id), kind === 'error' ? 7000 : 2500);
+    set((s) => ({ toasts: [...s.toasts, { id, text, kind, ...(opts.onClick ? { onClick: opts.onClick } : {}) }].slice(-4) }));
+    setTimeout(() => get().dismissToast(id), opts.ms ?? (kind === 'error' ? 7000 : kind === 'attention' ? 8000 : 2500));
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
 }));
