@@ -110,6 +110,8 @@ export const en = {
   'block.rerun': 'Run again',
   'block.collapse': 'Collapse',
   'block.expand': 'Expand',
+  'block.line': '1 line',
+  'block.lines': '{n} lines',
   'block.truncated': 'Earlier output was dropped (scrollback limit)',
   'block.interactive': 'Interactive program',
   'block.noOutput': 'No output',

@@ -23,7 +23,7 @@ export function unpackBlocks(json: string, sessionId: string, sameProcess: boole
     if (!Array.isArray(raw)) return [];
     return raw
       .filter((b): b is CommandBlock => !!b && typeof b === 'object' && typeof (b as CommandBlock).id === 'string' && typeof (b as CommandBlock).command === 'string')
-      .map((b) => ({ ...b, sessionId, ...(b.status === 'running' ? { status: sameProcess ? ('unknown' as const) : ('interrupted' as const) } : {}) }));
+      .map((b) => ({ ...b, sessionId, collapsed: true, ...(b.status === 'running' ? { status: sameProcess ? ('unknown' as const) : ('interrupted' as const) } : {}) }));
   } catch {
     return [];
   }

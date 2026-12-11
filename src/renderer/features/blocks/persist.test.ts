@@ -27,6 +27,10 @@ describe('block history', () => {
     expect(unpackBlocks(json, 's', false)[0]!.status).toBe('interrupted');
   });
 
+  it('brings history back folded, even blocks that were left open', () => {
+    expect(unpackBlocks(packBlocks([block(1, { collapsed: false })]), 's', true)[0]!.collapsed).toBe(true);
+  });
+
   it('ignores text that is not block history', () => {
     expect(unpackBlocks('nope', 's', true)).toEqual([]);
     expect(unpackBlocks('{"a":1}', 's', true)).toEqual([]);

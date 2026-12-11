@@ -17,9 +17,6 @@ test.describe('command blocks (PowerShell 7)', () => {
     const second = blocks(page).nth(1);
     await expect(second).toContainText('line two');
 
-    // short output has nothing to fold away: no button
-    await expect(second.getByRole('button', { name: /collapse|expand/i })).toHaveCount(0);
-
     // copy command and copy output
     await second.hover();
     await second.getByRole('button', { name: /copy command/i }).click();
@@ -36,7 +33,7 @@ test.describe('command blocks (PowerShell 7)', () => {
     await settled(page, 3);
     await expect(blocks(page).nth(2).locator('.block-output').last()).toContainText('line two');
 
-    // long output can be folded away and shown again
+    // output can be folded away and shown again
     await run(page, '1..15 | ForEach-Object { "row $_" }');
     await settled(page, 4);
     const long = blocks(page).nth(3);

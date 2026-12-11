@@ -112,6 +112,8 @@ export const th: Record<MessageKey, string> = {
   'block.rerun': 'รันอีกครั้ง',
   'block.collapse': 'ยุบ',
   'block.expand': 'ขยาย',
+  'block.line': '1 บรรทัด',
+  'block.lines': '{n} บรรทัด',
   'block.truncated': 'ผลลัพธ์ส่วนต้นถูกตัดออก (เกินขีดจำกัด scrollback)',
   'block.interactive': 'โปรแกรมโต้ตอบ',
   'block.noOutput': 'ไม่มีผลลัพธ์',

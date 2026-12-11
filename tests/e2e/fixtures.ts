@@ -94,10 +94,17 @@ export async function runCommand(page: Page, command: string): Promise<void> {
  * Waits until the active tab shows exactly `n` blocks, all of them finished, and the editor is
  * ready again. A block appears when its command starts, so the count alone is not enough.
  */
-export async function settled(page: Page, n: number, timeout = 30_000): Promise<void> {
+export async function settled(page: Page, n: number, timeout = 30_000, opts: { expand?: boolean } = {}): Promise<void> {
   await expect(activeBlocks(page)).toHaveCount(n, { timeout });
   await expect(active(page).locator('[data-block-id] .animate-spin')).toHaveCount(0, { timeout });
   await waitForEditor(page, timeout);
+  if (opts.expand ?? true) await expandBlocks(page);
+}
+
+/** Blocks arrive folded; most tests are about what is inside them. */
+export async function expandBlocks(page: Page): Promise<void> {
+  const folded = active(page).locator('[data-testid="block-toggle"][aria-expanded="false"]');
+  while ((await folded.count()) > 0) await folded.first().click();
 }
 
 /**

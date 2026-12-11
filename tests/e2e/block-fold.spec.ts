@@ -1,0 +1,42 @@
+import { activeBlocks, expect, runCommand, settled, test, waitForEditor } from './fixtures';
+import { join } from 'node:path';
+
+test('a finished command is folded until clicked, and hovering it does not move anything', async ({ ad }) => {
+  const { page } = ad;
+  const shot = async (name: string) => {
+    const dir = process.env['ARCTRI_SHOTS'];
+    if (dir) await page.screenshot({ path: join(dir, `${name}.png`) });
+  };
+  await waitForEditor(page);
+  await runCommand(page, 'echo alpha-output; echo beta-output');
+  await settled(page, 1, 30_000, { expand: false });
+  // long enough to wrap if the buttons took room from it
+  await runCommand(page, `false # ${'a-rather-long-command '.repeat(5)}`);
+  await settled(page, 2, 30_000, { expand: false });
+
+  const first = activeBlocks(page).nth(0);
+  const second = activeBlocks(page).nth(1);
+  await expect(first.locator('.block-output')).toHaveCount(0);
+  await expect(first).toContainText('2 lines');
+  await expect(second).toContainText('exit 1');
+  await shot('blocks-folded');
+
+  const sizes = () => activeBlocks(page).evaluateAll((els) => els.map((e) => [e.getBoundingClientRect().top, e.getBoundingClientRect().height]));
+  // a suggestion list left open by the editor would sit over the blocks
+  await page.keyboard.press('Escape');
+  await page.mouse.move(0, 0);
+  const before = await sizes();
+  for (const b of [first, second]) {
+    await b.hover();
+    await expect(b.getByRole('button', { name: /copy command/i })).toBeVisible();
+    expect(await sizes()).toEqual(before);
+  }
+  await shot('blocks-hover');
+
+  // a click anywhere on the row opens it, another one folds it again
+  await first.getByText('echo alpha-output; echo beta-output').click();
+  await expect(first.locator('.block-output')).toContainText('beta-output');
+  await shot('blocks-open');
+  await first.getByRole('button', { name: /collapse/i }).click();
+  await expect(first.locator('.block-output')).toHaveCount(0);
+});
