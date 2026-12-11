@@ -109,7 +109,7 @@ The editor supports syntax highlighting, search, and **Ctrl+S** to save. The Git
 
 ### Download
 
-Get the installer from the [Releases page](https://github.com/7sadakonr/Arctri/releases): `Arctri-Setup-<version>-x64.exe` for Windows. For macOS, pick Apple Silicon (`arm64`) or Intel (`x64`): download `Arctri-Installer-<version>-<arch>.dmg`, open it and double-click **Install Arctri**. A drag-to-Applications `.dmg` (`Arctri-<version>-<arch>.dmg`) and a plain `.zip` of the app are also provided.
+Get the installer from the [Releases page](https://github.com/7sadakonr/Arctri/releases): `Arctri-Setup-<version>-x64.exe` for Windows. For macOS, pick Apple Silicon (`arm64`) or Intel (`x64`): download `Arctri-<version>-<arch>.dmg`, open it and double-click **Install Arctri**. A plain `.zip` of the app is also provided.
 Builds are betas and **not code-signed** yet: Windows SmartScreen may warn (More info > Run anyway), and macOS blocks the first start (right-click > Open, or on macOS 15 and later **System Settings > Privacy & Security > Open Anyway**). Download only from this repository's Releases page.
 
 ### Install from source

@@ -89,7 +89,7 @@ function buildIcns(pngPath, outIcns) {
 }
 
 const outApp = join(ROOT, 'release', 'Install Arctri.app');
-const outDmg = join(ROOT, 'release', `Arctri-Installer-${version}-${arch}.dmg`);
+const outDmg = join(ROOT, 'release', `Arctri-${version}-${arch}.dmg`);
 
 rmSync(outApp, { recursive: true, force: true });
 rmSync(outDmg, { force: true });

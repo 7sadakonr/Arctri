@@ -59,9 +59,8 @@ win:
   # checksum only; set it together with a signing certificate.
   signAndEditExecutable: true
 mac:
+  # The dmg is not built here: it holds Install Arctri and is made by scripts/build-mac-installer.mjs.
   target:
-    - target: dmg
-      arch: [arm64, x64]
     - target: zip
       arch: [arm64, x64]
   icon: build/icon.png
@@ -78,24 +77,6 @@ mac:
     - '!node_modules/node-pty/prebuilds/win32-*/**'
     - '!node_modules/node-pty/third_party/**'
     - '!node_modules/better-sqlite3/prebuilds/{linux*,win32-*}.node'
-dmg:
-  sign: false
-  title: '${productName} ${version}'
-  background: build/dmg-background.png
-  # taller than the 400pt design: Finder's path and status bars, when the user has them on, take their height from the window
-  window:
-    width: 660
-    height: 456
-  iconSize: 112
-  iconTextSize: 13
-  contents:
-    - x: 185
-      y: 206
-      type: file
-    - x: 475
-      y: 206
-      type: link
-      path: /Applications
 nsis:
   oneClick: false
   perMachine: false
