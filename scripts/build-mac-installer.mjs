@@ -1,4 +1,4 @@
-// Builds a native double-click macOS installer (`Install Arctri.app`) and its shareable `.zip`
+// Builds a native double-click macOS installer (`Install Arctri.app`) and the `.dmg` it is shared in
 // from the unpacked `release/mac-<arch>/Arctri.app` produced by `electron-builder --mac --dir`.
 //
 // Usage:
@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { dmgbuild } from './dmgbuild-bundle.mjs';
 
 if (process.platform !== 'darwin') {
   console.error('build-mac-installer.mjs only runs on macOS');
@@ -88,10 +89,10 @@ function buildIcns(pngPath, outIcns) {
 }
 
 const outApp = join(ROOT, 'release', 'Install Arctri.app');
-const outZip = join(ROOT, 'release', `Arctri-Installer-${version}-${arch}.zip`);
+const outDmg = join(ROOT, 'release', `Arctri-Installer-${version}-${arch}.dmg`);
 
 rmSync(outApp, { recursive: true, force: true });
-rmSync(outZip, { force: true });
+rmSync(outDmg, { force: true });
 
 const contentsDir = join(outApp, 'Contents');
 const macosDir = join(contentsDir, 'MacOS');
@@ -190,10 +191,27 @@ run('/usr/bin/codesign', ['--force', '--sign', '-', outApp]);
 // Finder may have cached a blank icon while the bundle was still being filled; a new modification time makes it look again.
 run('/usr/bin/touch', [outApp]);
 
-// 7. Create shareable macOS zip (extracts directly to Install Arctri.app)
-console.log(`Packaging ${outZip}...`);
-run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', outApp, outZip]);
+// 7. Put it in a disk image: one icon, double-click to install
+console.log(`Packaging ${outDmg}...`);
+const { wrapper, env } = await dmgbuild();
+const settingsDir = mkdtempSync(join(tmpdir(), 'arctri-dmg-'));
+try {
+  const settings = join(settingsDir, 'settings.json');
+  writeFileSync(settings, JSON.stringify({
+    title: 'Install Arctri',
+    icon: join(resourcesDir, 'AppIcon.icns'),
+    background: join(ROOT, 'build/dmg-installer-background.png'),
+    format: 'UDZO',
+    'icon-size': 112,
+    'text-size': 13,
+    window: { position: { x: 400, y: 200 }, size: { width: 660, height: 456 } },
+    contents: [{ x: 330, y: 206, type: 'file', path: outApp }],
+  }));
+  execFileSync(wrapper, ['-s', settings, 'Install Arctri', outDmg], { stdio: 'inherit', env });
+} finally {
+  rmSync(settingsDir, { recursive: true, force: true });
+}
 
 console.log('Done:');
 console.log(`  App: ${outApp}`);
-console.log(`  Zip: ${outZip}`);
+console.log(`  Disk image: ${outDmg}`);

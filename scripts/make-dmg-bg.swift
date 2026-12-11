@@ -1,7 +1,9 @@
 #!/usr/bin/env swift
-// Generates Retina-ready macOS DMG installer backgrounds:
-//   build/dmg-background.png     (660x400, 1x logical points)
-//   build/dmg-background@2x.png  (1320x800, 2x Retina pixels)
+// Generates Retina-ready macOS DMG installer backgrounds. The design sits in the top-left 660x400; the image is larger and plain
+// beyond it, so no bare area shows when the window is taller (Finder's path and status bars are the user's setting) or resized.
+//   build/dmg-background.png     (1320x900, 1x logical points)
+//   build/dmg-background@2x.png  (2640x1800, 2x Retina pixels)
+//   build/dmg-installer-background.png, @2x  (the disk image that holds Install Arctri: one icon, no arrow)
 // Usage: swift scripts/make-dmg-bg.swift [--theme dark|light]
 
 import AppKit
@@ -59,13 +61,15 @@ let lightPalette = Palette(
     guideLine: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.15)
 )
 
-func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throws {
+func renderBackground(scale: CGFloat, palette p: Palette, installer: Bool = false, outPath: String) throws {
     let w: CGFloat = 660
     let h: CGFloat = 400
+    let canvasW: CGFloat = 1320
+    let canvasH: CGFloat = 900
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
-        pixelsWide: Int(w * scale),
-        pixelsHigh: Int(h * scale),
+        pixelsWide: Int(canvasW * scale),
+        pixelsHigh: Int(canvasH * scale),
         bitsPerSample: 8,
         samplesPerPixel: 4,
         hasAlpha: true,
@@ -74,16 +78,19 @@ func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throw
         bytesPerRow: 0,
         bitsPerPixel: 0
     )!
-    rep.size = NSSize(width: w, height: h)
+    rep.size = NSSize(width: canvasW, height: canvasH)
 
     let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
-    ctx.translateBy(x: 0, y: h)
+    ctx.translateBy(x: 0, y: canvasH)
     ctx.scaleBy(x: 1, y: -1)
 
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
 
     let cs = CGColorSpaceCreateDeviceRGB()
+
+    ctx.setFillColor(p.bgBottom.cgColor)
+    ctx.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
 
     // Base vertical gradient
     let grad = CGGradient(colorsSpace: cs, colors: [p.bgTop.cgColor, p.bgBottom.cgColor] as CFArray, locations: [0, 1])!
@@ -101,7 +108,7 @@ func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throw
         if fade > 0.01 {
             ctx.setFillColor(p.dotColor.withAlphaComponent(p.dotColor.alphaComponent * fade).cgColor)
             var gx: CGFloat = 16
-            while gx < w - 10 {
+            while gx < canvasW - 10 {
                 ctx.fillEllipse(in: CGRect(x: gx - 0.75, y: gy - 0.75, width: 1.5, height: 1.5))
                 gx += step
             }
@@ -110,7 +117,7 @@ func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throw
     }
 
     // Header: Title + Subtitle
-    let titleStr = NSAttributedString(string: "Arctri", attributes: [
+    let titleStr = NSAttributedString(string: installer ? "Install Arctri" : "Arctri", attributes: [
         .font: NSFont.systemFont(ofSize: 22, weight: .semibold),
         .foregroundColor: p.titleColor,
         .kern: -0.4
@@ -118,7 +125,7 @@ func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throw
     let titleSize = titleStr.size()
     titleStr.draw(at: CGPoint(x: (w - titleSize.width) / 2, y: 34))
 
-    let subStr = NSAttributedString(string: "Drag Arctri to Applications to install", attributes: [
+    let subStr = NSAttributedString(string: installer ? "Double-click to install" : "Drag Arctri to Applications to install", attributes: [
         .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
         .foregroundColor: p.subtitleColor
     ])
@@ -126,7 +133,7 @@ func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throw
     subStr.draw(at: CGPoint(x: (w - subSize.width) / 2, y: 66))
 
     // Two icon bays aligned with electron-builder.yml contents (x=185 and x=475, y=206)
-    let bayCenters: [CGPoint] = [CGPoint(x: 185, y: 224), CGPoint(x: 475, y: 224)]
+    let bayCenters: [CGPoint] = installer ? [CGPoint(x: 330, y: 224)] : [CGPoint(x: 185, y: 224), CGPoint(x: 475, y: 224)]
     let bayW: CGFloat = 166
     let bayH: CGFloat = 180
     let bayR: CGFloat = 24
@@ -154,44 +161,46 @@ func renderBackground(scale: CGFloat, palette p: Palette, outPath: String) throw
         ctx.restoreGState()
     }
 
-    // Dashed connecting track + centered arrow pill
-    let arrowY: CGFloat = 210
-    ctx.saveGState()
-    ctx.setStrokeColor(p.guideLine.cgColor)
-    ctx.setLineWidth(1.5)
-    ctx.setLineDash(phase: 0, lengths: [3, 4])
-    ctx.move(to: CGPoint(x: 185 + bayW / 2 + 10, y: arrowY))
-    ctx.addLine(to: CGPoint(x: 330 - 23, y: arrowY))
-    ctx.move(to: CGPoint(x: 330 + 23, y: arrowY))
-    ctx.addLine(to: CGPoint(x: 475 - bayW / 2 - 10, y: arrowY))
-    ctx.strokePath()
-    ctx.restoreGState()
+    if !installer {
+        // Dashed connecting track + centered arrow pill
+        let arrowY: CGFloat = 210
+        ctx.saveGState()
+        ctx.setStrokeColor(p.guideLine.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.setLineDash(phase: 0, lengths: [3, 4])
+        ctx.move(to: CGPoint(x: 185 + bayW / 2 + 10, y: arrowY))
+        ctx.addLine(to: CGPoint(x: 330 - 23, y: arrowY))
+        ctx.move(to: CGPoint(x: 330 + 23, y: arrowY))
+        ctx.addLine(to: CGPoint(x: 475 - bayW / 2 - 10, y: arrowY))
+        ctx.strokePath()
+        ctx.restoreGState()
 
-    let pillR: CGFloat = 19
-    let pillRect = CGRect(x: 330 - pillR, y: arrowY - pillR, width: pillR * 2, height: pillR * 2)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: p.cardShadow.cgColor)
-    ctx.setFillColor(p.arrowPillFill.cgColor)
-    ctx.fillEllipse(in: pillRect)
-    ctx.restoreGState()
+        let pillR: CGFloat = 19
+        let pillRect = CGRect(x: 330 - pillR, y: arrowY - pillR, width: pillR * 2, height: pillR * 2)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: p.cardShadow.cgColor)
+        ctx.setFillColor(p.arrowPillFill.cgColor)
+        ctx.fillEllipse(in: pillRect)
+        ctx.restoreGState()
 
-    ctx.setStrokeColor(p.arrowPillBorder.cgColor)
-    ctx.setLineWidth(1.0)
-    ctx.strokeEllipse(in: pillRect)
+        ctx.setStrokeColor(p.arrowPillBorder.cgColor)
+        ctx.setLineWidth(1.0)
+        ctx.strokeEllipse(in: pillRect)
 
-    // Vector arrow
-    ctx.saveGState()
-    ctx.setStrokeColor(p.arrowStroke.cgColor)
-    ctx.setLineWidth(2.0)
-    ctx.setLineCap(.round)
-    ctx.setLineJoin(.round)
-    ctx.move(to: CGPoint(x: 330 - 6.5, y: arrowY))
-    ctx.addLine(to: CGPoint(x: 330 + 6.5, y: arrowY))
-    ctx.move(to: CGPoint(x: 330 + 1.5, y: arrowY - 5))
-    ctx.addLine(to: CGPoint(x: 330 + 6.5, y: arrowY))
-    ctx.addLine(to: CGPoint(x: 330 + 1.5, y: arrowY + 5))
-    ctx.strokePath()
-    ctx.restoreGState()
+        // Vector arrow
+        ctx.saveGState()
+        ctx.setStrokeColor(p.arrowStroke.cgColor)
+        ctx.setLineWidth(2.0)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.move(to: CGPoint(x: 330 - 6.5, y: arrowY))
+        ctx.addLine(to: CGPoint(x: 330 + 6.5, y: arrowY))
+        ctx.move(to: CGPoint(x: 330 + 1.5, y: arrowY - 5))
+        ctx.addLine(to: CGPoint(x: 330 + 6.5, y: arrowY))
+        ctx.addLine(to: CGPoint(x: 330 + 1.5, y: arrowY + 5))
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
 
     NSGraphicsContext.restoreGraphicsState()
 
@@ -210,4 +219,6 @@ let palette = theme == "light" ? lightPalette : darkPalette
 
 try renderBackground(scale: 1.0, palette: palette, outPath: "build/dmg-background.png")
 try renderBackground(scale: 2.0, palette: palette, outPath: "build/dmg-background@2x.png")
-print("DMG backgrounds written (theme: \(theme)): build/dmg-background.png (660x400), build/dmg-background@2x.png (1320x800)")
+try renderBackground(scale: 1.0, palette: palette, installer: true, outPath: "build/dmg-installer-background.png")
+try renderBackground(scale: 2.0, palette: palette, installer: true, outPath: "build/dmg-installer-background@2x.png")
+print("DMG backgrounds written (theme: \(theme)): build/dmg-background.png (1320x900), build/dmg-background@2x.png (2640x1800)")

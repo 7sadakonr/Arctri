@@ -82,6 +82,10 @@ dmg:
   sign: false
   title: '${productName} ${version}'
   background: build/dmg-background.png
+  # taller than the 400pt design: Finder's path and status bars, when the user has them on, take their height from the window
+  window:
+    width: 660
+    height: 456
   iconSize: 112
   iconTextSize: 13
   contents:

@@ -113,9 +113,9 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       - name: Verify signature, hardened runtime and notarization
         if: vars.SIGN_MACOS == 'true'
-        run: node scripts/verify-signing.mjs mac release/mac-arm64/Arctri.app release/mac/Arctri.app release/Arctri-*.dmg
+        run: node scripts/verify-signing.mjs mac release/mac-arm64/Arctri.app release/mac/Arctri.app release/Arctri-[0-9]*.dmg
       - run: node scripts/smoke-installed.mjs
-      # The double-click installer, one zip per architecture. One at a time: both are assembled in release/Install Arctri.app.
+      # The double-click installer, one dmg per architecture. One at a time: both are assembled in release/Install Arctri.app.
       - name: Build the macOS installer
         run: |
           node scripts/build-mac-installer.mjs --arch arm64

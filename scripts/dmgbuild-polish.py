@@ -2,13 +2,13 @@
 """
 Thin wrapper around dmgbuild (invoked via electron-builder's CUSTOM_DMGBUILD_PATH) that fixes
 three macOS Finder quirks in dmgbuild's default JSON mode:
-  1. WindowBounds height includes macOS's 28px titlebar; adding +28 gives an exact 660x400 viewport
-     so the DMG window does not clip or become vertically scrollable.
+  1. WindowBounds height includes macOS's 28px titlebar; adding +28 gives a viewport of exactly the
+     configured size.
   2. icvp fallback backgroundColor defaults to white (1, 1, 1); matching the dark bottom edge
      (#18181c) eliminates any white band during rubber-band scroll or when hidden files are shown.
-  3. Marks .background.tiff and .VolumeIcon.icns invisible (SetFile -a V + chflags hidden) and
-     assigns them off-canvas Iloc coordinates so they never intrude into the 660x400 view even
-     when Finder's "Show Hidden Files" (Cmd+Shift+.) is toggled on.
+  3. Marks the dotfiles invisible (SetFile -a V + chflags hidden) and gives every one a position
+     inside the window: with "Show Hidden Files" (Cmd+Shift+.) on, an item outside it, or one
+     Finder places by itself, makes the window scrollable.
 """
 import argparse
 import os
@@ -22,8 +22,10 @@ from ds_store import DSStoreEntry
 BG_COLOR_RGB = (0.095, 0.095, 0.112)
 TITLEBAR_HEIGHT = 28
 HIDDEN_DOTFILES = [
-    (".background.tiff", (185, 620)),
-    (".VolumeIcon.icns", (475, 620)),
+    (".background.tiff", (70, 80)),
+    (".VolumeIcon.icns", (590, 80)),
+    (".DS_Store", (70, 230)),
+    (".fseventsd", (590, 230)),
 ]
 
 
@@ -42,7 +44,7 @@ def main() -> None:
         (x, y), (w, h) = options["window_rect"]
         options["window_rect"] = ((x, y), (w, h + TITLEBAR_HEIGHT))
 
-    # 2. Hide dotfiles with SetFile -a V + chflags hidden and move their Iloc below the viewport
+    # 2. Hide dotfiles with SetFile -a V + chflags hidden and keep their Iloc inside the viewport
     hide = list(options.get("hide", []))
     locs = dict(options.get("icon_locations", {}))
     for name, pos in HIDDEN_DOTFILES:
