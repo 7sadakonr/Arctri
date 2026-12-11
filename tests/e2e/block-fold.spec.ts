@@ -25,6 +25,8 @@ test('a finished command is folded until clicked, and hovering it does not move 
   // a suggestion list left open by the editor would sit over the blocks
   await page.keyboard.press('Escape');
   await page.mouse.move(0, 0);
+  // new blocks slide in: measure once they have arrived
+  await activeBlocks(page).evaluateAll((els) => Promise.all(els.flatMap((e) => e.getAnimations().map((x) => x.finished))));
   const before = await sizes();
   for (const b of [first, second]) {
     await b.hover();
