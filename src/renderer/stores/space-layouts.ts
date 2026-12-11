@@ -1,4 +1,4 @@
-import type { EnvPath, EnvironmentRef } from '@shared/types/env';
+import type { EnvPath } from '@shared/types/env';
 import type { SessionInfo } from '@shared/types/session';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
@@ -34,11 +34,15 @@ useSpaces.setState({ requestSwitch: switchSpace });
 // ----- opening tabs: which Space they land in -----
 
 /**
- * The folder a new tab starts in when nothing else says: the Space in front, always. A shell of another environment (WSL for a
- * Windows folder) is started there too: the main process translates the path, and says so when it cannot.
+ * The folder a new tab starts in when nothing else says: where the tab in front is now (it follows `cd`), or the folder of the
+ * Space in front when that tab has none. A shell of another environment (WSL for a Windows folder) is started there too: the main
+ * process translates the path, and says so when it cannot.
  */
-export function activeSpaceCwd(_env?: EnvironmentRef): EnvPath | undefined {
-  return spaceById(useSpaces.getState().activeSpaceId)?.path;
+export function activeSpaceCwd(): EnvPath | undefined {
+  const { activeSpaceId, sessionSpace } = useSpaces.getState();
+  const { activeId, infos } = useSessions.getState();
+  const front = activeId && sessionSpace[activeId] === activeSpaceId ? infos[activeId]?.cwd : undefined;
+  return front ?? spaceById(activeSpaceId)?.path;
 }
 
 /** The Space a tab opened in `cwd` belongs to: the one that holds the folder, a new project for a folder nobody holds, or the one in front. */

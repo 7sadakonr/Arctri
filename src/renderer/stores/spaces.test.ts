@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { SessionInfo } from '@shared/types/session';
 import type { Space } from '@shared/types/space';
-import { lastSpaceId, placeSession, spaceForCwd, spaceLabel, uniqueNames, useSpaces } from './spaces';
+import { lastSpaceId, placeSession, SPACE_COLORS, spaceColors, spaceForCwd, spaceLabel, uniqueNames, useSpaces } from './spaces';
 
 const sp = (id: string, path: string, over: Partial<Space> = {}) =>
   ({ id, kind: 'project', name: id, path: { env: 'local', path }, repoRoot: { env: 'local', path }, sessionIds: [], ...over }) as unknown as Space;
@@ -76,3 +76,27 @@ describe('Space placement', () => {
   });
 });
 
+
+describe('workspace colours', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => sp(`s${i}`, `/w/folder-${i}`, { createdAt: i }));
+
+  it('gives every workspace a colour of its own until the palette runs out', () => {
+    const colors = spaceColors(many(SPACE_COLORS));
+    expect(new Set(colors.values()).size).toBe(SPACE_COLORS);
+    for (const c of colors.values()) expect(c >= 1 && c <= SPACE_COLORS).toBe(true);
+    expect(spaceColors(many(SPACE_COLORS + 3)).size).toBe(SPACE_COLORS + 3);
+  });
+
+  it('keeps a folder\'s colour whatever the ids, the order of the list or newer workspaces', () => {
+    const list = many(4);
+    const before = spaceColors(list);
+    const after = spaceColors([...many(6)].reverse());
+    for (const s of list) expect(after.get(s.id)).toBe(before.get(s.id));
+    expect(spaceColors([sp('new-id', '/w/folder-0', { createdAt: 0 })]).get('new-id')).toBe(before.get('s0'));
+  });
+
+  it('tells the same folder opened twice apart', () => {
+    const colors = spaceColors([sp('a', '/w/x', { createdAt: 1 }), sp('b', '/w/x', { createdAt: 2 })]);
+    expect(colors.get('a')).not.toBe(colors.get('b'));
+  });
+});

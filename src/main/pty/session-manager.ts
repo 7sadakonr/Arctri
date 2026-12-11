@@ -98,6 +98,15 @@ interface Session {
 /** How long the tab keeps a tool's label after the tool call ends. */
 const ACTIVITY_HOLD_MS = 1200;
 
+/**
+ * The folder an agent tab is in: where its process starts. For WSL that is the Linux folder asked for (`wsl.exe` itself is spawned in a
+ * Windows folder, which says nothing about where the agent is).
+ */
+function agentFolder(asked: EnvPath | undefined, env: SessionInfo['env'], spawnedIn: string): EnvPath | undefined {
+  if (env.kind === 'wsl') return asked?.env === 'wsl' && asked.distro === env.distro ? asked : undefined;
+  return env.kind === 'windows' ? { env: 'windows', path: spawnedIn as never } : { env: 'local', path: spawnedIn as never };
+}
+
 export class SessionManager {
   private sessions = new Map<SessionId, Session>();
   constructor(private readonly deps: SessionManagerDeps) {}
@@ -232,6 +241,8 @@ export class SessionManager {
       info.agentId = a.agentId;
       info.kind = 'agent';
       info.presentation = 'classic';
+      const cwd = agentFolder(spec.cwd, a.env, plan.cwd);
+      if (cwd) info.cwd = cwd;
       if (a.summary) info.launchSummary = a.summary;
       if (a.unsafe) info.unsafeLaunch = true;
       if (a.capabilities) info.agentCaps = a.capabilities;
@@ -285,6 +296,8 @@ export class SessionManager {
     };
     this.sessions.set(id, s);
     this.watchBusy();
+    // a shell reports its folder at every prompt; an agent never does, so its branch is looked up here
+    if (info.cwd) void this.resolveBranch(s, info.cwd);
 
     let pty: PtyProcess;
     try {
