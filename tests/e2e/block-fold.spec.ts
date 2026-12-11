@@ -29,9 +29,13 @@ test('a finished command is folded until clicked, and hovering it does not move 
   await activeBlocks(page).evaluateAll((els) => Promise.all(els.flatMap((e) => e.getAnimations().map((x) => x.finished))));
   const before = await sizes();
   for (const b of [first, second]) {
-    await b.hover();
-    // the buttons are transparent until hovered, which `toBeVisible` would not notice
-    await expect(b.getByRole('button', { name: /copy command/i }).locator('..')).toHaveCSS('opacity', '1');
+    // the buttons are transparent until hovered, which `toBeVisible` would not notice. A window that has only
+    // just opened can miss the first pointer move, so move again until it takes.
+    await expect(async () => {
+      await page.mouse.move(0, 0);
+      await b.hover();
+      await expect(b.getByRole('button', { name: /copy command/i }).locator('..')).toHaveCSS('opacity', '1', { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
     // sub-pixel layout noise is fine; the jump this guards against was several pixels
     const now = await sizes();
     expect(Math.max(...now.map((v, i) => Math.abs(v - before[i]!)))).toBeLessThan(1);
