@@ -475,18 +475,21 @@ h1 {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  gap: 8px;
+  padding-left: 14px;
   background: var(--ad-panel);
   border-bottom: 1px solid var(--ad-border);
-  font-size: 12px;
-  color: var(--ad-fg-muted);
 }
 
-.a-title b {
-  font-weight: 500;
-  color: var(--ad-fg);
+/* the window's traffic lights */
+.a-title i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
 }
+.a-title i:nth-child(2) { background: #febc2e; }
+.a-title i:nth-child(3) { background: #28c840; }
 
 .a-body {
   flex: 1;
@@ -794,7 +797,7 @@ h1 {
 
       <div class="right" aria-hidden="true">
         <div class="app">
-          <div class="a-title"><svg width="12" height="12" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><b>my-app</b><span>~/Projects/my-app</span></div>
+          <div class="a-title"><i></i><i></i><i></i></div>
           <div class="a-body">
             <div class="a-rail">
               <div class="a-head"><span>Workspaces</span><svg width="16" height="16" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></div>

@@ -187,6 +187,8 @@ run('/usr/bin/ditto', [payloadSource, join(payloadDir, 'Arctri.app')]);
 // 6. Ad-hoc sign the installer wrapper (without --deep so embedded Arctri.app stays untouched)
 console.log('Signing Install Arctri.app (ad-hoc)...');
 run('/usr/bin/codesign', ['--force', '--sign', '-', outApp]);
+// Finder may have cached a blank icon while the bundle was still being filled; a new modification time makes it look again.
+run('/usr/bin/touch', [outApp]);
 
 // 7. Create shareable macOS zip (extracts directly to Install Arctri.app)
 console.log(`Packaging ${outZip}...`);
