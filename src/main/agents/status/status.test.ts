@@ -451,3 +451,127 @@ describe('the model in use', () => {
     expect(s.model).toBe('claude-haiku-5-5');
   });
 });
+
+describe('Antigravity hook parsing', () => {
+  const base = { sessionId: 's', now: 10 };
+  const wrap = (payload: object, model = '') => JSON.stringify({ nonce: 'n', agent: 'antigravity', model, payload });
+
+  it('maps lifecycle events, model and activity accurately', () => {
+    expect(parseEnvelope(wrap({ hookEventName: 'SessionStart', conversationId: 'c1', modelName: 'gemini-4-neon-high' }), 'n', base)).toMatchObject({
+      agentId: 'antigravity', state: 'ready', source: 'antigravity-hook', agentSessionId: 'c1', model: 'gemini-4-neon-high'
+    });
+    expect(parseEnvelope(wrap({ hookEventName: 'PreInvocation', modelName: 'auto' }, 'gemini-4-neon-high'), 'n', base)).toMatchObject({
+      state: 'working', model: 'gemini-4-neon-high'
+    });
+    expect(parseEnvelope(wrap({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf /', toolSummary: 'Run tests' } } }), 'n', base)).toMatchObject({
+      state: 'working', detail: { event: 'PreToolUse', tool: 'run_command' }, activity: 'Run tests'
+    });
+    expect(parseEnvelope(wrap({ hookEventName: 'PreToolUse', toolCall: { name: 'ask_question', args: {} } }), 'n', base)).toMatchObject({
+      state: 'waiting', detail: { event: 'PreToolUse', tool: 'ask_question' }
+    });
+    expect(parseEnvelope(wrap({ hookEventName: 'PostToolUse', toolCall: { name: 'edit_file' } }), 'n', base)).toMatchObject({
+      state: 'working', detail: { event: 'PostToolUse', tool: 'edit_file' }
+    });
+    expect(parseEnvelope(wrap({ hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), 'n', base)).toMatchObject({ state: 'finished' });
+    expect(parseEnvelope(wrap({ hookEventName: 'Stop', terminationReason: 'USER_CANCELED' }), 'n', base)).toMatchObject({ state: 'ready' });
+  });
+});
+
+describe('Antigravity title callback (automatic status, model, topic)', () => {
+  const base = { sessionId: 's', now: 100 };
+  const wrap = (payload: object) => JSON.stringify({ nonce: 'n', agent: 'antigravity-title', model: '', payload });
+
+  it('parses all agent states, approval flag, parenthesized models, and Thai conversation titles', () => {
+    expect(parseEnvelope(wrap({ agent_state: 'authenticating', model: null }), 'n', base)).toMatchObject({
+      agentId: 'antigravity', state: 'starting', source: 'antigravity-title', topic: null
+    });
+    expect(parseEnvelope(wrap({
+      agent_state: 'idle',
+      conversation_id: 'conv-1',
+      conversation_title: 'แก้บั๊กระบบวางรูป',
+      model: { id: 'Gemini 4 Neon (High)', display_name: 'Gemini 4 Neon (High)', effort: 'high' },
+      transcript_path: '/Users/me/.gemini/antigravity-cli/brain/conv-1/transcript.jsonl'
+    }), 'n', base)).toMatchObject({
+      state: 'ready',
+      agentSessionId: 'conv-1',
+      model: 'Gemini 4 Neon (High)',
+      topic: 'แก้บั๊กระบบวางรูป',
+      transcriptPath: '/Users/me/.gemini/antigravity-cli/brain/conv-1/transcript.jsonl'
+    });
+    expect(parseEnvelope(wrap({ agent_state: 'working', conversation_id: 'conv-1' }), 'n', base)?.state).toBe('working');
+    expect(parseEnvelope(wrap({ agent_state: 'tool_use', conversation_id: 'conv-1' }), 'n', base)?.state).toBe('working');
+    expect(parseEnvelope(wrap({ agent_state: 'tool_use', tool_confirmation_pending: true, conversation_id: 'conv-1' }), 'n', base)).toMatchObject({
+      state: 'needs-approval', detail: { event: 'title:approval' }
+    });
+    expect(parseEnvelope(wrap({ agent_state: 'reviewing', conversation_id: 'conv-1' }), 'n', base)?.state).toBe('waiting');
+    expect(parseEnvelope(wrap({ agent_state: 'error', conversation_id: 'conv-1' }), 'n', base)?.state).toBe('finished');
+  });
+
+  it('transitions idle cleanly: startup->ready, working->finished, finished+idle->finished, interrupt+idle->ready, /clear->ready', () => {
+    const root = mkdtempSync(join(tmpdir(), 'arctri-agy-title-'));
+    const topics: Array<string | null> = [];
+    const svc = new AgentStatusService({
+      root,
+      windowFocused: () => false,
+      onTopic: (_id, t) => topics.push(t),
+      onChanged: () => undefined
+    });
+    let t = Date.now() + 60_000;
+    const send = (payload: object) => {
+      const ev = parseEnvelope(wrap(payload), 'n', { sessionId: 'a', now: (t += 10) });
+      expect(ev).not.toBeNull();
+      svc.apply(ev!);
+    };
+    const cur = () => svc.list().find((x) => x.sessionId === 'a');
+
+    svc.begin('a', 'antigravity');
+    send({ agent_state: 'authenticating' });
+    expect(cur()?.state).toBe('starting');
+
+    send({ agent_state: 'idle', model: { display_name: 'Gemini 4 Neon (High)' } });
+    expect(cur()).toMatchObject({ state: 'ready', model: 'Gemini 4 Neon (High)', unread: false });
+
+    send({ agent_state: 'working', conversation_id: 'c1', conversation_title: 'Fix image paste' });
+    expect(cur()?.state).toBe('working');
+    expect(topics.at(-1)).toBe('Fix image paste');
+
+    send({ agent_state: 'tool_use', tool_confirmation_pending: true, conversation_id: 'c1' });
+    expect(cur()).toMatchObject({ state: 'needs-approval', unread: true });
+
+    send({ agent_state: 'working', conversation_id: 'c1' });
+    send({ agent_state: 'idle', conversation_id: 'c1', conversation_title: 'Fix image paste' });
+    const finishedSince = cur()!.since;
+    expect(cur()).toMatchObject({ state: 'finished', unread: true });
+
+    // Follow-up idle tick (e.g. model switched while idle) stays finished and keeps `since`
+    send({ agent_state: 'idle', conversation_id: 'c1', model: { display_name: 'Gemini 4 Argon (Medium)' } });
+    expect(cur()).toMatchObject({ state: 'finished', model: 'Gemini 4 Argon (Medium)', since: finishedSince });
+
+    // /clear drops conversation_id -> resets to ready and clears topic
+    send({ agent_state: 'idle', conversation_id: '' });
+    expect(cur()?.state).toBe('ready');
+    expect(topics.at(-1)).toBeNull();
+
+    // Esc/Ctrl+C interrupt during work -> unknown -> idle becomes ready (not finished)
+    send({ agent_state: 'working', conversation_id: 'c2' });
+    svc.userInput('a', 'interrupt');
+    expect(cur()?.state).toBe('unknown');
+    send({ agent_state: 'idle', conversation_id: 'c2' });
+    expect(cur()?.state).toBe('ready');
+
+    svc.forget('a');
+  });
+
+  it('builds a single --settings file combining title callback and optional altScreenMode', () => {
+    const withBuf = statusLaunch('antigravity', true, '/a/hook.sh', '/a/agy.json', { keepMainScreen: true });
+    expect(withBuf.args).toEqual(['--settings', '/a/agy.json']);
+    expect(JSON.parse(withBuf.settingsFile!.contents)).toEqual({
+      title: { type: 'command', command: "sh '/a/hook.sh' antigravity-title" },
+      altScreenMode: 'never'
+    });
+    const plain = statusLaunch('antigravity', true, '/a/hook.sh', '/a/agy.json', { keepMainScreen: false });
+    expect(JSON.parse(plain.settingsFile!.contents)).toEqual({
+      title: { type: 'command', command: "sh '/a/hook.sh' antigravity-title" }
+    });
+  });
+});

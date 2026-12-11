@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { Prefs } from '@shared/prefs';
+import type { EnvironmentRef } from '@shared/types/env';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
 import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } from '@shared/types/space';
 import type { CompletionResponse } from '@shared/types/completion';
@@ -115,7 +116,12 @@ const api = {
   agents: {
     detect: (refresh = false): Promise<AgentEntry[]> => ipcRenderer.invoke('agents:detect', { refresh }),
     codexNotifications: (sessionId: SessionId, action: 'status' | 'enable'): Promise<{ enabled: boolean; available: boolean; changed?: boolean }> =>
-      ipcRenderer.invoke('agents:codexNotifications', { sessionId, action })
+      ipcRenderer.invoke('agents:codexNotifications', { sessionId, action }),
+    antigravityHooks: (
+      env: EnvironmentRef,
+      action: 'status' | 'enable' | 'disable'
+    ): Promise<{ enabled: boolean; outdated: boolean; available: boolean; changed?: boolean }> =>
+      ipcRenderer.invoke('agents:antigravityHooks', { env, action })
   },
   files: {
     changes: (sessionId: SessionId): Promise<{

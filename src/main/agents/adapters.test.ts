@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { claudeCode, codex, isUnsafeArgs } from './adapters';
+import { antigravity, claudeCode, codex, isUnsafeArgs } from './adapters';
 import { findOnWindowsPath, parseVersion } from './detect';
 
 const CLAUDE_HELP = `
@@ -21,6 +21,16 @@ Options:
       - on-request: the model decides
       - on-failure: ask on failure
       - never: never ask
+`;
+const AGY_HELP = `
+Usage of agy:
+  -c                              Short alias for --continue
+  --continue                      Continue the most recent conversation
+  --dangerously-skip-permissions  Auto-approve all tool permission requests without prompting
+  --mode                          Set the agent execution mode for this session (accept-edits, auto, plan)
+  --model                         Model for the current CLI session
+  --resume                        Alias for --conversation
+  --settings                      Settings for this session only, never saved
 `;
 
 describe('claude code adapter', () => {
@@ -53,6 +63,25 @@ describe('codex adapter', () => {
     expect(codex.buildArgs(caps, { resume: 'last', model: 'gpt-5', permissionMode: 'on-request' })).toEqual([
       '--model', 'gpt-5', '--ask-for-approval', 'on-request', 'resume', '--last'
     ]);
+  });
+});
+
+describe('antigravity adapter', () => {
+  const caps = antigravity.capabilities(AGY_HELP);
+  it('derives capabilities from agy --help and keeps normalBufferArgs', () => {
+    expect(caps.resumeLast).toBe(true);
+    expect(caps.resumePicker).toBe(true);
+    expect(caps.permissionModes).toEqual(['plan', 'accept-edits', 'auto']);
+    expect(caps.launchFlags.noAltScreen).toBe(true);
+    expect(caps.structuredStatus).toBe('hooks');
+    expect(antigravity.capabilities('no settings flag').structuredStatus).toBe('none');
+    expect(antigravity.normalBufferArgs?.(caps)).toEqual(['--settings', '{"altScreenMode":"never"}']);
+  });
+  it('builds argv for resume, model and mode', () => {
+    expect(antigravity.buildArgs(caps, { resume: 'last', model: 'gemini-4-neon-high', permissionMode: 'plan' })).toEqual([
+      '--continue', '--model', 'gemini-4-neon-high', '--mode', 'plan'
+    ]);
+    expect(antigravity.buildArgs(caps, { resume: 'picker' })).toEqual(['--resume']);
   });
 });
 

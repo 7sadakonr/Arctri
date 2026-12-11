@@ -34,7 +34,7 @@ export function AttachmentPreview({ a, onClose }: { a: TrackedAttachment; onClos
     };
   }, [a.src]);
 
-  const src = full ?? a.thumb;
+  const src = full ?? a.preview ?? a.thumb;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent

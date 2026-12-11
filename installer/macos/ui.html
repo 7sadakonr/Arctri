@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Arctri</title>
+<style>
+@font-face {
+  font-family: 'Roboto';
+  font-weight: 400;
+  font-style: normal;
+  src: url('./fonts/roboto-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto';
+  font-weight: 500;
+  font-style: normal;
+  src: url('./fonts/roboto-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-weight: 400;
+  font-style: normal;
+  src: url('./fonts/roboto-mono-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-weight: 500;
+  font-style: normal;
+  src: url('./fonts/roboto-mono-latin-500-normal.woff2') format('woff2');
+}
+
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Dark graphite neutral ramp (matches Arctri globals.css + unslop tokens) */
+  --bg: #141415;
+  --surface-deep: #0f0f10;
+  --card: #161618;
+  --bar: #19191b;
+  --raised: #232325;
+  --keycap: #1e1e21;
+  --hairline: rgba(237, 237, 237, 0.08);
+  --hairline-strong: rgba(237, 237, 237, 0.14);
+  --text-primary: #ededed;
+  --text-secondary: #a1a1a6;
+  --text-muted: #85858b;
+  --btn-bg: #f2f2f2;
+  --btn-bg-hover: #ffffff;
+  --btn-fg: #0f0f10;
+  --btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  --panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --rail-bg: rgba(237, 237, 237, 0.10);
+  --rail-fill: #ededed;
+  --focus-ring: rgba(237, 237, 237, 0.36);
+
+  --ok: #7bc68f;
+  --warn: #d9b36a;
+  --err: #e5484d;
+  --idle: #525258;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #fafafa;
+    --surface-deep: #f1f1f3;
+    --card: #ffffff;
+    --bar: #ffffff;
+    --raised: #f4f4f5;
+    --keycap: #f4f4f5;
+    --hairline: rgba(23, 23, 23, 0.08);
+    --hairline-strong: rgba(23, 23, 23, 0.14);
+    --text-primary: #171717;
+    --text-secondary: #525252;
+    --text-muted: #737373;
+    --btn-bg: #171717;
+    --btn-bg-hover: #262626;
+    --btn-fg: #ffffff;
+    --btn-highlight: 0 1px 2px rgba(0, 0, 0, 0.08);
+    --panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --rail-bg: rgba(23, 23, 23, 0.09);
+    --rail-fill: #171717;
+    --focus-ring: rgba(23, 23, 23, 0.28);
+
+    --ok: #2e8b57;
+    --warn: #b7791f;
+    --err: #dc2626;
+    --idle: #a3a3a3;
+    color-scheme: light;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  animation: enter 340ms var(--ease) both;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Top titlebar strip: traffic lights occupy x:0..78 natively */
+.titlebar {
+  height: 40px;
+  padding: 0 20px 0 84px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.win-meta {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.content {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  min-height: 0;
+}
+
+/* Left column: quiet chrome */
+.left {
+  padding: 12px 24px 24px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.brand img {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: block;
+}
+
+.brand-name {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1;
+}
+
+.brand-ver {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+h1 {
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+.sub {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin-bottom: 24px;
+  min-height: 40px;
+}
+
+.specs {
+  border-top: 1px solid var(--hairline);
+  margin-bottom: 16px;
+}
+
+.spec-row {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+
+.spec-k {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.spec-v {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dest-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin-right: -4px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 172px;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.dest-btn:hover:not(:disabled) {
+  background: var(--raised);
+}
+
+.dest-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dest-btn:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.dest-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dest-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Error note (quiet, inline) */
+.err-note {
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--card);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.err-note.show {
+  display: flex;
+}
+
+.err-note .dot {
+  margin-top: 5px;
+}
+
+/* Bottom control zone (fixed height so states swap without jumping) */
+.footer-zone {
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.actions.hidden {
+  display: none;
+}
+
+.btn-primary {
+  appearance: none;
+  border: 0;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-family: 'Roboto', -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--btn-highlight);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease), transform 120ms var(--ease), opacity 140ms var(--ease);
+}
+
+.btn-primary:hover {
+  background: var(--btn-bg-hover);
+}
+
+.btn-primary:active {
+  transform: scale(0.98);
+}
+
+.btn-primary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.btn-quiet {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-family: 'Roboto', -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms var(--ease), background-color 140ms var(--ease), transform 120ms var(--ease);
+}
+
+.btn-quiet:hover {
+  color: var(--text-primary);
+  background: var(--raised);
+}
+
+.btn-quiet:active {
+  transform: scale(0.98);
+}
+
+.btn-quiet:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Progress block */
+.progress-wrap {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress-wrap.show {
+  display: flex;
+}
+
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.progress-phase {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-pct {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rail {
+  height: 4px;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--rail-bg);
+  overflow: hidden;
+}
+
+.rail-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--rail-fill);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 180ms var(--ease);
+}
+
+/* Right column: The Moment — miniature Arctri terminal surface */
+.right {
+  padding: 4px 0 0 8px;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.moment {
+  width: 100%;
+  height: 100%;
+  background: var(--surface-deep);
+  border-top: 1px solid var(--hairline-strong);
+  border-left: 1px solid var(--hairline-strong);
+  border-top-left-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--panel-highlight);
+}
+
+.m-tabs {
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.m-tab {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.m-tab.active {
+  background: var(--bar);
+  color: var(--text-primary);
+  border: 1px solid var(--hairline);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: background-color 180ms var(--ease);
+}
+
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.dot.err { background: var(--err); }
+.dot.idle { background: var(--idle); }
+
+.m-body {
+  flex: 1;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.cmd-block {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Roboto Mono', monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmd-cwd {
+  color: var(--text-muted);
+}
+
+.cmd-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cmd-exit {
+  color: var(--ok);
+}
+
+.cmd-dur {
+  color: var(--text-muted);
+}
+
+.cmd-line {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 12px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cmd-prompt {
+  color: var(--text-muted);
+}
+
+.cmd-out {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.git-m {
+  color: var(--warn);
+  margin-right: 6px;
+}
+
+.git-a {
+  color: var(--ok);
+  margin-right: 6px;
+}
+
+.agent-turn {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+}
+
+.agent-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.agent-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.agent-model {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.agent-text {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.agent-attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Roboto Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.attach-chip {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--keycap);
+  border: 1px solid var(--hairline);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+}
+
+.agent-prompt {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.agent-prompt-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cursor {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  background: var(--text-secondary);
+  border-radius: 1px;
+}
+
+.m-bar {
+  height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--bar);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.m-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.keycaps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keycap {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--keycap);
+  border: 1px solid var(--hairline);
+  font-family: 'Roboto Mono', monospace;
+  font-size: 10px;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+}
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="titlebar">
+      <div class="win-meta">Arctri Installer</div>
+    </div>
+
+    <div class="content">
+      <div class="left">
+        <div>
+          <div class="brand">
+            <img src="./icon.png" alt="Arctri">
+            <span class="brand-name">Arctri</span>
+            <span class="brand-ver" id="brandVer">0.5.0-beta</span>
+          </div>
+
+          <h1 id="headline">Install Arctri</h1>
+          <p class="sub" id="subhead">Desktop terminal for Claude Code, Codex, Antigravity, and your shell</p>
+
+          <div class="specs">
+            <div class="spec-row">
+              <span class="spec-k">Destination</span>
+              <button class="dest-btn" id="destBtn" type="button" title="Choose install folder">
+                <span class="dest-path" id="destText">/Applications</span>
+                <svg class="dest-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 4l4 4-4 4"/>
+                </svg>
+              </button>
+            </div>
+            <div class="spec-row">
+              <span class="spec-k" id="row2Key">Architecture</span>
+              <span class="spec-v" id="row2Val">arm64</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-k" id="row3Key">Install size</span>
+              <span class="spec-v" id="row3Val">332 MB</span>
+            </div>
+          </div>
+
+          <div class="err-note" id="errNote" role="alert">
+            <span class="dot err"></span>
+            <span id="errText"></span>
+          </div>
+        </div>
+
+        <div class="footer-zone">
+          <div class="actions" id="readyActions">
+            <button class="btn-primary" id="installBtn" type="button">Install to Applications</button>
+            <button class="btn-quiet" id="quitBtn" type="button">Quit</button>
+          </div>
+
+          <div class="progress-wrap" id="progressWrap" aria-live="polite">
+            <div class="progress-head">
+              <span class="progress-phase" id="progressPhase">Preparing destination</span>
+              <span class="progress-pct" id="progressPct">0%</span>
+            </div>
+            <div class="rail">
+              <div class="rail-fill" id="railFill"></div>
+            </div>
+          </div>
+
+          <div class="actions hidden" id="doneActions">
+            <button class="btn-primary" id="openBtn" type="button">Open Arctri</button>
+            <button class="btn-quiet" id="closeBtn" type="button">Close</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="right" aria-hidden="true">
+        <div class="moment">
+          <div class="m-tabs">
+            <div class="m-tab active"><span class="dot ok" id="tabDot"></span>agy</div>
+            <div class="m-tab"><span class="dot warn"></span>claude</div>
+            <div class="m-tab"><span class="dot idle"></span>codex</div>
+            <div class="m-tab">zsh</div>
+          </div>
+
+          <div class="m-body">
+            <div class="cmd-block">
+              <div class="cmd-head">
+                <span class="cmd-cwd">~/Projects/arctri</span>
+                <span class="cmd-meta">
+                  <span class="cmd-exit">exit 0</span>
+                  <span class="cmd-dur">42ms</span>
+                </span>
+              </div>
+              <div class="cmd-line">
+                <span class="cmd-prompt">$</span>
+                <span>git status --short</span>
+              </div>
+              <div class="cmd-out">
+                <div><span class="git-m">M</span>src/main/agents/status/parse.ts</div>
+                <div><span class="git-m">M</span>resources/agent-hooks/arctri-hook.sh</div>
+                <div><span class="git-a">A</span>src/main/agents/status/launch.test.ts</div>
+              </div>
+            </div>
+
+            <div class="agent-turn">
+              <div class="agent-top">
+                <div class="agent-row">
+                  <span class="agent-id"><span class="dot ok" id="agentDot"></span>Antigravity</span>
+                  <span class="agent-model" id="agentState">Ready</span>
+                </div>
+                <div class="agent-text">Status hook and pasted media preview synced across 85 test suites.</div>
+                <div class="agent-attach">
+                  <span class="attach-chip">screenshot.png</span>
+                  <span>1920 x 1080</span>
+                </div>
+              </div>
+              <div class="agent-prompt">
+                <span class="agent-prompt-left"><span>›</span><span>Run release build</span><span class="cursor"></span></span>
+                <span class="keycap">↵</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="m-bar">
+            <div class="m-bar-left">
+              <span class="dot ok" id="barDot"></span>
+              <span id="barStatus">local/applications</span>
+            </div>
+            <div class="keycaps">
+              <span class="keycap">/model</span>
+              <span class="keycap">/compact</span>
+              <span class="keycap">⌘V</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const post = (action) => {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.installer) {
+      window.webkit.messageHandlers.installer.postMessage({ action });
+    }
+  };
+
+  const els = {
+    brandVer: document.getElementById('brandVer'),
+    headline: document.getElementById('headline'),
+    subhead: document.getElementById('subhead'),
+    destBtn: document.getElementById('destBtn'),
+    destText: document.getElementById('destText'),
+    row2Key: document.getElementById('row2Key'),
+    row2Val: document.getElementById('row2Val'),
+    row3Key: document.getElementById('row3Key'),
+    row3Val: document.getElementById('row3Val'),
+    errNote: document.getElementById('errNote'),
+    errText: document.getElementById('errText'),
+    readyActions: document.getElementById('readyActions'),
+    doneActions: document.getElementById('doneActions'),
+    progressWrap: document.getElementById('progressWrap'),
+    progressPhase: document.getElementById('progressPhase'),
+    progressPct: document.getElementById('progressPct'),
+    railFill: document.getElementById('railFill'),
+    installBtn: document.getElementById('installBtn'),
+    quitBtn: document.getElementById('quitBtn'),
+    openBtn: document.getElementById('openBtn'),
+    closeBtn: document.getElementById('closeBtn'),
+    barDot: document.getElementById('barDot'),
+    barStatus: document.getElementById('barStatus'),
+  };
+
+  let state = {
+    mode: 'ready', // ready | installing | done | error
+    version: '0.5.0-beta',
+    arch: 'arm64',
+    installSizeLabel: '332 MB',
+    destinationDir: '/Applications',
+    existingVersion: null,
+  };
+
+  function shortDest(dir) {
+    if (dir === '/Applications') return '/Applications';
+    const parts = dir.split('/').filter(Boolean);
+    if (parts.length <= 2) return dir;
+    return '…/' + parts.slice(-2).join('/');
+  }
+
+  function renderReady() {
+    const isUpdate = Boolean(state.existingVersion);
+    const isApps = state.destinationDir === '/Applications';
+    els.headline.textContent = isUpdate ? 'Update Arctri' : 'Install Arctri';
+    els.subhead.textContent = isUpdate
+      ? `Replace Arctri ${state.existingVersion} with ${state.version}`
+      : 'Desktop terminal for Claude Code, Codex, Antigravity, and your shell';
+    els.destText.textContent = shortDest(state.destinationDir);
+    els.destBtn.title = state.destinationDir;
+    els.destBtn.disabled = false;
+    els.row2Key.textContent = 'Architecture';
+    els.row2Val.textContent = state.arch;
+    els.row3Key.textContent = 'Install size';
+    els.row3Val.textContent = state.installSizeLabel;
+    els.installBtn.textContent = isUpdate
+      ? (isApps ? 'Update in Applications' : 'Update Arctri')
+      : (isApps ? 'Install to Applications' : 'Install Arctri');
+    els.readyActions.classList.remove('hidden');
+    els.doneActions.classList.add('hidden');
+    els.progressWrap.classList.remove('show');
+    els.barDot.className = 'dot ok';
+    els.barStatus.textContent = 'ready to install';
+  }
+
+  function renderInstalling(percent, phase) {
+    els.errNote.classList.remove('show');
+    els.destBtn.disabled = true;
+    els.headline.textContent = 'Installing Arctri';
+    els.subhead.textContent = `Copying to ${state.destinationDir}/Arctri.app`;
+    els.readyActions.classList.add('hidden');
+    els.doneActions.classList.add('hidden');
+    els.progressWrap.classList.add('show');
+    els.progressPhase.textContent = phase || 'Copying Arctri.app';
+    els.progressPct.textContent = `${Math.round(percent)}%`;
+    els.railFill.style.transform = `scaleX(${Math.max(0.02, Math.min(1, percent / 100))})`;
+    els.barDot.className = 'dot warn';
+    els.barStatus.textContent = 'installing';
+  }
+
+  function renderDone(appPath) {
+    els.errNote.classList.remove('show');
+    els.destBtn.disabled = true;
+    els.headline.textContent = 'Arctri is installed';
+    els.subhead.textContent = `Ready to launch from ${shortDest(state.destinationDir)}`;
+    els.row2Key.textContent = 'Version';
+    els.row2Val.textContent = state.version;
+    els.row3Key.textContent = 'Status';
+    els.row3Val.innerHTML = '<span class="dot ok"></span><span>Verified</span>';
+    els.readyActions.classList.add('hidden');
+    els.progressWrap.classList.remove('show');
+    els.doneActions.classList.remove('hidden');
+    els.barDot.className = 'dot ok';
+    els.barStatus.textContent = appPath ? 'installed' : 'ready';
+    els.openBtn.focus();
+  }
+
+  function renderError(message) {
+    state.mode = 'error';
+    renderReady();
+    els.installBtn.textContent = 'Try again';
+    els.errText.textContent = message || 'Installation could not be completed.';
+    els.errNote.classList.add('show');
+    els.barDot.className = 'dot err';
+    els.barStatus.textContent = 'install failed';
+  }
+
+  window.__installerEvent = (ev) => {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'init') {
+      state.version = ev.version || state.version;
+      state.arch = ev.arch || state.arch;
+      state.installSizeLabel = ev.installSizeLabel || state.installSizeLabel;
+      state.destinationDir = ev.destinationDir || state.destinationDir;
+      state.existingVersion = ev.existingVersion || null;
+      els.brandVer.textContent = state.version;
+      state.mode = 'ready';
+      renderReady();
+      if (ev.hasPayload === false) {
+        renderError('Bundled Arctri.app payload is missing from this installer.');
+      }
+    } else if (ev.type === 'destination') {
+      state.destinationDir = ev.destinationDir || state.destinationDir;
+      state.existingVersion = ev.existingVersion || null;
+      if (state.mode === 'ready' || state.mode === 'error') {
+        els.errNote.classList.remove('show');
+        renderReady();
+      }
+    } else if (ev.type === 'progress') {
+      state.mode = 'installing';
+      renderInstalling(ev.percent || 0, ev.phase || 'Installing');
+    } else if (ev.type === 'done') {
+      state.mode = 'done';
+      renderDone(ev.appPath);
+    } else if (ev.type === 'error') {
+      renderError(ev.message);
+    }
+  };
+
+  els.installBtn.addEventListener('click', () => post('install'));
+  els.destBtn.addEventListener('click', () => post('chooseFolder'));
+  els.openBtn.addEventListener('click', () => post('openApp'));
+  els.quitBtn.addEventListener('click', () => post('quit'));
+  els.closeBtn.addEventListener('click', () => post('quit'));
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      if (state.mode === 'ready' || state.mode === 'error') {
+        if (document.activeElement !== els.destBtn && document.activeElement !== els.quitBtn) {
+          e.preventDefault();
+          post('install');
+        }
+      } else if (state.mode === 'done') {
+        if (document.activeElement !== els.closeBtn) {
+          e.preventDefault();
+          post('openApp');
+        }
+      }
+    } else if (e.key === 'Escape') {
+      if (state.mode !== 'installing') {
+        e.preventDefault();
+        post('quit');
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

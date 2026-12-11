@@ -30,6 +30,8 @@ import { WslManager } from './wsl/wsl-manager';
 import { AgentManager } from './agents/agent-manager';
 import { AgentStatusService } from './agents/status-service';
 import { buildShellStatusEnv } from './agents/status/shell-env';
+import { antigravityHooksStatus } from './agents/antigravity-hooks';
+import type { EnvironmentRef } from '@shared/types/env';
 import { CompletionEngine } from './completion/engine';
 import { EnvironmentQueryService } from './env-query/service';
 import { installAppMenu } from './app-menu';
@@ -199,8 +201,15 @@ async function start(): Promise<void> {
   const hub = new PortHub(() => win);
 
   const startupSaved = sessionRepo.load().filter((x) => x.kind === 'shell');
-  const agents = new AgentManager(wsl, registry, () => prefs.get().agentPaths, () => prefs.get().agentNormalBuffer);
   const envQuery = new EnvironmentQueryService();
+  const antigravityHooksInstalled = async (env: EnvironmentRef): Promise<boolean> => {
+    if (env.kind === 'windows') return false;
+    const script = env.kind === 'wsl' ? await wsl.toPosix(env.distro, hookScript()) : hookScript();
+    if (!script) return false;
+    const text = await envQuery.readAntigravityHooks(env);
+    return text !== undefined && antigravityHooksStatus(text, script).enabled;
+  };
+  const agents = new AgentManager(wsl, registry, () => prefs.get().agentPaths, () => prefs.get().agentNormalBuffer, antigravityHooksInstalled);
   const fileWatcher = new FileWatcher((id, dirs) => {
     if (win && !win.isDestroyed()) win.webContents.send('fs:changed', { id, dirs });
   });
@@ -216,6 +225,7 @@ async function start(): Promise<void> {
     },
     windowFocused: () => !!win && !win.isDestroyed() && win.isFocused(),
     onActivity: (id, activity) => sessions.setActivity(id, activity),
+    onTopic: (id, topic) => sessions.setTopic(id, topic),
     transcriptFile: (id, p) => {
       const env = sessions.get(id)?.env;
       if (!env) return null;
@@ -248,6 +258,7 @@ async function start(): Promise<void> {
       const eventsDir = agentStatus.watch(c.id, c.nonce);
       const env = await buildShellStatusEnv({
         env: c.env, shell: c.shell, nonce: c.nonce, eventsDir, settingsPath: agentStatus.settingsPath(c.id),
+        agySettingsPath: agentStatus.agySettingsPath(c.id), keepMainScreen: prefs.get().agentNormalBuffer,
         script: hookScript(), toPosix: (d, p) => wsl.toPosix(d, p),
         ...(spacesRef.mcp?.port ? { mcp: { url: spacesRef.mcp.url, token: spacesRef.mcp.issue(c.id), file: join(dirname(agentStatus.settingsPath(c.id)), `mcp-${c.id}.json`) } } : {})
       });

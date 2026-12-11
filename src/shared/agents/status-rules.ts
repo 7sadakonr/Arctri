@@ -22,10 +22,24 @@ const wantsAttention = (ev: AgentStatusEvent): boolean =>
  * - a weaker source never overrides a known state (a BEL during a hook-driven session adds nothing).
  */
 export function reduceStatus(prev: AgentStatus | undefined, raw: AgentStatusEvent, watching: boolean): AgentStatus {
-  const ev = clampEvent(raw);
+  let ev = clampEvent(raw);
   if (prev) {
     if (ev.timestamp < prev.timestamp || prev.state === 'exited') return prev;
     if (RANK[ev.confidence] < RANK[prev.confidence] && prev.state !== 'unknown' && prev.state !== 'starting') return prev;
+    // Antigravity's `title` callback reports `idle` both on startup and after a turn finishes:
+    // - on /clear (session id dropped or changed), `idle` resets to `ready`;
+    // - after active work (`working` / `needs-approval` / `waiting`), `idle` means the turn finished;
+    // - when already `finished`, a follow-up `idle` tick (e.g. model or title update) stays `finished`.
+    if (ev.source === 'antigravity-title' && ev.detail?.event === 'title:idle') {
+      const sessionReset = !!prev.agentSessionId && (!ev.agentSessionId || ev.agentSessionId !== prev.agentSessionId);
+      if (!sessionReset) {
+        if (prev.state === 'working' || prev.state === 'needs-approval' || prev.state === 'waiting') {
+          ev = { ...ev, state: 'finished' };
+        } else if (prev.state === 'finished') {
+          ev = { ...ev, state: 'finished' };
+        }
+      }
+    }
   }
   const changed = !prev || prev.state !== ev.state;
   const unread = wantsAttention(ev) && !watching ? true : changed ? false : (prev?.unread ?? false);

@@ -9,10 +9,15 @@ describe('detectAgentCommand', () => {
     expect(d('codex resume --last', 'pwsh')).toBe('codex');
     expect(d('claude "แก้บั๊กหน้า login"', 'zsh')).toBe('claude-code');
     expect(d('codex --model gpt-5 "fix it"', 'powershell')).toBe('codex');
+    expect(d('agy', 'zsh')).toBe('antigravity');
+    expect(d('agy --dangerously-skip-permissions', 'zsh')).toBe('antigravity');
+    expect(d('agy --continue --mode plan', 'bash')).toBe('antigravity');
+    expect(d('agy -i "fix it"', 'zsh')).toBe('antigravity');
   });
 
   it('handles paths, extensions, wrappers and environment assignments', () => {
     expect(d('/home/me/.local/bin/claude', 'bash')).toBe('claude-code');
+    expect(d('/Users/me/.local/bin/agy --dangerously-skip-permissions', 'zsh')).toBe('antigravity');
     expect(d('C:\\Users\\Me\\AppData\\codex.exe', 'pwsh')).toBe('codex');
     expect(d('& "C:\\tools\\codex.cmd"', 'pwsh')).toBe('codex');
     expect(d('FOO=1 BAR=2 claude', 'bash')).toBe('claude-code');
@@ -27,6 +32,7 @@ describe('detectAgentCommand', () => {
     expect(d('cd proj; codex', 'zsh')).toBe('codex');
     expect(d('echo a\ncodex', 'bash')).toBe('codex');
     expect(d('git pull || claude', 'bash')).toBe('claude-code');
+    expect(d('cd proj && agy --dangerously-skip-permissions', 'zsh')).toBe('antigravity');
   });
 
   it('recognises package runners and drops the version', () => {
@@ -49,6 +55,13 @@ describe('detectAgentCommand', () => {
     expect(d('codex --help', 'pwsh')).toBeUndefined();
     expect(d('codex mcp add x', 'bash')).toBeUndefined();
     expect(d('npx @openai/codex --version', 'bash')).toBeUndefined();
+    expect(d('agy -p "hi"', 'zsh')).toBeUndefined();
+    expect(d('agy --print "hi"', 'bash')).toBeUndefined();
+    expect(d('agy --prompt "hi"', 'zsh')).toBeUndefined();
+    expect(d('agy models', 'zsh')).toBeUndefined();
+    expect(d('agy mcp list', 'bash')).toBeUndefined();
+    expect(d('agy --version', 'zsh')).toBeUndefined();
+    expect(d('agy --help', 'zsh')).toBeUndefined();
   });
 
   it('ignores look-alikes, quoted text and piped output', () => {
@@ -70,6 +83,7 @@ describe('detectAgentRun (aliases)', () => {
     expect(run('claude-work', work, 'zsh')).toEqual({ agentId: 'claude-code', viaAlias: { name: 'claude-work' } });
     expect(run('claude-work --resume', `${work} --resume`, 'zsh')).toEqual({ agentId: 'claude-code', viaAlias: { name: 'claude-work' } });
     expect(run('cx', 'codex --model gpt-5', 'bash')).toEqual({ agentId: 'codex', viaAlias: { name: 'cx' } });
+    expect(run('ag', 'agy --dangerously-skip-permissions', 'zsh')).toEqual({ agentId: 'antigravity', viaAlias: { name: 'ag' } });
   });
 
   it('says nothing about an alias when the agent is typed by its own name', () => {

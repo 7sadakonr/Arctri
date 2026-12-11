@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { activityOf } from '@shared/agents/activity';
+import { cleanAgentTopic } from '@shared/agents/topic';
 import type { AgentId } from '@shared/types/agent';
 import type { AgentState, AgentStatusEvent } from '@shared/types/agent-status';
 
 /** What the hook script writes: the session secret plus the CLI's own payload, untouched. */
 export const envelopeSchema = z.object({
   nonce: z.string().min(1).max(100),
-  agent: z.enum(['claude', 'codex']),
+  agent: z.enum(['claude', 'codex', 'antigravity', 'antigravity-title']),
   /** The model in use as the hook script found it; empty when it did not. */
   model: z.string().max(200).optional(),
   payload: z.unknown()
@@ -29,10 +30,33 @@ const codexPayload = z.object({
   thread_id: z.string().max(200).optional()
 });
 
+const antigravityPayload = z.object({
+  hookEventName: z.string().max(80),
+  conversationId: z.string().max(200).optional(),
+  modelName: z.string().max(200).optional(),
+  transcriptPath: z.string().max(1000).optional(),
+  terminationReason: z.string().max(80).optional(),
+  toolCall: z.object({
+    id: z.string().max(200).optional(),
+    name: z.string().max(200),
+    args: z.unknown().optional()
+  }).optional()
+});
+
+const antigravityTitlePayload = z.object({
+  agent_state: z.string().max(80),
+  tool_confirmation_pending: z.boolean().optional(),
+  conversation_id: z.string().max(200).optional(),
+  session_id: z.string().max(200).optional(),
+  conversation_title: z.string().max(500).optional(),
+  transcript_path: z.string().max(1000).optional(),
+  model: z.unknown().optional()
+});
+
 type Base = { sessionId: string; now: number };
 
 /** Event names verified against Claude Code 2.1.x hooks (see ADR-010). Anything not listed is not guessed at: it is dropped. */
-const MODEL = /^[A-Za-z0-9._:/@+-]+( [A-Za-z0-9._:/@+-]+)*$/; // an id (claude-opus-5-5) or a name as /model shows it (Opus 5.5)
+const MODEL = /^[A-Za-z0-9._:/@+()-]+( [A-Za-z0-9._:/@+()-]+)*$/; // an id (claude-opus-5-5) or a name as /model shows it (Opus 5.5, Gemini 4 Neon (High))
 /** A model name is shown as it is reported, so it must be plain: anything else is ignored. */
 export const cleanModel = (m: string | undefined): string | undefined => (m && m.length <= 80 && MODEL.test(m) ? m : undefined);
 
@@ -92,6 +116,60 @@ export function parseCodexNotify(payload: unknown, b: Base): AgentStatusEvent | 
   };
 }
 
+/** Antigravity lifecycle hooks (`~/.gemini/config/hooks.json`, camelCase protojson payloads). */
+export function parseAntigravityHook(payload: unknown, b: Base): AgentStatusEvent | null {
+  const p = antigravityPayload.safeParse(payload);
+  if (!p.success) return null;
+  const { hookEventName: event, conversationId, terminationReason, toolCall } = p.data;
+  const tool = toolCall?.name;
+  let state: AgentState | undefined;
+  switch (event) {
+    case 'SessionStart': state = 'ready'; break;
+    case 'PreInvocation':
+    case 'PostToolUse':
+    case 'PostInvocation': state = 'working'; break;
+    case 'PreToolUse': state = tool === 'ask_question' ? 'waiting' : 'working'; break;
+    case 'Stop': state = terminationReason === 'USER_CANCELED' ? 'ready' : 'finished'; break;
+  }
+  if (!state) return null;
+  return {
+    sessionId: b.sessionId, agentId: 'antigravity', state, timestamp: b.now, source: 'antigravity-hook', confidence: 'high',
+    ...(conversationId ? { agentSessionId: conversationId } : {}),
+    detail: { event, ...(tool && (event === 'PreToolUse' || event === 'PostToolUse') ? { tool } : {}) }
+  };
+}
+
+/** Antigravity per-session `title` callback (`--settings`, JSON state payload emitted on every agent_state change). */
+export function parseAntigravityTitle(payload: unknown, b: Base): AgentStatusEvent | null {
+  const p = antigravityTitlePayload.safeParse(payload);
+  if (!p.success) return null;
+  const { agent_state: rawState, tool_confirmation_pending: pending, conversation_id, session_id } = p.data;
+  let state: AgentState | undefined;
+  let event: string;
+  if (pending) {
+    state = 'needs-approval';
+    event = 'title:approval';
+  } else {
+    event = `title:${rawState}`;
+    switch (rawState) {
+      case 'initializing':
+      case 'authenticating': state = 'starting'; break;
+      case 'idle': state = 'ready'; break;
+      case 'working':
+      case 'tool_use': state = 'working'; break;
+      case 'reviewing': state = 'waiting'; break;
+      case 'error': state = 'finished'; break;
+    }
+  }
+  if (!state) return null;
+  const cid = conversation_id || session_id;
+  return {
+    sessionId: b.sessionId, agentId: 'antigravity', state, timestamp: b.now, source: 'antigravity-title', confidence: 'high',
+    ...(cid ? { agentSessionId: cid } : {}),
+    detail: { event }
+  };
+}
+
 /** When the hook script wrote the event (it adds `ts`: nanoseconds, or seconds where `date` has no `%N`). Only for measuring delay. */
 export function sentAtMs(text: string): number | undefined {
   const m = /"ts":(\d{9,19})/.exec(text.slice(0, 200));
@@ -121,16 +199,36 @@ export function parseEnvelope(text: string, expectedNonce: string, b: Base): Age
   }
   const e = envelopeSchema.safeParse(json);
   if (!e.success || e.data.nonce !== expectedNonce) return null;
-  const ev = e.data.agent === 'claude' ? parseClaudeHook(e.data.payload, b) : parseCodexNotify(e.data.payload, b);
+  const ev =
+    e.data.agent === 'claude' ? parseClaudeHook(e.data.payload, b)
+    : e.data.agent === 'antigravity' ? parseAntigravityHook(e.data.payload, b)
+    : e.data.agent === 'antigravity-title' ? parseAntigravityTitle(e.data.payload, b)
+    : parseCodexNotify(e.data.payload, b);
   if (!ev) return ev;
   const claude = e.data.agent === 'claude' ? claudePayload.safeParse(e.data.payload).data : undefined;
-  const model = cleanModel(e.data.model) ?? payloadModel(claude?.model);
+  const agy = e.data.agent === 'antigravity' ? antigravityPayload.safeParse(e.data.payload).data : undefined;
+  const agyTitle = e.data.agent === 'antigravity-title' ? antigravityTitlePayload.safeParse(e.data.payload).data : undefined;
+  const agyModel = agy?.modelName && agy.modelName !== 'auto' ? cleanModel(agy.modelName) : undefined;
+  const model = cleanModel(e.data.model) ?? payloadModel(claude?.model) ?? payloadModel(agyTitle?.model) ?? agyModel;
   const event = ev.detail?.event;
-  const activity = !claude ? undefined
-    : event === 'PreToolUse' && claude.tool_name ? activityOf(claude.tool_name, claude.tool_input)
+  const activity = claude
+    ? (event === 'PreToolUse' && claude.tool_name ? activityOf(claude.tool_name, claude.tool_input) : undefined)
+    : agy
+      ? (event === 'PreToolUse' && agy.toolCall?.name ? activityOf(agy.toolCall.name, agy.toolCall.args) : undefined)
+      : undefined;
+  const topic = agyTitle
+    ? (agyTitle.conversation_title !== undefined
+        ? (cleanAgentTopic(agyTitle.conversation_title) ?? null)
+        : (!(agyTitle.conversation_id || agyTitle.session_id) ? null : undefined))
     : undefined;
-  const transcriptPath = cleanTranscriptPath(claude?.transcript_path);
-  return model || activity || transcriptPath
-    ? { ...ev, ...(model ? { model } : {}), ...(activity ? { activity } : {}), ...(transcriptPath ? { transcriptPath } : {}) }
+  const transcriptPath = cleanTranscriptPath(claude?.transcript_path ?? agy?.transcriptPath ?? agyTitle?.transcript_path);
+  return model || activity || transcriptPath || topic !== undefined
+    ? {
+        ...ev,
+        ...(model ? { model } : {}),
+        ...(activity ? { activity } : {}),
+        ...(topic !== undefined ? { topic } : {}),
+        ...(transcriptPath ? { transcriptPath } : {})
+      }
     : ev;
 }

@@ -15,7 +15,7 @@ describe('space MCP', () => {
     const l = (await handleRpc(deps, 's', { jsonrpc: '2.0', id: 2, method: 'tools/list' }))?.['result'] as { tools: Array<{ name: string; inputSchema: { properties: Record<string, { type: string; enum?: string[] }>; required: string[] } }> };
     const tool = (n: string) => l.tools.find((t) => t.name === n)!.inputSchema;
     expect(tool('agent_spawn').properties['direction']).toMatchObject({ type: 'string', enum: ['right', 'down'] });
-    expect(tool('agent_spawn').properties['agent']).toMatchObject({ enum: ['claude-code', 'codex'] });
+    expect(tool('agent_spawn').properties['agent']).toMatchObject({ enum: ['claude-code', 'codex', 'antigravity'] });
     expect(tool('agent_wait').properties['until']?.enum).toEqual(['stopped', 'blocked', 'done']);
     expect(tool('agent_wait').properties['timeoutMs']?.type).toBe('number');
     expect(tool('agent_read').properties['lines']?.type).toBe('number');
@@ -44,6 +44,7 @@ describe('space MCP', () => {
     const tok = 'a'.repeat(48);
     expect(mcpLaunch('claude-code', 'http://127.0.0.1:5000/mcp', tok, '/tmp/m.json').args).toEqual(['--mcp-config=/tmp/m.json']);
     expect(mcpLaunch('codex', 'http://127.0.0.1:5000/mcp', tok, '').env).toEqual({ ARCTRI_MCP_TOKEN: tok });
+    expect(mcpLaunch('antigravity', 'http://127.0.0.1:5000/mcp', tok, '/tmp/m.json')).toEqual({ args: [], env: {} });
     expect(mcpLaunch('codex', 'http://evil.example/mcp', tok, '').args).toEqual([]);
     expect(mcpLaunch('codex', 'http://127.0.0.1:5000/mcp', 'bad', '').args).toEqual([]);
   });

@@ -1,5 +1,5 @@
 /** Names an agent CLI sets as its window title when it has no subject: they say nothing about what it is doing. */
-const GENERIC = new Set(['claude', 'claude code', 'codex', 'openai codex', 'codex cli']);
+const GENERIC = new Set(['claude', 'claude code', 'codex', 'openai codex', 'codex cli', 'antigravity', 'antigravity cli', 'agy']);
 
 const MAX_TOPIC = 80;
 

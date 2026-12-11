@@ -1,3 +1,4 @@
+import type { AgentId } from '@shared/types/agent';
 import type { AgentState } from '@shared/types/agent-status';
 import type { EnvPath } from '@shared/types/env';
 import type { Space } from '@shared/types/space';
@@ -16,7 +17,7 @@ const schemas = {
   space_create: z.object({
     prompt: z.string().min(1).max(20_000),
     name: z.string().max(60).optional(),
-    agent: z.enum(['claude-code', 'codex']).optional(),
+    agent: z.enum(['claude-code', 'codex', 'antigravity']).optional(),
     base: z.string().max(200).optional(),
     isolate: z.boolean().optional()
   }),
@@ -28,7 +29,7 @@ const schemas = {
   space_delete: z.object({ id, force: z.boolean().optional() }),
   agent_spawn: z.object({
     prompt: z.string().min(1).max(20_000),
-    agent: z.enum(['claude-code', 'codex']).optional(),
+    agent: z.enum(['claude-code', 'codex', 'antigravity']).optional(),
     direction: z.enum(['right', 'down']).optional()
   }),
   agent_list: z.object({}),
@@ -39,14 +40,14 @@ const schemas = {
 } as const;
 
 export const TOOL_DEFS = [
-  { name: 'space_create', description: 'Hand a task to another agent. By default (isolate true) it works in its own git worktree, a "Space" that branches from your current branch and cannot clash with your files: use this for work that edits code. With isolate false it starts beside you in the same folder, with no copy: use that for reading, reviewing or researching. You can open a limited number; those agents cannot open more.', input: { prompt: 'string: the task for the new agent', name: 'string?: short name', agent: '"claude-code" | "codex"?', base: 'string?: base branch', isolate: 'boolean?: default true' }, required: ['prompt'] },
+  { name: 'space_create', description: 'Hand a task to another agent. By default (isolate true) it works in its own git worktree, a "Space" that branches from your current branch and cannot clash with your files: use this for work that edits code. With isolate false it starts beside you in the same folder, with no copy: use that for reading, reviewing or researching. You can open a limited number; those agents cannot open more.', input: { prompt: 'string: the task for the new agent', name: 'string?: short name', agent: '"claude-code" | "codex" | "antigravity"?', base: 'string?: base branch', isolate: 'boolean?: default true' }, required: ['prompt'] },
   { name: 'space_list', description: 'List the Spaces in this repository with their branch, owner and the agent\'s state.', input: {}, required: [] },
   { name: 'space_status', description: 'The state of one Space: its agent (working, waiting, finished), commits ahead of its base, uncommitted changes and changed files.', input: { id: 'string' }, required: ['id'] },
   { name: 'space_diff', description: 'Changed files of a Space against its base, or the full diff with full=true.', input: { id: 'string', full: 'boolean?' }, required: ['id'] },
   { name: 'space_send', description: 'Send a message to the agent of a Space you created. It is typed in when that agent is waiting.', input: { id: 'string', message: 'string' }, required: ['id', 'message'] },
   { name: 'space_merge', description: 'Merge a Space into the branch it started from (no fast-forward), then remove it. With no id it is the Space you are working in: commit everything and merge the base into your branch first. Otherwise a Space you created. Refuses with uncommitted work, aborts on conflicts.', input: { id: 'string?' }, required: [] },
   { name: 'space_delete', description: 'Delete a Space you created and its branch. Refuses when it has uncommitted or unmerged work unless force is true.', input: { id: 'string', force: 'boolean?' }, required: ['id'] },
-  { name: 'agent_spawn', description: 'Start another agent in a pane beside yours (same folder, same files, no copy) and give it a task. You keep the focus. Returns its id. Then agent_wait for it, agent_read what it printed, agent_send follow-up work and agent_close when done. Use this for reading, reviewing, researching or running something alongside. For work that edits code use space_create, so the files cannot clash. An agent started this way cannot start agents of its own.', input: { prompt: 'string: the task for the new agent', agent: '"claude-code" | "codex"?', direction: '"right" | "down"?: where the pane goes, default right' }, required: ['prompt'] },
+  { name: 'agent_spawn', description: 'Start another agent in a pane beside yours (same folder, same files, no copy) and give it a task. You keep the focus. Returns its id. Then agent_wait for it, agent_read what it printed, agent_send follow-up work and agent_close when done. Use this for reading, reviewing, researching or running something alongside. For work that edits code use space_create, so the files cannot clash. An agent started this way cannot start agents of its own.', input: { prompt: 'string: the task for the new agent', agent: '"claude-code" | "codex" | "antigravity"?', direction: '"right" | "down"?: where the pane goes, default right' }, required: ['prompt'] },
   { name: 'agent_list', description: 'The agents in your workspace with their state (working, waiting, needs-approval, finished, ready, exited), which ones you started (mine) and which one is you.', input: {}, required: [] },
   { name: 'agent_read', description: 'What the terminal of an agent in your workspace shows now: its last lines, as text.', input: { id: 'string', lines: 'number?: how many lines, default 80, at most 500' }, required: ['id'] },
   { name: 'agent_wait', description: 'Wait until an agent in your workspace stops, and return its state. until: stopped (default: finished, ready or waiting for a person), blocked (waiting for an answer or an approval) or done (finished). Returns timedOut true if it is still busy after timeoutMs (default 120000, at most 600000): wait again, or read it.', input: { id: 'string', until: '"stopped" | "blocked" | "done"?', timeoutMs: 'number?: default 120000' }, required: ['id'] },
@@ -107,7 +108,7 @@ export async function callTool(deps: ToolDeps, caller: string, name: string, raw
       if (a['isolate'] === false) {
         const r = unwrap(await service.openAgentHere({
           caller: me, cwd, prompt: a['prompt'] as string,
-          ...(a['agent'] ? { agentId: a['agent'] as 'claude-code' | 'codex' } : {})
+          ...(a['agent'] ? { agentId: a['agent'] as AgentId } : {})
         }));
         return { opened: 'agent beside you', space: r.space.name, tab: r.sessionId };
       }
@@ -115,7 +116,7 @@ export async function callTool(deps: ToolDeps, caller: string, name: string, raw
       const s = unwrap(await service.create({
         cwd, prompt: a['prompt'] as string, caller: me,
         ...(a['name'] ? { name: a['name'] as string } : {}),
-        ...(a['agent'] ? { agentId: a['agent'] as 'claude-code' | 'codex' } : {}),
+        ...(a['agent'] ? { agentId: a['agent'] as AgentId } : {}),
         ...(a['base'] ? { baseBranch: a['base'] as string } : {})
       }));
       return brief(s, undefined, deps);
@@ -123,7 +124,7 @@ export async function callTool(deps: ToolDeps, caller: string, name: string, raw
     case 'agent_spawn': {
       const r = unwrap(await service.openAgentHere({
         caller: me, cwd, prompt: a['prompt'] as string,
-        ...(a['agent'] ? { agentId: a['agent'] as 'claude-code' | 'codex' } : {}),
+        ...(a['agent'] ? { agentId: a['agent'] as AgentId } : {}),
         ...(a['direction'] ? { direction: a['direction'] as 'right' | 'down' } : {})
       }));
       return { id: r.sessionId, workspace: r.space.name, next: 'agent_wait with this id, then agent_read' };

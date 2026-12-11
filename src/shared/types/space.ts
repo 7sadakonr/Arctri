@@ -1,4 +1,5 @@
 import type { EnvPath } from './env';
+import type { AgentId } from './session';
 
 export type SpaceId = string;
 export type SpaceKind = 'project' | 'worktree';
@@ -20,7 +21,7 @@ export interface Space {
   createdBy: 'user' | 'agent';
   /** The session of the agent that created it, when it was not in a Space itself. */
   creatorSessionId?: string;
-  agentId?: 'claude-code' | 'codex';
+  agentId?: AgentId;
   /** Sessions (tabs) that belong to this Space. */
   sessionIds: string[];
   state: SpaceState;

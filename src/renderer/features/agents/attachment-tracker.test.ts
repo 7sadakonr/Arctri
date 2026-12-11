@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { GRACE_MS, inputRegion, numberOf, reconcile, type InputPatterns, type TrackedAttachment } from './attachment-tracker';
+import { AGENT_META } from '@shared/agents/meta';
+import { GRACE_MS, inputRegion, isBannerMediaToken, numberOf, placeholdersIn, reconcile, type InputPatterns, type TrackedAttachment } from './attachment-tracker';
 
 const claude: InputPatterns = { prompt: /^\s*[│|]?\s*[>❯]/, placeholder: /\[Image #\d+\]/g };
+const agy: InputPatterns = AGENT_META.antigravity.input;
 
 const att = (over: Partial<TrackedAttachment> = {}): TrackedAttachment => ({
   id: '1', ref: '@docs/a.png', name: 'a.png', image: true, addedAt: 0, tokensBefore: [], seen: false, ...over
@@ -69,6 +71,86 @@ describe('reconcile', () => {
 describe('numberOf', () => {
   it('reads N from the placeholder', () => {
     expect(numberOf({ token: '[Image #12]' })).toBe(12);
+    expect(numberOf({ token: '[Media #2]' })).toBe(2);
     expect(numberOf({})).toBeUndefined();
+    expect(isBannerMediaToken('[Media #1]')).toBe(true);
+    expect(isBannerMediaToken('[Image #1]')).toBe(false);
+  });
+});
+
+describe('Antigravity media banner', () => {
+  const divider = '────────────────────────────────────────────────────────────────────────────────';
+
+  it('tracks a single collapsed pasted image above the prompt divider with thumb and high-res preview', () => {
+    const screen = [
+      '  ▸ 📎 1 media attached (clipboard, 29 KB, image/png)  (ctrl+o to expand)',
+      divider,
+      '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)',
+      divider
+    ];
+    const out = reconcile(screen, [], agy, 10, () => ({ name: 'image', thumb: 'data:thumb1', preview: 'data:full1' }));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ token: '[Media #1]', thumb: 'data:thumb1', preview: 'data:full1', image: true });
+    expect(numberOf(out[0]!)).toBe(1);
+  });
+
+  it('tracks multiple pasted images in both collapsed and expanded (ctrl+o) views, preserving earlier thumbnails', () => {
+    const screen1 = [
+      '  ▸ 📎 1 media attached (clipboard, 29 KB, image/png)  (ctrl+o to expand)',
+      divider,
+      '> ',
+      divider
+    ];
+    const previews = [
+      { name: 'image', thumb: 'data:t1', preview: 'data:f1' },
+      { name: 'image', thumb: 'data:t2', preview: 'data:f2' }
+    ];
+    const first = reconcile(screen1, [], agy, 10, () => previews.shift());
+    expect(first).toHaveLength(1);
+
+    const screen2Collapsed = [
+      '  ▸ 📎 2 media attached  (ctrl+o to expand)',
+      divider,
+      '> ',
+      divider
+    ];
+    const second = reconcile(screen2Collapsed, first, agy, 20, () => previews.shift());
+    expect(second).toHaveLength(2);
+    expect(second[0]!.thumb).toBe('data:t1');
+    expect(second[1]!.thumb).toBe('data:t2');
+    expect(second[1]!.preview).toBe('data:f2');
+
+    const screen2Expanded = [
+      '  ▾ 📎 2 Media(s) attached',
+      '    1. clipboard · 29 KB · image/png',
+      '    2. file · 44 KB · image/png',
+      '  (ctrl+o to collapse)',
+      divider,
+      '> ',
+      divider
+    ];
+    const expanded = reconcile(screen2Expanded, second, agy, 30);
+    expect(expanded).toHaveLength(2);
+    expect(placeholdersIn(screen2Expanded, agy)).toEqual(['[Media #1]', '[Media #2]']);
+
+    const screen2Images = ['  ▸ 📎 2 image(s) (73 KB)  (ctrl+o to expand)', divider, '> '];
+    expect(placeholdersIn(screen2Images, agy)).toEqual(['[Media #1]', '[Media #2]']);
+
+    // Cleared after Esc or send
+    const cleared = reconcile([divider, '> ', divider], expanded, agy, 40);
+    expect(cleared).toEqual([]);
+  });
+
+  it('ignores older media banners in chat scrollback separated from the current prompt', () => {
+    const screen = [
+      '  ▸ 📎 1 media attached (clipboard, 29 KB, image/png)',
+      'Assistant: I see your screenshot.',
+      '',
+      divider,
+      '> ',
+      divider
+    ];
+    expect(placeholdersIn(screen, agy)).toEqual([]);
+    expect(reconcile(screen, [], agy, 10)).toEqual([]);
   });
 });

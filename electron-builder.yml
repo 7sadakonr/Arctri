@@ -73,6 +73,18 @@ mac:
     - '!node_modules/better-sqlite3/prebuilds/{linux*,win32-*}.node'
 dmg:
   sign: false
+  title: '${productName} ${version}'
+  background: build/dmg-background.png
+  iconSize: 112
+  iconTextSize: 13
+  contents:
+    - x: 185
+      y: 206
+      type: file
+    - x: 475
+      y: 206
+      type: link
+      path: /Applications
 nsis:
   oneClick: false
   perMachine: false

@@ -39,7 +39,7 @@ export interface AgentLaunch {
   /** Hooks / notify were added to the command line, so the agent will report its status. */
   statusHooks?: boolean;
   /** Why no hooks were added (only when `statusHooks` is false). */
-  noHooksReason?: 'no-hooks-windows' | 'no-hooks-cli' | 'no-hooks-shell';
+  noHooksReason?: 'no-hooks-windows' | 'no-hooks-cli' | 'no-hooks-shell' | 'no-hooks-antigravity';
 }
 
 export interface SessionManagerDeps {
@@ -171,6 +171,17 @@ export class SessionManager {
     delete s.activityTimer;
     if (s.info.agentActivity === undefined) return;
     delete s.info.agentActivity;
+    this.emit(s);
+  }
+
+  /** Sets or clears the conversation title reported by an agent (e.g. Antigravity's `title` callback). */
+  setTopic(id: SessionId, topic: string | null): void {
+    const s = this.sessions.get(id);
+    if (!s || (s.info.kind !== 'agent' && !s.info.runningAgent)) return;
+    const next = topic || undefined;
+    if (next === s.info.agentTopic) return;
+    if (next) s.info.agentTopic = next;
+    else delete s.info.agentTopic;
     this.emit(s);
   }
 

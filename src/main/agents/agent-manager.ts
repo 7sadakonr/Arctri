@@ -41,7 +41,8 @@ export class AgentManager {
     private readonly wsl: WslManager,
     private readonly registry: ProfileRegistry,
     private readonly overrides: () => Record<string, string>,
-    private readonly keepMainScreen: () => boolean = () => false
+    private readonly keepMainScreen: () => boolean = () => false,
+    private readonly antigravityHooksInstalled: (env: EnvironmentRef) => Promise<boolean> = async () => false
   ) {}
 
   /** Key used in Settings > agent paths: `<adapter>:windows` or `<adapter>:wsl:<distro>`. */
@@ -152,25 +153,39 @@ export class AgentManager {
     const baseEnv = baseLaunchEnv(ctx.id, '', false, false);
     const kind = env.kind === 'windows' ? 'windows' : env.kind === 'wsl' ? 'wsl' : 'local';
 
-    // Structured status: hooks (Claude Code) or `notify` (Codex), added on the command line so the user's own settings stay untouched.
+    // Structured status: hooks (Claude Code), `notify` (Codex), or per-session `--settings` `title` callback (Antigravity).
     // Only where a POSIX sh runs them, and only when `--help` shows the flag. Otherwise the tab's status stays "unknown".
+    const hasSettingsFlag = a.id === 'antigravity' && !!o.extraArgs?.some((x) => x === '--settings' || x.startsWith('--settings='));
     let statusArgs: string[] = [];
+    let statusEnvReady = false;
+    let agyHooksReady = false;
     if (hooksSupported(kind) && d.capabilities.structuredStatus === 'hooks') {
       try {
         const toAgent = async (p: string) => (env.kind === 'wsl' ? this.wsl.toPosix(env.distro, p) : p);
-        const script = await toAgent(hookScript());
-        const settings = await (async () => {
-          mkdirSync(dirname(ctx.settingsPath), { recursive: true });
-          return toAgent(ctx.settingsPath);
-        })();
         const dir = await toAgent(ctx.eventsDir);
-        if (script && settings && dir) {
-          const sl = statusLaunch(a.id, true, script, settings);
-          if (sl.args.length) {
-            if (sl.settingsFile) writeFileSync(ctx.settingsPath, sl.settingsFile.contents, { mode: 0o600 });
-            statusArgs = sl.args;
+        if (a.id === 'antigravity' && hasSettingsFlag) {
+          // User passed their own `--settings`: don't pass a second one; still forward env vars in case opt-in hooks.json is enabled.
+          if (dir) {
             baseEnv['ARCTRI_EVENTS_DIR'] = dir;
             baseEnv['ARCTRI_EVENT_TOKEN'] = ctx.nonce;
+            statusEnvReady = true;
+            agyHooksReady = await this.antigravityHooksInstalled(env).catch(() => false);
+          }
+        } else {
+          const script = await toAgent(hookScript());
+          const settings = await (async () => {
+            mkdirSync(dirname(ctx.settingsPath), { recursive: true });
+            return toAgent(ctx.settingsPath);
+          })();
+          if (script && settings && dir) {
+            const sl = statusLaunch(a.id, true, script, settings, { keepMainScreen: this.keepMainScreen() });
+            if (sl.args.length) {
+              if (sl.settingsFile) writeFileSync(ctx.settingsPath, sl.settingsFile.contents, { mode: 0o600 });
+              statusArgs = sl.args;
+              baseEnv['ARCTRI_EVENTS_DIR'] = dir;
+              baseEnv['ARCTRI_EVENT_TOKEN'] = ctx.nonce;
+              statusEnvReady = true;
+            }
           }
         }
       } catch {
@@ -198,7 +213,9 @@ export class AgentManager {
         mcpArgs = []; // no MCP is never a reason to fail the launch
       }
     }
-    const screenArgs = this.keepMainScreen() ? (a.normalBufferArgs?.(d.capabilities) ?? []) : [];
+    // Antigravity's status `--settings` file already includes `altScreenMode: "never"` when keepMainScreen() is on; never pass `--settings` twice.
+    const statusOwnsSettings = a.id === 'antigravity' && statusArgs.length > 0;
+    const screenArgs = this.keepMainScreen() && !hasSettingsFlag && !statusOwnsSettings ? (a.normalBufferArgs?.(d.capabilities) ?? []) : [];
     const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs];
     const summary = a.buildArgs(d.capabilities, o).join(' ');
     const unsafe = isUnsafeArgs(o.extraArgs);
@@ -232,7 +249,7 @@ export class AgentManager {
     } else {
       const { cwd, note } = await resolveLinuxCwd(env.distro, spec.cwd, (dn, p) => this.wsl.toPosix(dn, p));
       // the events directory was already translated to a path inside the distro, so it is forwarded as it is
-      baseEnv['WSLENV'] = [baseEnv['WSLENV'], ...WSL_ENV_FORWARD, ...(statusArgs.length ? ['ARCTRI_EVENTS_DIR', 'ARCTRI_EVENT_TOKEN'] : []), ...Object.keys(mcpEnv)].filter(Boolean).join(':');
+      baseEnv['WSLENV'] = [baseEnv['WSLENV'], ...WSL_ENV_FORWARD, ...(statusEnvReady ? ['ARCTRI_EVENTS_DIR', 'ARCTRI_EVENT_TOKEN'] : []), ...Object.keys(mcpEnv)].filter(Boolean).join(':');
       plan = {
         file: wslExePath(),
         args: ['-d', env.distro, '--cd', cwd, '--exec', 'bash', '-lic', 'exec "$0" "$@"', inst.resolvedPath ?? inst.command, ...args],
@@ -242,6 +259,12 @@ export class AgentManager {
       };
     }
     void isSafeValue;
+    const statusHooks = statusArgs.length > 0 || (a.id === 'antigravity' && hooksSupported(kind) && agyHooksReady);
+    const noHooksReason =
+      statusHooks ? undefined
+      : kind === 'windows' ? ('no-hooks-windows' as const)
+      : a.id === 'antigravity' && hasSettingsFlag ? ('no-hooks-antigravity' as const)
+      : ('no-hooks-cli' as const);
     return {
       plan,
       agentId: a.id,
@@ -250,8 +273,8 @@ export class AgentManager {
       summary,
       unsafe,
       capabilities: d.capabilities,
-      statusHooks: statusArgs.length > 0,
-      ...(statusArgs.length > 0 ? {} : { noHooksReason: kind === 'windows' ? ('no-hooks-windows' as const) : ('no-hooks-cli' as const) })
+      statusHooks,
+      ...(noHooksReason ? { noHooksReason } : {})
     };
   }
 }

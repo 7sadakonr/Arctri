@@ -12,6 +12,9 @@ import type { ProfileRegistry } from '../shell/registry';
 import { Router } from './router';
 import type { EnvironmentQuery, GitHistoryQuery } from '../env-query/service';
 import { enableTuiNotifications, tuiNotificationsEnabled } from '../agents/codex-config';
+import { antigravityHooksStatus, disableAntigravityHooks, enableAntigravityHooks } from '../agents/antigravity-hooks';
+import { isSafeHookPath } from '../agents/status/launch';
+import { hookScript } from '../paths';
 import { resolveWithin } from '../files/refs';
 import { attachmentImage, attachmentsForPaths, clipboardAttachments, isHandedOut, pastedImageThumb } from '../files/attachments';
 import { copyMany, moveMany, type TransferResult } from '../files/transfer';
@@ -464,6 +467,24 @@ export function registerIpc(s: Services, hub: PortHub): void {
     if (action === 'status' || enabled) return { enabled, available: true };
     const ok = await s.envQuery.writeCodexConfig(info.env, enableTuiNotifications(text ?? ''));
     return { enabled: ok, available: true, changed: ok };
+  });
+
+  r.handle('agents:antigravityHooks', async ({ env, action }) => {
+    if (env.kind === 'windows') return { enabled: false, outdated: false, available: false };
+    const script = env.kind === 'wsl' ? await s.wsl.toPosix(env.distro, hookScript()) : hookScript();
+    if (!script || !isSafeHookPath(script)) return { enabled: false, outdated: false, available: false };
+    const text = await s.envQuery.readAntigravityHooks(env);
+    if (text === undefined) return { enabled: false, outdated: false, available: false };
+    const cur = antigravityHooksStatus(text, script);
+    if (action === 'status') return { ...cur, available: true };
+    try {
+      const next = action === 'enable' ? enableAntigravityHooks(text, script) : disableAntigravityHooks(text);
+      const ok = await s.envQuery.writeAntigravityHooks(env, next);
+      const after = ok ? antigravityHooksStatus(next, script) : cur;
+      return { ...after, available: true, changed: ok };
+    } catch {
+      return { ...cur, available: true, changed: false };
+    }
   });
 
   r.handle('agentStatus:list', () => s.agentStatus.list());

@@ -49,6 +49,8 @@ class FakeEnv implements EnvironmentQuery {
   async gitStatusAll() { return undefined; }
   async readCodexConfig() { return null; }
   async writeCodexConfig() { return true; }
+  async readAntigravityHooks() { return null; }
+  async writeAntigravityHooks() { return true; }
 }
 
 const wslInfo = (cwd = '/home/me/proj') =>

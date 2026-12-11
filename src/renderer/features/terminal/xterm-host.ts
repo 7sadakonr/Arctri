@@ -20,7 +20,7 @@ import { useSessions } from '@/stores/sessions';
 import { useUi } from '@/stores/ui';
 import { isMac, isWindows, modKey } from '@/lib/platform';
 import { planRemovalRows, type MessageRow, type RemovalPlan, type RowCell } from '../agents/attachment-remove';
-import { inputRegion, numberOf, placeholdersIn, reconcile, type TrackedAttachment } from '../agents/attachment-tracker';
+import { inputRegion, isBannerMediaToken, numberOf, placeholdersIn, reconcile, type TrackedAttachment } from '../agents/attachment-tracker';
 import { insertAttachments } from '../agents/insert';
 import { refreshChanges } from '../agents/useChanges';
 import { BlockTracker } from './block-tracker';
@@ -483,6 +483,18 @@ export class TerminalHost {
       traceAttach('key', JSON.stringify(d), 'rows', this.messageRows());
       api.sessions.write(this.info.id, d);
     };
+    // Banner-level media attachments (Antigravity's `📎 N media attached`): Esc clears attached media without erasing prompt text.
+    if (isBannerMediaToken(att.token)) {
+      const others = tokens().filter((t) => isBannerMediaToken(t) && t !== att.token);
+      write('\x1b');
+      const gone = await this.until(() => !tokens().includes(att.token!), 1000);
+      await new Promise((r) => setTimeout(r, 200));
+      const now = tokens();
+      const lost = others.filter((t) => !now.includes(t));
+      traceAttach('after-media', { gone, lost }, 'rows', this.messageRows());
+      if (lost.length) useUi.getState().toast(tNow('agent.attachmentRemovedMore', { lost: lost.join(' ') }));
+      return gone;
+    }
     // a placeholder from the agent can be both the token and the ref of a chip: it is a token first
     for (const needle of new Set([att.token, att.ref].filter((n): n is string => !!n))) {
       // placeholders are unique; only a path can be in the message more than once
@@ -584,7 +596,7 @@ export class TerminalHost {
 
   private attachTimer: ReturnType<typeof setTimeout> | undefined;
   /** Previews of images the agent pasted itself, waiting for their placeholder to show up in the message box. */
-  private agentPastes: Array<{ name: string; thumb?: string; at: number }> = [];
+  private agentPastes: Array<{ name: string; thumb?: string; preview?: string; at: number }> = [];
   private watchUntil = 0;
 
   private snapshotAgentPaste(): void {
@@ -593,17 +605,17 @@ export class TerminalHost {
   }
 
   /** Keeps the preview of an image the agent pastes itself until its placeholder shows in the message box. */
-  private rememberPreview(img: { name: string; thumb: string }): void {
+  private rememberPreview(img: { name: string; thumb: string; preview?: string }): void {
     // the placeholder may already be showing (the agent is quicker): give its chip the preview
     const store = useAttachments.getState();
     const bare = (store.bySession[this.info.id] ?? []).find((x) => x.id.startsWith('token-') && !x.thumb);
-    if (bare) store.set(this.info.id, (store.bySession[this.info.id] ?? []).map((x) => (x === bare ? { ...x, thumb: img.thumb } : x)));
+    if (bare) store.set(this.info.id, (store.bySession[this.info.id] ?? []).map((x) => (x === bare ? { ...x, thumb: img.thumb, preview: img.preview } : x)));
     else this.agentPastes.push({ ...img, at: Date.now() });
     this.trackAttachmentsSoon();
   }
 
   /** Ctrl+V with an image on the clipboard: the agent's own paste key is sent, as if it had been pressed in the agent. */
-  private pasteImageIntoAgent(img: { name: string; thumb: string }): void {
+  private pasteImageIntoAgent(img: { name: string; thumb: string; preview?: string }): void {
     const info = useSessions.getState().infos[this.info.id] ?? this.info;
     const agentId = info.kind === 'agent' ? info.agentId : info.runningAgent?.agentId;
     const key = agentId ? AGENT_META[agentId]?.pasteImageKey(info.env.kind) : undefined;

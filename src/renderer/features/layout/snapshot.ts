@@ -1,4 +1,5 @@
 import { isAliasName } from '@shared/agents/detect-command';
+import { AGENT_META } from '@shared/agents/meta';
 import type { EnvPath } from '@shared/types/env';
 import type { AgentId, SessionInfo } from '@shared/types/session';
 import { closeTab, fileKey, sessionKey, type Group, type LayoutState, type TabRef } from './model';
@@ -70,7 +71,7 @@ export function buildSnapshot(
       titleSource: s.titleSource,
       ...(s.cwd ? { cwd: s.cwd } : {}),
       ...(s.kind === 'agent'
-        ? { agent: { adapterId: launch?.adapterId ?? s.agentId!, displayName: launch?.displayName ?? (s.agentId === 'codex' ? 'Codex' : 'Claude Code'), ...(launch?.options.model ? { model: launch.options.model } : {}) } }
+        ? { agent: { adapterId: launch?.adapterId ?? s.agentId!, displayName: launch?.displayName ?? AGENT_META[s.agentId!].name, ...(launch?.options.model ? { model: launch.options.model } : {}) } }
         : {}),
       // an agent started by hand in a shell tab comes back like one started from the button: resuming its last conversation
       ...(s.kind === 'shell' && s.runningAgent
@@ -78,7 +79,7 @@ export function buildSnapshot(
             command: s.runningAgent.command,
             agent: {
               adapterId: s.runningAgent.agentId,
-              displayName: s.runningAgent.agentId === 'codex' ? 'Codex' : 'Claude Code',
+              displayName: AGENT_META[s.runningAgent.agentId].name,
               ...(s.runningAgent.viaAlias ? { viaAlias: s.runningAgent.viaAlias } : {})
             }
           }

@@ -4,7 +4,7 @@ export type SessionId = string;
 export type Presentation = 'blocks' | 'classic';
 export type ShellPhase = 'unknown' | 'prompt' | 'editing' | 'executing';
 export type IntegrationStatus = 'pending' | 'active' | 'unavailable' | 'degraded';
-export type AgentId = 'claude-code' | 'codex';
+export type AgentId = 'claude-code' | 'codex' | 'antigravity';
 
 /** Start of the error `create` throws for a folder that is gone; the page recognises it by this text. */
 export const FOLDER_MISSING = 'The folder no longer exists';
