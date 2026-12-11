@@ -21,7 +21,7 @@ test('a finished command is folded until clicked, and hovering it does not move 
   await expect(second).toContainText('exit 1');
   await shot('blocks-folded');
 
-  const sizes = () => activeBlocks(page).evaluateAll((els) => els.map((e) => [e.getBoundingClientRect().top, e.getBoundingClientRect().height]));
+  const sizes = () => activeBlocks(page).evaluateAll((els) => els.flatMap((e) => [e.getBoundingClientRect().top, e.getBoundingClientRect().height]));
   // a suggestion list left open by the editor would sit over the blocks
   await page.keyboard.press('Escape');
   await page.mouse.move(0, 0);
@@ -30,8 +30,11 @@ test('a finished command is folded until clicked, and hovering it does not move 
   const before = await sizes();
   for (const b of [first, second]) {
     await b.hover();
-    await expect(b.getByRole('button', { name: /copy command/i })).toBeVisible();
-    expect(await sizes()).toEqual(before);
+    // the buttons are transparent until hovered, which `toBeVisible` would not notice
+    await expect(b.getByRole('button', { name: /copy command/i }).locator('..')).toHaveCSS('opacity', '1');
+    // sub-pixel layout noise is fine; the jump this guards against was several pixels
+    const now = await sizes();
+    expect(Math.max(...now.map((v, i) => Math.abs(v - before[i]!)))).toBeLessThan(1);
   }
   await shot('blocks-hover');
 
@@ -41,4 +44,18 @@ test('a finished command is folded until clicked, and hovering it does not move 
   await shot('blocks-open');
   await first.getByRole('button', { name: /collapse/i }).click();
   await expect(first.locator('.block-output')).toHaveCount(0);
+});
+
+test('opening the last block of a long history brings its output into view', async ({ ad }) => {
+  const { page } = ad;
+  await waitForEditor(page);
+  for (let i = 1; i <= 30; i++) {
+    await runCommand(page, `printf 'out-${i}-a\\nout-${i}-b\\nout-${i}-c\\n'`);
+    await settled(page, i, 30_000, { expand: false });
+  }
+  await page.keyboard.press('Escape');
+  const last = activeBlocks(page).nth(29);
+  await expect(last).toBeInViewport({ ratio: 0.95 });
+  await last.getByTestId('block-toggle').click();
+  await expect(last.locator('.block-output')).toBeInViewport({ ratio: 0.95 });
 });

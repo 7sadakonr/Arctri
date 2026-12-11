@@ -163,7 +163,7 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         let existingVersion = readInstalledVersion(in: destinationDir)
         var payload: [String: Any] = [
             "type": "init",
-            "version": meta["version"] as? String ?? "0.5.0-beta",
+            "version": meta["version"] as? String ?? "0.6.0-beta",
             "arch": meta["arch"] as? String ?? "arm64",
             "installSizeLabel": meta["installSizeLabel"] as? String ?? "332 MB",
             "destinationDir": destinationDir.path,

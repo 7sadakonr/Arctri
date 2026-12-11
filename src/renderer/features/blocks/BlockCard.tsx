@@ -86,7 +86,7 @@ export const BlockCard = memo(function BlockCard({
             {block.command}
           </pre>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-muted">
+        <div className="group-hover:invisible flex shrink-0 items-center gap-1.5 text-[11px] text-fg-muted">
           {block.status === 'running' && <Loader2 size={13} className="animate-spin text-warn" />}
           {block.exitCode !== undefined && block.exitCode !== 0 && (
             <span className="font-medium text-danger">{t('block.exit', { code: block.exitCode })}</span>
