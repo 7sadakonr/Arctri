@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
+import { imageMimeOf, isImage } from './file-kind';
 
-const MIME: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-  bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', avif: 'image/avif'
-};
-const extOf = (rel: string) => rel.split('.').at(-1)?.toLowerCase() ?? '';
-
-export const isImage = (rel: string) => extOf(rel) in MIME;
+export { isImage };
 
 type Img = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; src: string; size: number; mtimeMs: number };
 
@@ -25,7 +20,7 @@ export function ImageView({ sessionId, rel, active }: { sessionId: string; rel: 
     void api.files.readImage(sessionId, rel).then((r) => {
       if (dead) return;
       if (!r.ok) return setImg({ state: 'error', error: r.error });
-      setImg({ state: 'ready', src: `data:${MIME[extOf(rel)]};base64,${r.base64}`, size: r.size, mtimeMs: r.mtimeMs });
+      setImg({ state: 'ready', src: `data:${imageMimeOf(rel) ?? 'image/png'};base64,${r.base64}`, size: r.size, mtimeMs: r.mtimeMs });
     }, () => !dead && setImg({ state: 'error', error: 'failed' }));
     return () => {
       dead = true;

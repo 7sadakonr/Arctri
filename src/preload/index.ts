@@ -177,6 +177,14 @@ const api = {
       | { ok: true; base64: string; mtimeMs: number; size: number }
       | { ok: false; error: 'too-large' | 'binary' | 'not-found' | 'denied' | 'failed' }
     > => ipcRenderer.invoke('fs:readImage', { sessionId, rel }),
+    readPdf: (sessionId: SessionId, rel: string): Promise<
+      | { ok: true; data: Uint8Array; mtimeMs: number; size: number }
+      | { ok: false; error: 'too-large' | 'binary' | 'not-found' | 'denied' | 'failed' }
+    > => ipcRenderer.invoke('fs:readPdf', { sessionId, rel }),
+    openExternal: (sessionId: SessionId, rel: string): Promise<boolean> =>
+      ipcRenderer.invoke('fs:openExternal', { sessionId, rel }),
+    pdfAsset: (kind: 'cmap' | 'font' | 'wasm', name: string): Promise<Uint8Array | null> =>
+      ipcRenderer.invoke('fs:pdfAsset', { kind, name }),
     write: (
       sessionId: SessionId, rel: string, text: string, eol: 'lf' | 'crlf', bom: boolean, expectMtimeMs?: number
     ): Promise<{ ok: true; mtimeMs: number } | { ok: false; error: 'conflict' | 'denied' | 'failed'; mtimeMs?: number }> =>

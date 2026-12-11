@@ -19,7 +19,10 @@ import { resolveWithin } from '../files/refs';
 import { attachmentImage, attachmentsForPaths, clipboardAttachments, isHandedOut, pastedImageThumb } from '../files/attachments';
 import { copyMany, moveMany, type TransferResult } from '../files/transfer';
 import type { FileWatcher } from '../files/watcher';
-import { posix, win32 } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join, posix, win32 } from 'node:path';
+import { isSafeExternalOpen, MAX_PDF_BYTES } from '../files/io';
+import { pdfAssetDir } from '../paths';
 import type { WslManager } from '../wsl/wsl-manager';
 import { mark } from '../timing';
 import { logger, logTail } from '../logger';
@@ -208,6 +211,33 @@ export function registerIpc(s: Services, hub: PortHub): void {
   r.handle('fs:readImage', async ({ sessionId, rel }) => {
     const t = target(sessionId, rel);
     return t ? s.envQuery.readImageFile(t.info.env, t.root, t.abs) : { ok: false as const, error: 'denied' as const };
+  });
+  r.handle('fs:readPdf', async ({ sessionId, rel }) => {
+    const t = target(sessionId, rel);
+    return t ? s.envQuery.readBinaryFile(t.info.env, t.root, t.abs, MAX_PDF_BYTES) : { ok: false as const, error: 'denied' as const };
+  });
+  r.handle('fs:openExternal', async ({ sessionId, rel }) => {
+    const t = target(sessionId, rel);
+    if (!t || !isSafeExternalOpen(t.abs)) return false;
+    if (!(await s.envQuery.canOpenExternalFile(t.info.env, t.root, t.abs))) return false;
+    const osPath =
+      t.info.env.kind === 'wsl'
+        ? `\\\\wsl.localhost\\${t.info.env.distro}${t.abs.replace(/\//g, '\\')}`
+        : t.abs;
+    const err = await shell.openPath(osPath);
+    if (err) logger.warn('openExternal failed', err);
+    return err === '';
+  });
+  r.handle('fs:pdfAsset', async ({ kind, name }) => {
+    if (name === '.' || name === '..' || name.includes('..')) return null;
+    const dir = pdfAssetDir(kind);
+    if (!dir) return null;
+    try {
+      const buf = await readFile(join(dir, name));
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    } catch {
+      return null;
+    }
   });
   r.handle('fs:write', async ({ sessionId, rel, text, eol, bom, expectMtimeMs }) => {
     const t = target(sessionId, rel);
