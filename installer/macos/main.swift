@@ -72,8 +72,8 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         window.backgroundColor = NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return isDark
-                ? NSColor(calibratedRed: 0.078, green: 0.078, blue: 0.082, alpha: 1.0) // #141415
-                : NSColor(calibratedRed: 0.980, green: 0.980, blue: 0.980, alpha: 1.0) // #fafafa
+                ? NSColor(srgbRed: 0.039, green: 0.039, blue: 0.039, alpha: 1.0) // #0a0a0a, the app's --ad-bg
+                : NSColor(srgbRed: 0.929, green: 0.929, blue: 0.929, alpha: 1.0) // #ededed
         }
 
         // Disable zoom button for clean fixed installer proportions

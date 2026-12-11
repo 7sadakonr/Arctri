@@ -164,6 +164,7 @@ const fontFiles = [
   ['@fontsource/roboto/files/roboto-latin-500-normal.woff2', 'roboto-latin-500-normal.woff2'],
   ['@fontsource/roboto-mono/files/roboto-mono-latin-400-normal.woff2', 'roboto-mono-latin-400-normal.woff2'],
   ['@fontsource/roboto-mono/files/roboto-mono-latin-500-normal.woff2', 'roboto-mono-latin-500-normal.woff2'],
+  ['@fontsource/roboto-mono/files/roboto-mono-latin-600-normal.woff2', 'roboto-mono-latin-600-normal.woff2'],
 ];
 for (const [srcRel, dstName] of fontFiles) {
   copyFileSync(join(ROOT, 'node_modules', srcRel), join(fontsDir, dstName));
