@@ -82,6 +82,11 @@ jobs:
       - run: npm run dist:mac
       - name: Smoke test of the app (opens a real zsh and waits for its prompt)
         run: node scripts/smoke-installed.mjs
+      # The double-click installer, one zip per architecture. One at a time: both are assembled in release/Install Arctri.app.
+      - name: Build the macOS installer
+        run: |
+          node scripts/build-mac-installer.mjs --arch arm64
+          node scripts/build-mac-installer.mjs --arch x64
       - uses: actions/upload-artifact@v4
         with:
           name: macos
