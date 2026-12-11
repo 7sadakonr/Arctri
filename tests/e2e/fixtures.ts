@@ -1,4 +1,4 @@
-import { _electron as electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -99,6 +99,15 @@ export async function settled(page: Page, n: number, timeout = 30_000, opts: { e
   await expect(active(page).locator('[data-block-id] .animate-spin')).toHaveCount(0, { timeout });
   await waitForEditor(page, timeout);
   if (opts.expand ?? true) await expandBlocks(page);
+}
+
+/** Waits for text in a block's output, opening the block once its command has finished. */
+export async function expectBlockText(block: Locator, text: string | RegExp, timeout = 20_000): Promise<void> {
+  await expect(async () => {
+    const folded = block.locator('[data-testid="block-toggle"][aria-expanded="false"]');
+    if ((await folded.count()) > 0) await folded.click();
+    await expect(block.locator('.block-output').last()).toContainText(text, { timeout: 500 });
+  }).toPass({ timeout });
 }
 
 /** Blocks arrive folded; most tests are about what is inside them. */
