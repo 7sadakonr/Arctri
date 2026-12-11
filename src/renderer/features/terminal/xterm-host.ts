@@ -249,7 +249,7 @@ export class TerminalHost {
   private redrawWhenFontsReady(): void {
     void terminalFontsReady().then(() => {
       if (this.disposed || !this.term.element) return;
-      this.term.clearTextureAtlas();
+      rebuildGlyphs();
       this.fitNow();
     });
   }
@@ -278,6 +278,12 @@ export class TerminalHost {
 
   /** A renderer swapped in or a canvas shown again can hold a stale or half-built glyph atlas (garbled text); rebuild it and repaint. */
   private repaint(): void {
+    if (this.disposed || !this.term.element) return;
+    rebuildGlyphs();
+  }
+
+  /** Draws every row again from an empty glyph cache. Only called through `rebuildGlyphs`. */
+  redrawGlyphs(): void {
     if (this.disposed || !this.term.element) return;
     this.term.clearTextureAtlas();
     if (this.term.rows > 0) this.term.refresh(0, this.term.rows - 1);
@@ -867,6 +873,15 @@ export const peekHost = (id: string): TerminalHost | undefined => hosts.get(id);
 export function disposeHost(id: string): void {
   hosts.get(id)?.dispose();
   hosts.delete(id);
+}
+
+/**
+ * Terminals with the same font and colours share one WebGL glyph cache. Clearing it for one of them leaves the others pointing into
+ * wiped space: their text vanishes the next time they draw (a split pane gone black). So they all start over in the same moment,
+ * before any of them has drawn into the new cache.
+ */
+function rebuildGlyphs(): void {
+  for (const h of hosts.values()) h.redrawGlyphs();
 }
 
 export function allHosts(): IterableIterator<TerminalHost> {
