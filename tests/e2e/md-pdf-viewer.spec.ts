@@ -170,6 +170,12 @@ test('PDF renders in the app, with selectable text, page jumps, zoom and search'
     writeFileSync(join(dir, 'report.pdf'), makePdf(['Charlie only page']));
     await expect(page.getByTestId('pdf-page-count')).toHaveText('/ 1', { timeout: 10_000 });
     await expect(page.getByTestId('pdf-text-layer')).toContainText('Charlie only page');
+
+    // caught while another program was still writing it: the error clears once the file is whole
+    writeFileSync(join(dir, 'report.pdf'), '%PDF-1.4\n');
+    await expect(page.getByText('This PDF could not be rendered')).toBeVisible({ timeout: 10_000 });
+    writeFileSync(join(dir, 'report.pdf'), makePdf(['Delta finished page']));
+    await expect(page.getByTestId('pdf-text-layer')).toContainText('Delta finished page', { timeout: 10_000 });
     expect(f.problems).toEqual([]);
   } finally {
     await f.app.close().catch(() => undefined);
