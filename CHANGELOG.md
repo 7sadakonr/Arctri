@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1-beta
+
+- **macOS.** The installer now comes as a `.dmg`: open it and double-click Install Arctri.
+
 ## 0.6.0-beta
 
 - **Agents.** Antigravity CLI (`agy`) works like Claude Code and Codex: agent bar, status, topic, attachments and starting other agents.
