@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { delimiter, join, posix, win32 } from 'node:path';
 import type { EnvironmentRef } from '@shared/types/env';
 import { codexConfigBackupName } from '../agents/codex-config';
-import { decodeFile, encodeFile, MAX_EDIT_BYTES, MAX_IMAGE_BYTES, type Eol, type FileReadResult, type FileWriteResult, type FsOpResult, type ImageReadResult } from '../files/io';
+import { decodeFile, encodeFile, MAX_EDIT_BYTES, MAX_IMAGE_BYTES, type BinaryReadResult, type Eol, type FileReadResult, type FileWriteResult, type FsOpResult, type ImageReadResult } from '../files/io';
 import {
   parseHelperGitShow, parseHelperGitStat, parseLog, parseRefs, parseStatus, windowsGitChanges, windowsGitCommitFiles, windowsGitHeadText,
   windowsGitLog, windowsGitRefs, windowsGitRevText, windowsGitStatusAll,
@@ -44,6 +44,8 @@ export interface EnvironmentQuery {
   /** Text files below `root` (the tab's folder). Paths that resolve outside it are refused, symlinks included. */
   readTextFile(env: EnvironmentRef, root: string, abs: string): Promise<FileReadResult>;
   readImageFile(env: EnvironmentRef, root: string, abs: string): Promise<ImageReadResult>;
+  readBinaryFile(env: EnvironmentRef, root: string, abs: string, maxBytes: number): Promise<BinaryReadResult>;
+  canOpenExternalFile(env: EnvironmentRef, root: string, abs: string): Promise<boolean>;
   writeTextFile(
     env: EnvironmentRef, root: string, abs: string, text: string, eol: Eol, bom: boolean, expectMtimeMs?: number
   ): Promise<FileWriteResult>;
@@ -401,6 +403,45 @@ export class EnvironmentQueryService implements EnvironmentQuery, GitHistoryQuer
       return { ok: true, base64: (await readFile(abs)).toString('base64'), mtimeMs: Math.round(st.mtimeMs), size: st.size };
     } catch (e) {
       return { ok: false, error: (e as { code?: string }).code === 'ENOENT' ? 'not-found' : 'failed' };
+    }
+  }
+
+  async readBinaryFile(env: EnvironmentRef, root: string, abs: string, maxBytes: number): Promise<BinaryReadResult> {
+    if (env.kind === 'wsl') {
+      const out = await this.ask(env.distro, 'readfile', [abs, String(maxBytes), `${root}|`], 30000);
+      if (out === null) return { ok: false, error: 'failed' };
+      if (out.startsWith('ERR')) {
+        const e = out.slice(4).trim();
+        return { ok: false, error: e === 'toolarge' ? 'too-large' : e === 'notfound' ? 'not-found' : e === 'denied' ? 'denied' : 'failed' };
+      }
+      const nl = out.indexOf('\n');
+      const [, ms, size] = out.slice(0, nl).split(' ');
+      const buf = Buffer.from(out.slice(nl + 1).trim(), 'base64');
+      return { ok: true, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mtimeMs: Number(ms), size: Number(size) };
+    }
+    try {
+      if (!(await this.insideRoot(env, root, abs))) return { ok: false, error: 'denied' };
+      const st = await stat(abs);
+      if (!st.isFile()) return { ok: false, error: 'not-found' };
+      if (st.size > maxBytes) return { ok: false, error: 'too-large' };
+      const buf = await readFile(abs);
+      return { ok: true, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mtimeMs: Math.round(st.mtimeMs), size: st.size };
+    } catch (e) {
+      return { ok: false, error: (e as { code?: string }).code === 'ENOENT' ? 'not-found' : 'failed' };
+    }
+  }
+
+  async canOpenExternalFile(env: EnvironmentRef, root: string, abs: string): Promise<boolean> {
+    if (env.kind === 'wsl') {
+      const st = await this.statFile(env, root, abs);
+      if (!st) return false;
+      return !(await this.listDirResult(env, abs)).ok;
+    }
+    try {
+      if (!(await this.insideRoot(env, root, abs))) return false;
+      return (await stat(abs)).isFile();
+    } catch {
+      return false;
     }
   }
 

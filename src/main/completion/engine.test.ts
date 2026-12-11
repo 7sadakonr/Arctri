@@ -39,6 +39,8 @@ class FakeEnv implements EnvironmentQuery {
   async gitChanges() { return undefined; }
   async readTextFile(): Promise<never> { throw new Error('unused'); }
   async readImageFile(): Promise<never> { throw new Error('unused'); }
+  async readBinaryFile(): Promise<never> { throw new Error('unused'); }
+  async canOpenExternalFile() { return false; }
   async writeTextFile(): Promise<never> { throw new Error('unused'); }
   async statFile() { return null; }
   async createEntry() { return { ok: false as const, error: 'failed' as const }; }

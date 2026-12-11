@@ -32,10 +32,28 @@ export type FileReadResult =
   | { ok: false; error: FileReadError };
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
 export type ImageReadResult =
   | { ok: true; base64: string; mtimeMs: number; size: number }
   | { ok: false; error: FileReadError };
+
+export type BinaryReadResult =
+  | { ok: true; data: Uint8Array; mtimeMs: number; size: number }
+  | { ok: false; error: FileReadError };
+
+const SAFE_EXTERNAL_EXT = new Set([
+  'pdf', 'md', 'markdown', 'mdx', 'txt',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif'
+]);
+
+/** Only non-executable documents and pictures may be handed to the OS file opener from the viewer. */
+export function isSafeExternalOpen(filePath: string): boolean {
+  const base = filePath.replace(/\\/g, '/').split('/').at(-1) ?? '';
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return false;
+  return SAFE_EXTERNAL_EXT.has(base.slice(dot + 1).toLowerCase());
+}
 
 export type FileWriteResult =
   | { ok: true; mtimeMs: number }

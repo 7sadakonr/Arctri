@@ -68,6 +68,9 @@ export const requestSchemas = {
   'git:status': z.object({ sessionId: id }),
   'fs:read': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
   'fs:readImage': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
+  'fs:readPdf': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
+  'fs:openExternal': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
+  'fs:pdfAsset': z.object({ kind: z.enum(['cmap', 'font', 'wasm']), name: z.string().regex(/^[A-Za-z0-9._-]{1,120}$/) }),
   'fs:write': z.object({
     sessionId: id, rel: z.string().min(1).max(4096), text: z.string().max(5_500_000),
     eol: z.enum(['lf', 'crlf']), bom: z.boolean(), expectMtimeMs: z.number().optional()
