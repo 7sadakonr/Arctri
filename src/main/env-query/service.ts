@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { delimiter, join, posix, win32 } from 'node:path';
 import type { EnvironmentRef } from '@shared/types/env';
 import { codexConfigBackupName } from '../agents/codex-config';
-import { decodeFile, encodeFile, MAX_EDIT_BYTES, MAX_IMAGE_BYTES, type Eol, type FileReadResult, type FileWriteResult, type FsOpResult, type ImageReadResult } from '../files/io';
+import { antigravityHooksBackupName } from '../agents/antigravity-hooks';
+import { decodeFile, encodeFile, MAX_EDIT_BYTES, MAX_IMAGE_BYTES, type BinaryReadResult, type Eol, type FileReadResult, type FileWriteResult, type FsOpResult, type ImageReadResult } from '../files/io';
 import {
   parseHelperGitShow, parseHelperGitStat, parseLog, parseRefs, parseStatus, windowsGitChanges, windowsGitCommitFiles, windowsGitHeadText,
   windowsGitLog, windowsGitRefs, windowsGitRevText, windowsGitStatusAll,
@@ -41,9 +42,15 @@ export interface EnvironmentQuery {
   readCodexConfig(env: EnvironmentRef): Promise<string | null | undefined>;
   /** Writes it after saving the old file under a timestamped backup name. */
   writeCodexConfig(env: EnvironmentRef, content: string): Promise<boolean>;
+  /** Antigravity's ~/.gemini/config/hooks.json: null when the file does not exist yet. */
+  readAntigravityHooks(env: EnvironmentRef): Promise<string | null | undefined>;
+  /** Writes it after saving the old file under a timestamped backup name. */
+  writeAntigravityHooks(env: EnvironmentRef, content: string): Promise<boolean>;
   /** Text files below `root` (the tab's folder). Paths that resolve outside it are refused, symlinks included. */
   readTextFile(env: EnvironmentRef, root: string, abs: string): Promise<FileReadResult>;
   readImageFile(env: EnvironmentRef, root: string, abs: string): Promise<ImageReadResult>;
+  readBinaryFile(env: EnvironmentRef, root: string, abs: string, maxBytes: number): Promise<BinaryReadResult>;
+  canOpenExternalFile(env: EnvironmentRef, root: string, abs: string): Promise<boolean>;
   writeTextFile(
     env: EnvironmentRef, root: string, abs: string, text: string, eol: Eol, bom: boolean, expectMtimeMs?: number
   ): Promise<FileWriteResult>;
@@ -344,6 +351,38 @@ export class EnvironmentQueryService implements EnvironmentQuery, GitHistoryQuer
     }
   }
 
+  private geminiConfigDir = (): string => join(homedir(), '.gemini', 'config');
+
+  async readAntigravityHooks(env: EnvironmentRef): Promise<string | null | undefined> {
+    if (env.kind === 'wsl') {
+      const out = await this.ask(env.distro, 'agyhooks', [], 3000);
+      if (out === null) return undefined;
+      return out.startsWith('EXISTS\n') ? out.slice(7) : null;
+    }
+    try {
+      return await readFile(join(this.geminiConfigDir(), 'hooks.json'), 'utf8');
+    } catch (e) {
+      return (e as { code?: string }).code === 'ENOENT' ? null : undefined;
+    }
+  }
+
+  async writeAntigravityHooks(env: EnvironmentRef, content: string): Promise<boolean> {
+    const backup = antigravityHooksBackupName();
+    if (env.kind === 'wsl') return (await this.ask(env.distro, 'agyhooksw', [content, backup], 5000)) === 'OK';
+    const { copyFile, mkdir, rename, writeFile } = await import('node:fs/promises');
+    const dir = this.geminiConfigDir();
+    const file = join(dir, 'hooks.json');
+    try {
+      await mkdir(dir, { recursive: true });
+      await copyFile(file, join(dir, backup)).catch(() => undefined);
+      await writeFile(`${file}.arctri-tmp`, content, 'utf8');
+      await rename(`${file}.arctri-tmp`, file);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async insideRoot(env: EnvironmentRef, root: string, abs: string): Promise<boolean> {
     const { realpath } = await import('node:fs/promises');
     const lib = env.kind === 'windows' ? win32 : posix;
@@ -401,6 +440,45 @@ export class EnvironmentQueryService implements EnvironmentQuery, GitHistoryQuer
       return { ok: true, base64: (await readFile(abs)).toString('base64'), mtimeMs: Math.round(st.mtimeMs), size: st.size };
     } catch (e) {
       return { ok: false, error: (e as { code?: string }).code === 'ENOENT' ? 'not-found' : 'failed' };
+    }
+  }
+
+  async readBinaryFile(env: EnvironmentRef, root: string, abs: string, maxBytes: number): Promise<BinaryReadResult> {
+    if (env.kind === 'wsl') {
+      const out = await this.ask(env.distro, 'readfile', [abs, String(maxBytes), `${root}|`], 30000);
+      if (out === null) return { ok: false, error: 'failed' };
+      if (out.startsWith('ERR')) {
+        const e = out.slice(4).trim();
+        return { ok: false, error: e === 'toolarge' ? 'too-large' : e === 'notfound' ? 'not-found' : e === 'denied' ? 'denied' : 'failed' };
+      }
+      const nl = out.indexOf('\n');
+      const [, ms, size] = out.slice(0, nl).split(' ');
+      const buf = Buffer.from(out.slice(nl + 1).trim(), 'base64');
+      return { ok: true, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mtimeMs: Number(ms), size: Number(size) };
+    }
+    try {
+      if (!(await this.insideRoot(env, root, abs))) return { ok: false, error: 'denied' };
+      const st = await stat(abs);
+      if (!st.isFile()) return { ok: false, error: 'not-found' };
+      if (st.size > maxBytes) return { ok: false, error: 'too-large' };
+      const buf = await readFile(abs);
+      return { ok: true, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mtimeMs: Math.round(st.mtimeMs), size: st.size };
+    } catch (e) {
+      return { ok: false, error: (e as { code?: string }).code === 'ENOENT' ? 'not-found' : 'failed' };
+    }
+  }
+
+  async canOpenExternalFile(env: EnvironmentRef, root: string, abs: string): Promise<boolean> {
+    if (env.kind === 'wsl') {
+      const st = await this.statFile(env, root, abs);
+      if (!st) return false;
+      return !(await this.listDirResult(env, abs)).ok;
+    }
+    try {
+      if (!(await this.insideRoot(env, root, abs))) return false;
+      return (await stat(abs)).isFile();
+    } catch {
+      return false;
     }
   }
 

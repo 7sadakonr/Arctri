@@ -20,8 +20,12 @@ export function mcpLaunch(adapter: AgentId, url: string, token: string, filePath
     // one word: the option takes a list, and a space-separated form would swallow the arguments that follow
     return { args: [`--mcp-config=${filePath}`], file: { path: filePath, contents }, env: {} };
   }
-  return {
-    args: ['-c', `mcp_servers.arctri.url="${url}"`, '-c', 'mcp_servers.arctri.bearer_token_env_var="ARCTRI_MCP_TOKEN"'],
-    env: { ARCTRI_MCP_TOKEN: token }
-  };
+  if (adapter === 'codex') {
+    return {
+      args: ['-c', `mcp_servers.arctri.url="${url}"`, '-c', 'mcp_servers.arctri.bearer_token_env_var="ARCTRI_MCP_TOKEN"'],
+      env: { ARCTRI_MCP_TOKEN: token }
+    };
+  }
+  // Antigravity (`agy`) has no per-session MCP flag yet; never leak Codex flags to it.
+  return { args: [], env: {} };
 }

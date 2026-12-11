@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { AgentState } from '@shared/types/agent-status';
 import type { EnvPath, EnvironmentRef } from '@shared/types/env';
-import type { SessionInfo, SessionSpec } from '@shared/types/session';
+import type { AgentId, SessionInfo, SessionSpec } from '@shared/types/session';
 import { DEFAULT_MAX_AGENT_SPACES, type RepoSpaceSettings, type Space, type SpaceDiffSummary, type SpaceMergeResult } from '@shared/types/space';
 import { errorText, runGit, validBranchName } from '../git/actions';
 import { resolveRepo } from '../git/repo-identity';
@@ -47,7 +47,7 @@ export interface SpaceDeps {
   };
   statusOf: (sessionId: string) => AgentState | undefined;
   profileFor: (env: EnvironmentRef, kind: 'agent' | 'shell') => string | undefined;
-  lastAgent: () => 'claude-code' | 'codex';
+  lastAgent: () => AgentId;
   /** The page and the PTY hub learn about a session the main process opened on its own. */
   onSession?: (info: SessionInfo) => void;
   emit: (spaces: Space[]) => void;
@@ -67,7 +67,7 @@ export interface CreateArgs {
   open?: 'shell' | 'agent';
   name?: string;
   prompt?: string;
-  agentId?: 'claude-code' | 'codex';
+  agentId?: AgentId;
   baseBranch?: string;
   /** The branch name the person chose: an existing branch is checked out as it is, a new one is made from the base. */
   branch?: string;
@@ -427,7 +427,7 @@ export class SpaceService {
    * Starts another agent in a pane beside the caller (the same Space and folder, no copy of the files) with a task. It is the agent
    * counterpart of splitting a pane: the caller keeps the focus and can read it, wait for it, send to it and close it.
    */
-  async openAgentHere(a: { caller: { sessionId: string }; cwd: EnvPath | undefined; prompt: string; agentId?: 'claude-code' | 'codex'; direction?: 'right' | 'down' }): Promise<Result<{ space: Space; sessionId: string }>> {
+  async openAgentHere(a: { caller: { sessionId: string }; cwd: EnvPath | undefined; prompt: string; agentId?: AgentId; direction?: 'right' | 'down' }): Promise<Result<{ space: Space; sessionId: string }>> {
     if (this.spawnedBy.has(a.caller.sessionId)) return err('An agent that was started by another agent cannot start agents of its own.');
     const own = this.spaceOfSession(a.caller.sessionId);
     const space = own ?? (a.cwd ? (await this.ensureProject(a.cwd).then((r) => (r.ok ? r.value : undefined))) : undefined);
@@ -469,7 +469,7 @@ export class SpaceService {
       const i = this.deps.sessions.get(sid)!;
       return {
         id: sid,
-        agent: (i.agentId ?? i.runningAgent?.agentId) === 'codex' ? 'codex' : 'claude-code',
+        agent: i.agentId ?? i.runningAgent?.agentId ?? 'claude-code',
         state: i.state === 'exited' || i.state === 'failed' ? 'exited' : (this.deps.statusOf(sid) ?? 'unknown'),
         title: i.title,
         mine: this.spawnedBy.get(sid) === caller.sessionId,

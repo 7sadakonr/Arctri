@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { Prefs } from '@shared/prefs';
+import type { EnvironmentRef } from '@shared/types/env';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
 import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } from '@shared/types/space';
 import type { CompletionResponse } from '@shared/types/completion';
@@ -115,7 +116,12 @@ const api = {
   agents: {
     detect: (refresh = false): Promise<AgentEntry[]> => ipcRenderer.invoke('agents:detect', { refresh }),
     codexNotifications: (sessionId: SessionId, action: 'status' | 'enable'): Promise<{ enabled: boolean; available: boolean; changed?: boolean }> =>
-      ipcRenderer.invoke('agents:codexNotifications', { sessionId, action })
+      ipcRenderer.invoke('agents:codexNotifications', { sessionId, action }),
+    antigravityHooks: (
+      env: EnvironmentRef,
+      action: 'status' | 'enable' | 'disable'
+    ): Promise<{ enabled: boolean; outdated: boolean; available: boolean; changed?: boolean }> =>
+      ipcRenderer.invoke('agents:antigravityHooks', { env, action })
   },
   files: {
     changes: (sessionId: SessionId): Promise<{
@@ -171,6 +177,14 @@ const api = {
       | { ok: true; base64: string; mtimeMs: number; size: number }
       | { ok: false; error: 'too-large' | 'binary' | 'not-found' | 'denied' | 'failed' }
     > => ipcRenderer.invoke('fs:readImage', { sessionId, rel }),
+    readPdf: (sessionId: SessionId, rel: string): Promise<
+      | { ok: true; data: Uint8Array; mtimeMs: number; size: number }
+      | { ok: false; error: 'too-large' | 'binary' | 'not-found' | 'denied' | 'failed' }
+    > => ipcRenderer.invoke('fs:readPdf', { sessionId, rel }),
+    openExternal: (sessionId: SessionId, rel: string): Promise<boolean> =>
+      ipcRenderer.invoke('fs:openExternal', { sessionId, rel }),
+    pdfAsset: (kind: 'cmap' | 'font' | 'wasm', name: string): Promise<Uint8Array | null> =>
+      ipcRenderer.invoke('fs:pdfAsset', { kind, name }),
     write: (
       sessionId: SessionId, rel: string, text: string, eol: 'lf' | 'crlf', bom: boolean, expectMtimeMs?: number
     ): Promise<{ ok: true; mtimeMs: number } | { ok: false; error: 'conflict' | 'denied' | 'failed'; mtimeMs?: number }> =>

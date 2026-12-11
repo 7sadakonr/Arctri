@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { prefsPatchSchema } from '../prefs';
 
+const envRef = z.union([
+  z.object({ kind: z.literal('windows') }),
+  z.object({ kind: z.literal('wsl'), distro: z.string().min(1).max(200) }),
+  z.object({ kind: z.literal('local') })
+]);
+
 const envPath = z.union([
   z.object({ env: z.literal('windows'), path: z.string().max(4096) }),
   z.object({ env: z.literal('wsl'), distro: z.string().max(200), path: z.string().max(4096) }),
@@ -18,7 +24,7 @@ export const sessionSpecSchema = z.object({
   profileId: z.string().min(1).max(200),
   kind: z.enum(['shell', 'agent']),
   cwd: envPath.optional(),
-  agent: z.object({ adapterId: z.enum(['claude-code', 'codex']), options: launchOptions }).optional(),
+  agent: z.object({ adapterId: z.enum(['claude-code', 'codex', 'antigravity']), options: launchOptions }).optional(),
   presentation: z.enum(['blocks', 'classic']).optional(),
   title: z.string().max(80).optional(),
   spaceId: z.string().min(1).max(100).optional(),
@@ -78,6 +84,9 @@ export const requestSchemas = {
   'git:status': z.object({ sessionId: id }),
   'fs:read': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
   'fs:readImage': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
+  'fs:readPdf': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
+  'fs:openExternal': z.object({ sessionId: id, rel: z.string().min(1).max(4096) }),
+  'fs:pdfAsset': z.object({ kind: z.enum(['cmap', 'font', 'wasm']), name: z.string().regex(/^[A-Za-z0-9._-]{1,120}$/) }),
   'fs:write': z.object({
     sessionId: id, rel: z.string().min(1).max(4096), text: z.string().max(5_500_000),
     eol: z.enum(['lf', 'crlf']), bom: z.boolean(), expectMtimeMs: z.number().optional()
@@ -121,6 +130,7 @@ export const requestSchemas = {
     sessionId: id, rel: z.string().min(1).max(4096), rev: z.string().regex(/^[0-9a-f]{7,40}\^?$/)
   }),
   'agents:codexNotifications': z.object({ sessionId: id, action: z.enum(['status', 'enable']) }),
+  'agents:antigravityHooks': z.object({ env: envRef, action: z.enum(['status', 'enable', 'disable']) }),
   'agentStatus:list': z.undefined().or(z.null()),
   'agentStatus:signal': z.object({ sessionId: id }),
   'agentStatus:active': z.object({ sessionId: id.nullable() }),

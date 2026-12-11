@@ -39,7 +39,7 @@ export interface AgentLaunch {
   /** Hooks / notify were added to the command line, so the agent will report its status. */
   statusHooks?: boolean;
   /** Why no hooks were added (only when `statusHooks` is false). */
-  noHooksReason?: 'no-hooks-windows' | 'no-hooks-cli' | 'no-hooks-shell';
+  noHooksReason?: 'no-hooks-windows' | 'no-hooks-cli' | 'no-hooks-shell' | 'no-hooks-antigravity';
 }
 
 export interface SessionManagerDeps {
@@ -97,6 +97,15 @@ interface Session {
 
 /** How long the tab keeps a tool's label after the tool call ends. */
 const ACTIVITY_HOLD_MS = 1200;
+
+/**
+ * The folder an agent tab is in: where its process starts. For WSL that is the Linux folder asked for (`wsl.exe` itself is spawned in a
+ * Windows folder, which says nothing about where the agent is).
+ */
+function agentFolder(asked: EnvPath | undefined, env: SessionInfo['env'], spawnedIn: string): EnvPath | undefined {
+  if (env.kind === 'wsl') return asked?.env === 'wsl' && asked.distro === env.distro ? asked : undefined;
+  return env.kind === 'windows' ? { env: 'windows', path: spawnedIn as never } : { env: 'local', path: spawnedIn as never };
+}
 
 export class SessionManager {
   private sessions = new Map<SessionId, Session>();
@@ -174,6 +183,17 @@ export class SessionManager {
     this.emit(s);
   }
 
+  /** Sets or clears the conversation title reported by an agent (e.g. Antigravity's `title` callback). */
+  setTopic(id: SessionId, topic: string | null): void {
+    const s = this.sessions.get(id);
+    if (!s || (s.info.kind !== 'agent' && !s.info.runningAgent)) return;
+    const next = topic || undefined;
+    if (next === s.info.agentTopic) return;
+    if (next) s.info.agentTopic = next;
+    else delete s.info.agentTopic;
+    this.emit(s);
+  }
+
   /** What an agent tab printed most recently as text (no escape sequences), for when the page has no screen to read. */
   recentText(id: SessionId, lines: number): string | undefined {
     const s = this.sessions.get(id);
@@ -221,6 +241,8 @@ export class SessionManager {
       info.agentId = a.agentId;
       info.kind = 'agent';
       info.presentation = 'classic';
+      const cwd = agentFolder(spec.cwd, a.env, plan.cwd);
+      if (cwd) info.cwd = cwd;
       if (a.summary) info.launchSummary = a.summary;
       if (a.unsafe) info.unsafeLaunch = true;
       if (a.capabilities) info.agentCaps = a.capabilities;
@@ -274,6 +296,8 @@ export class SessionManager {
     };
     this.sessions.set(id, s);
     this.watchBusy();
+    // a shell reports its folder at every prompt; an agent never does, so its branch is looked up here
+    if (info.cwd) void this.resolveBranch(s, info.cwd);
 
     let pty: PtyProcess;
     try {

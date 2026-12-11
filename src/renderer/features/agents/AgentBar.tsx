@@ -1,6 +1,6 @@
 import { AgentLogo } from './AgentLogo';
 import {
-  ChevronDown, Folder, FolderOpen, History, MessageSquarePlus, MoreHorizontal, Paperclip, Radio, RotateCcw, Settings, TriangleAlert, X
+  Activity, ChevronDown, Folder, FolderOpen, History, MessageSquarePlus, MoreHorizontal, Paperclip, Radio, RotateCcw, Settings, TriangleAlert, X
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AGENT_META } from '@shared/agents/meta';
@@ -97,6 +97,8 @@ export function AgentBar({ info, active }: { info: SessionInfo; active: boolean 
   const ownsTab = info.kind === 'agent';
   const running = info.state === 'running';
   const model = useAgentStatus((s) => s.byId[info.id]?.model);
+  const statusReason = useAgentStatus((s) => s.byId[info.id]?.reason);
+  const [hooksEnabledHere, setHooksEnabledHere] = useState(false);
   const caps = info.agentCaps;
   const [rich, setRich] = useState(false);
   const changes = useChanges(info.id, active && running);
@@ -120,6 +122,24 @@ export function AgentBar({ info, active }: { info: SessionInfo; active: boolean 
   };
 
   const actions: Action[] = [];
+  if (agentId === 'antigravity' && running && info.env.kind !== 'windows' && statusReason === 'no-hooks-antigravity' && !hooksEnabledHere) {
+    actions.push({
+      id: 'enable-antigravity-hooks',
+      icon: <Activity size={14} />,
+      label: t('agent.enableHooks'),
+      hint: t('settings.antigravityHooksHint'),
+      onSelect: () => {
+        void api.agents.antigravityHooks(info.env, 'enable').then((r) => {
+          if (r.enabled) {
+            setHooksEnabledHere(true);
+            useUi.getState().toast(tNow('agent.hooksEnabled'));
+          } else {
+            useUi.getState().toast(tNow('agent.hooksEnableFailed'));
+          }
+        });
+      }
+    });
+  }
   if (meta.remoteControl && running) {
     const rc = meta.remoteControl;
     actions.push({

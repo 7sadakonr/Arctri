@@ -7,7 +7,7 @@ import { useT } from '@/lib/i18n';
 import { kbd } from '@/lib/platform';
 import { useAgentStatus } from '@/stores/agent-status';
 import { useSessions } from '@/stores/sessions';
-import { spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
+import { spaceColors, spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
 import { useUi } from '@/stores/ui';
 import { NewWorkspaceMenu } from './NewWorkspaceMenu';
 import { useRecentFolders } from './useRecentFolders';
@@ -32,17 +32,16 @@ const Dot = ({ five }: { five: FiveState | undefined }) => <span aria-hidden cla
 const GROUPS: FiveState[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
 
 /**
- * A small square with the first letter of the name, in the app's own greys: the workspace in front is the one that is lit
- * (the accent of the theme), the others recede. Colour is left to the status dots, so a colour always means something.
+ * A small square with the first letter of the name, in the workspace's own colour: solid for the one in front, a faint wash for
+ * the others. The colours keep clear of the green, amber and red of the status dots.
  */
-function Avatar({ name, active }: { name: string; active: boolean }) {
+function Avatar({ name, active, color }: { name: string; active: boolean; color: string }) {
   return (
     <span
       aria-hidden
-      className={cn(
-        'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[12px] font-semibold',
-        active ? 'bg-accent text-accent-fg' : 'border border-border-strong bg-surface text-fg-muted'
-      )}
+      data-testid="space-avatar"
+      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[12px] font-semibold"
+      style={active ? { background: color, color: 'var(--ad-bg)' } : { background: `color-mix(in srgb, ${color} 16%, transparent)`, color }}
     >
       {[...name][0]?.toUpperCase() ?? '?'}
     </span>
@@ -78,6 +77,7 @@ export function SpacesRail() {
 
   const rows = useMemo(() => agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), [order, infos, status, sessionSpace]);
   const names = useSpaceNames();
+  const colors = useMemo(() => spaceColors(spaces), [spaces]);
   const recentList = useRecentFolders(5);
   const listRef = useRef<HTMLDivElement>(null);
   const list = useMemo(() => railTree(spaces), [spaces]);
@@ -134,6 +134,7 @@ export function SpacesRail() {
                 key={space.id}
                 space={space}
                 depth={depth}
+                color={`var(--ad-space-${colors.get(space.id) ?? 1})`}
                 five={spaceFive(rows, space.id)}
                 active={space.id === activeSpaceId}
                 tabStop={space.id === (activeSpaceId ?? list[0]?.space.id)}
@@ -233,8 +234,8 @@ export function SpacesRail() {
   );
 }
 
-function SpaceRow({ space, depth, five, active, tabStop, renaming, onRename }: {
-  space: Space; depth: number; five: FiveState | undefined; active: boolean; tabStop: boolean; renaming: boolean; onRename: (on: boolean) => void;
+function SpaceRow({ space, depth, color, five, active, tabStop, renaming, onRename }: {
+  space: Space; depth: number; color: string; five: FiveState | undefined; active: boolean; tabStop: boolean; renaming: boolean; onRename: (on: boolean) => void;
 }) {
   const t = useT();
   const label = spaceLabel(space, useSpaces((s) => s.where[space.id]));
@@ -275,7 +276,7 @@ function SpaceRow({ space, depth, five, active, tabStop, renaming, onRename }: {
             e.stopPropagation();
           }}
         >
-          {depth > 0 ? <GitBranch size={16} className="shrink-0 text-fg-muted" /> : <Avatar name={shown} active={active} />}
+          {depth > 0 ? <GitBranch size={16} className="shrink-0" style={{ color }} /> : <Avatar name={shown} active={active} color={color} />}
           <span className="min-w-0 flex-1">
             {renaming ? (
               <RenameInput space={space} current={label.name} onDone={() => onRename(false)} />

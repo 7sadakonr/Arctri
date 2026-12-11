@@ -1,4 +1,5 @@
 import type { EnvPath } from '@shared/types/env';
+import type { AgentId } from '@shared/types/session';
 import type { Space, SpaceState } from '@shared/types/space';
 import type { Db } from '../persistence/db';
 
@@ -44,7 +45,7 @@ export class SpaceRepo {
       ...(r['parent_id'] ? { parentId: r['parent_id'] as string } : {}),
       createdBy: r['created_by'] as 'user' | 'agent',
       ...(r['creator_session'] ? { creatorSessionId: r['creator_session'] as string } : {}),
-      ...(r['agent_id'] ? { agentId: r['agent_id'] as 'claude-code' | 'codex' } : {}),
+      ...(r['agent_id'] ? { agentId: r['agent_id'] as AgentId } : {}),
       sessionIds: JSON.parse(r['session_ids'] as string) as string[],
       state: r['state'] as SpaceState,
       ...(r['error'] ? { error: r['error'] as string } : {}),

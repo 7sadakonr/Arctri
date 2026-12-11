@@ -33,6 +33,19 @@ export function BlockList({ sessionId, active }: { sessionId: string; active: bo
     [sessionId]
   );
 
+  const toggle = useCallback(
+    (id: string) => {
+      useBlocks.getState().toggleCollapsed(sessionId, id);
+      // output opening at the bottom of the list would otherwise land below the window; once it is drawn, bring it into view
+      // (a block taller than the window shows from its top)
+      requestAnimationFrame(() => {
+        const card = scroller.current?.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
+        if (card?.querySelector('[aria-expanded="true"]')) card.scrollIntoView({ block: 'nearest' });
+      });
+    },
+    [sessionId]
+  );
+
   // Ctrl+Up / Ctrl+Down (Cmd on a Mac, where Control+arrows belong to Mission Control) move the selection between blocks.
   useEffect(() => {
     if (!active) return;
@@ -61,7 +74,7 @@ export function BlockList({ sessionId, active }: { sessionId: string; active: bo
           block={b}
           selected={selected === b.id}
           onSelect={() => useBlocks.getState().select(sessionId, b.id)}
-          onToggle={() => useBlocks.getState().toggleCollapsed(sessionId, b.id)}
+          onToggle={() => toggle(b.id)}
           onRerun={() => void rerun(b.command)}
           onCopied={() => useUi.getState().toast(tNow('block.copied'))}
         />

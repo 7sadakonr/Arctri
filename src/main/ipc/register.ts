@@ -12,11 +12,17 @@ import type { ProfileRegistry } from '../shell/registry';
 import { Router } from './router';
 import type { EnvironmentQuery, GitHistoryQuery } from '../env-query/service';
 import { enableTuiNotifications, tuiNotificationsEnabled } from '../agents/codex-config';
+import { antigravityHooksStatus, disableAntigravityHooks, enableAntigravityHooks } from '../agents/antigravity-hooks';
+import { isSafeHookPath } from '../agents/status/launch';
+import { hookScript } from '../paths';
 import { resolveWithin } from '../files/refs';
 import { attachmentImage, attachmentsForPaths, clipboardAttachments, isHandedOut, pastedImageThumb } from '../files/attachments';
 import { copyMany, moveMany, type TransferResult } from '../files/transfer';
 import type { FileWatcher } from '../files/watcher';
-import { posix, win32 } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join, posix, win32 } from 'node:path';
+import { isSafeExternalOpen, MAX_PDF_BYTES } from '../files/io';
+import { pdfAssetDir } from '../paths';
 import type { WslManager } from '../wsl/wsl-manager';
 import { mark } from '../timing';
 import { logger, logTail } from '../logger';
@@ -205,6 +211,33 @@ export function registerIpc(s: Services, hub: PortHub): void {
   r.handle('fs:readImage', async ({ sessionId, rel }) => {
     const t = target(sessionId, rel);
     return t ? s.envQuery.readImageFile(t.info.env, t.root, t.abs) : { ok: false as const, error: 'denied' as const };
+  });
+  r.handle('fs:readPdf', async ({ sessionId, rel }) => {
+    const t = target(sessionId, rel);
+    return t ? s.envQuery.readBinaryFile(t.info.env, t.root, t.abs, MAX_PDF_BYTES) : { ok: false as const, error: 'denied' as const };
+  });
+  r.handle('fs:openExternal', async ({ sessionId, rel }) => {
+    const t = target(sessionId, rel);
+    if (!t || !isSafeExternalOpen(t.abs)) return false;
+    if (!(await s.envQuery.canOpenExternalFile(t.info.env, t.root, t.abs))) return false;
+    const osPath =
+      t.info.env.kind === 'wsl'
+        ? `\\\\wsl.localhost\\${t.info.env.distro}${t.abs.replace(/\//g, '\\')}`
+        : t.abs;
+    const err = await shell.openPath(osPath);
+    if (err) logger.warn('openExternal failed', err);
+    return err === '';
+  });
+  r.handle('fs:pdfAsset', async ({ kind, name }) => {
+    if (name === '.' || name === '..' || name.includes('..')) return null;
+    const dir = pdfAssetDir(kind);
+    if (!dir) return null;
+    try {
+      const buf = await readFile(join(dir, name));
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    } catch {
+      return null;
+    }
   });
   r.handle('fs:write', async ({ sessionId, rel, text, eol, bom, expectMtimeMs }) => {
     const t = target(sessionId, rel);
@@ -464,6 +497,24 @@ export function registerIpc(s: Services, hub: PortHub): void {
     if (action === 'status' || enabled) return { enabled, available: true };
     const ok = await s.envQuery.writeCodexConfig(info.env, enableTuiNotifications(text ?? ''));
     return { enabled: ok, available: true, changed: ok };
+  });
+
+  r.handle('agents:antigravityHooks', async ({ env, action }) => {
+    if (env.kind === 'windows') return { enabled: false, outdated: false, available: false };
+    const script = env.kind === 'wsl' ? await s.wsl.toPosix(env.distro, hookScript()) : hookScript();
+    if (!script || !isSafeHookPath(script)) return { enabled: false, outdated: false, available: false };
+    const text = await s.envQuery.readAntigravityHooks(env);
+    if (text === undefined) return { enabled: false, outdated: false, available: false };
+    const cur = antigravityHooksStatus(text, script);
+    if (action === 'status') return { ...cur, available: true };
+    try {
+      const next = action === 'enable' ? enableAntigravityHooks(text, script) : disableAntigravityHooks(text);
+      const ok = await s.envQuery.writeAntigravityHooks(env, next);
+      const after = ok ? antigravityHooksStatus(next, script) : cur;
+      return { ...after, available: true, changed: ok };
+    } catch {
+      return { ...cur, available: true, changed: false };
+    }
   });
 
   r.handle('agentStatus:list', () => s.agentStatus.list());

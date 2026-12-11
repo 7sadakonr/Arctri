@@ -10,11 +10,16 @@ const base = () => {
 };
 
 describe('buildShellStatusEnv', () => {
-  it.skipIf(process.platform === 'win32')('local bash/zsh get the variables and a settings file that calls the hook script', async () => {
+  it.skipIf(process.platform === 'win32')('local bash/zsh get the variables and settings files for claude and agy', async () => {
     const i = base();
-    const env = await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh' });
-    expect(env).toMatchObject({ ARCTRI_EVENT_TOKEN: 'n1', ARCTRI_HOOK_SCRIPT: '/opt/arctri/hook.sh', ARCTRI_EVENTS_DIR: i.eventsDir });
+    const agySettingsPath = join(i.settingsPath, '..', 'agy.json');
+    const env = await buildShellStatusEnv({ ...i, agySettingsPath, keepMainScreen: true, env: { kind: 'local' }, shell: 'zsh' });
+    expect(env).toMatchObject({ ARCTRI_EVENT_TOKEN: 'n1', ARCTRI_HOOK_SCRIPT: '/opt/arctri/hook.sh', ARCTRI_EVENTS_DIR: i.eventsDir, ARCTRI_AGY_SETTINGS: agySettingsPath });
     expect(JSON.parse(readFileSync(i.settingsPath, 'utf8')).hooks.Stop[0].hooks[0].command).toBe("sh '/opt/arctri/hook.sh' claude");
+    expect(JSON.parse(readFileSync(agySettingsPath, 'utf8'))).toEqual({
+      title: { type: 'command', command: "sh '/opt/arctri/hook.sh' antigravity-title" },
+      altScreenMode: 'never'
+    });
   });
   it.skipIf(process.platform === 'win32')('adds the Spaces MCP config for claude and the URL and token for codex', async () => {
     const i = base();

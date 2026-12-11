@@ -153,3 +153,31 @@ describe('git paths are relative to the working folder', () => {
     expect(all!.some((e) => e.status === '!!' && e.path.startsWith('build'))).toBe(true);
   });
 });
+
+describe('binary reads for the PDF viewer', () => {
+  const env = process.platform === 'win32' ? win : ({ kind: 'local' } as const);
+
+  it('returns the exact bytes of a file inside the folder', async () => {
+    const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
+    writeFileSync(join(root, 'doc.pdf'), bytes);
+    const r = await svc.readBinaryFile(env, root, join(root, 'doc.pdf'), 1024);
+    expect(r).toMatchObject({ ok: true, size: bytes.length });
+    expect(Buffer.from((r as { data: Uint8Array }).data).equals(bytes)).toBe(true);
+    expect(await svc.canOpenExternalFile(env, root, join(root, 'doc.pdf'))).toBe(true);
+  });
+
+  it('refuses a file over the limit, a missing file and a folder', async () => {
+    writeFileSync(join(root, 'big.pdf'), Buffer.alloc(2048));
+    expect(await svc.readBinaryFile(env, root, join(root, 'big.pdf'), 1024)).toEqual({ ok: false, error: 'too-large' });
+    expect(await svc.readBinaryFile(env, root, join(root, 'none.pdf'), 1024)).toEqual({ ok: false, error: 'not-found' });
+    expect((await svc.readBinaryFile(env, root, root, 1024)).ok).toBe(false);
+  });
+
+  it('refuses paths that lead outside the folder, through a link too', async () => {
+    const secret = join(outside, 'secret.txt');
+    expect(await svc.readBinaryFile(env, root, secret, 1024)).toEqual({ ok: false, error: 'denied' });
+    expect((await svc.readBinaryFile(env, root, join(root, 'link-out', 'secret.txt'), 1024)).ok).toBe(false);
+    expect(await svc.canOpenExternalFile(env, root, secret)).toBe(false);
+    expect(await svc.canOpenExternalFile(env, root, join(root, 'link-out', 'secret.txt'))).toBe(false);
+  });
+});

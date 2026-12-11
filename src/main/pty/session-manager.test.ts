@@ -406,3 +406,37 @@ describe('SessionManager: the folder a session starts in', () => {
     }
   });
 });
+
+describe('SessionManager: the folder of an agent tab', () => {
+  const agentManager = (env: SessionInfo['env'], planCwd: string) => {
+    const pty = new FakePty();
+    return new SessionManager({
+      backend: { spawn: () => pty }, getProfile: () => undefined, toPosix: async () => '/mnt/x', onData: () => {}, onInfo: () => {},
+      busyPollMs: 0, killTree: async () => {}, killTreeSync: () => {}, snapshotTrees: async () => new Map(),
+      agentLaunch: async () => ({ plan: { file: 'claude', args: [], cwd: planCwd, env: {} }, env, title: 'Claude', agentId: 'claude-code' })
+    });
+  };
+  const agent = { profileId: 'x', kind: 'agent' as const, cols: 80, rows: 24 };
+
+  it('is the folder the agent was started in, so the file panel has something to show', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arctri-agent-'));
+    try {
+      const info = await agentManager({ kind: 'local' }, dir).create({ ...agent, cwd: { env: 'local', path: dir as never } });
+      expect(info.cwd).toEqual({ env: 'local', path: dir });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is where it actually started when no folder was asked for', async () => {
+    const info = await agentManager({ kind: 'local' }, tmpdir()).create(agent);
+    expect(info.cwd).toEqual({ env: 'local', path: tmpdir() });
+  });
+
+  it('is the Linux folder for WSL, never the Windows folder wsl.exe was spawned in', async () => {
+    const env = { kind: 'wsl' as const, distro: 'Ubuntu' };
+    const asked = { env: 'wsl' as const, distro: 'Ubuntu', path: '/home/u/proj' as never };
+    expect((await agentManager(env, 'C:\\Users\\u').create({ ...agent, cwd: asked })).cwd).toEqual(asked);
+    expect((await agentManager(env, 'C:\\Users\\u').create(agent)).cwd).toBeUndefined();
+  });
+});

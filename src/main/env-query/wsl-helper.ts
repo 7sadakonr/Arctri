@@ -6,7 +6,7 @@ import { integrationDir } from '../paths';
 import { wslExePath } from '../wsl/wsl-manager';
 
 export type WslOp =
-  | 'ls' | 'lsd' | 'cmds' | 'branches' | 'cat' | 'branch' | 'home' | 'ping' | 'gitstat' | 'codexcfg' | 'codexcfgw'
+  | 'ls' | 'lsd' | 'cmds' | 'branches' | 'cat' | 'branch' | 'home' | 'ping' | 'gitstat' | 'codexcfg' | 'codexcfgw' | 'agyhooks' | 'agyhooksw'
   | 'gitall' | 'headtext' | 'statfile' | 'readfile' | 'writefile' | 'refs' | 'gitlog' | 'gitshow'
   | 'mkfile' | 'mkdir' | 'mv' | 'rm' | 'cp' | 'gitsig';
 

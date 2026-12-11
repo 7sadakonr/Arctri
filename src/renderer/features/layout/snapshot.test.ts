@@ -81,6 +81,12 @@ describe('workspace snapshot', () => {
     expect(restorePlan(pane)).toEqual({ kind: 'shell', submit: 'cx resume --last' });
   });
 
+  it('an antigravity session keeps its name and resumes aliases with --continue', () => {
+    const pane = savedPane({ runningAgent: { agentId: 'antigravity', startedAt: 1, command: 'ag', viaAlias: { name: 'ag' } } });
+    expect(pane.agent?.displayName).toBe('Antigravity');
+    expect(restorePlan(pane)).toEqual({ kind: 'shell', submit: 'ag --continue' });
+  });
+
   it('an alias that cannot be typed again leaves a plain shell', () => {
     expect(restorePlan(savedPane({ runningAgent: running('cd x && claude-work', {}) }))).toEqual({ kind: 'shell' });
   });

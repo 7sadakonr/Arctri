@@ -52,7 +52,7 @@ async function restoreInto(space: Space, snap: WorkspaceSnapshot, live: Readonly
     const plan = restorePlan(pane);
     let info;
     if (plan.kind === 'agent' && pane.agent) {
-      info = await openAgent(pane.agent.adapterId, pane.profileId, pane.agent.displayName, { resume: 'last', ...(pane.agent.model ? { model: pane.agent.model } : {}) }, cwd, true);
+      info = await openAgent(pane.agent.adapterId, pane.profileId, pane.agent.displayName, { resume: 'last', ...(pane.agent.model ? { model: pane.agent.model } : {}) }, cwd, true, space);
     }
     if (!info) {
       info = await openShell(profile, { cwd, space, ...(pane.titleSource === 'user' ? { title: pane.title } : {}), onFolderMissing: () => undefined });

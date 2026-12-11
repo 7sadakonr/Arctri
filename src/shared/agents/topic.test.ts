@@ -19,6 +19,8 @@ describe('cleanAgentTopic', () => {
     expect(cleanAgentTopic('Claude Code')).toBeUndefined();
     expect(cleanAgentTopic('✳ claude')).toBeUndefined();
     expect(cleanAgentTopic('OpenAI Codex')).toBeUndefined();
+    expect(cleanAgentTopic('Antigravity')).toBeUndefined();
+    expect(cleanAgentTopic('agy')).toBeUndefined();
   });
   it('removes control characters and shortens long titles', () => {
     expect(cleanAgentTopic('A\u0007B\u001b[31mC')).toBe('AB[31mC');

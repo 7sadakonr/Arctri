@@ -1,5 +1,5 @@
 import type { AgentState, AgentStatus } from '@shared/types/agent-status';
-import type { SessionInfo } from '@shared/types/session';
+import type { AgentId, SessionInfo } from '@shared/types/session';
 
 /** Lower comes first: what needs the user before what is merely running. */
 export function urgency(state: AgentState | undefined, unread: boolean): number {
@@ -21,7 +21,7 @@ export interface AgentRow {
   /** Position of the tab among its Space's tabs, from 1. */
   n: number;
   agent: string;
-  agentId: 'claude-code' | 'codex';
+  agentId: AgentId;
   /** When the state last changed (ms). */
   since: number;
   state: AgentState | undefined;
@@ -29,7 +29,9 @@ export interface AgentRow {
   rank: number;
 }
 
-const agentName = (i: SessionInfo): string => ((i.agentId ?? i.runningAgent?.agentId) === 'codex' ? 'codex' : 'claude');
+const AGENT_LABEL: Record<AgentId, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'antigravity' };
+const agentIdOf = (i: SessionInfo): AgentId => i.agentId ?? i.runningAgent?.agentId ?? 'claude-code';
+const agentName = (i: SessionInfo): string => AGENT_LABEL[agentIdOf(i)];
 
 /** Every agent running in any Space (an agent tab, or a shell where one was typed), most urgent first; ties keep tab order. */
 export function agentRows(input: {
@@ -49,7 +51,8 @@ export function agentRows(input: {
     if (info.kind !== 'agent' && !info.runningAgent) return;
     if (info.state === 'exited' || info.state === 'failed') return;
     const st = input.status[id];
-    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: (info.agentId ?? info.runningAgent?.agentId) === 'codex' ? 'codex' : 'claude-code', since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
+    const aid = agentIdOf(info);
+    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
   });
   return rows.sort((a, b) => a.rank - b.rank);
 }

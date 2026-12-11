@@ -18,17 +18,19 @@ describe('agent priority', () => {
   it('lists agents across Spaces by urgency, numbers tabs per Space, and skips plain shells and ended agents', () => {
     const infos = {
       a: info('a'), b: info('b', { kind: 'shell', agentId: undefined, runningAgent: { agentId: 'codex', startedAt: 0, command: 'codex' } }),
-      c: info('c', { kind: 'shell', agentId: undefined }), d: info('d'), e: info('e', { state: 'exited' })
+      c: info('c', { kind: 'shell', agentId: undefined }), d: info('d'), e: info('e', { state: 'exited' }),
+      f: info('f', { kind: 'shell', agentId: undefined, runningAgent: { agentId: 'antigravity', startedAt: 0, command: 'agy --dangerously-skip-permissions' } })
     };
-    const space: Record<string, string> = { a: 'S1', b: 'S1', c: 'S1', d: 'S2', e: 'S2' };
+    const space: Record<string, string> = { a: 'S1', b: 'S1', c: 'S1', d: 'S2', e: 'S2', f: 'S2' };
     const rows = agentRows({
-      order: ['a', 'b', 'c', 'd', 'e'], infos,
-      status: { a: st('working'), b: st('waiting'), d: st('needs-approval'), e: st('ready') },
+      order: ['a', 'b', 'c', 'd', 'e', 'f'], infos,
+      status: { a: st('working'), b: st('waiting'), d: st('needs-approval'), e: st('ready'), f: st('ready') },
       spaceOf: (id) => space[id]
     });
-    expect(rows.map((r) => r.sessionId)).toEqual(['d', 'b', 'a']);
+    expect(rows.map((r) => r.sessionId)).toEqual(['d', 'b', 'a', 'f']);
     expect(rows.find((r) => r.sessionId === 'b')).toMatchObject({ n: 2, agent: 'codex', spaceId: 'S1' });
     expect(rows.find((r) => r.sessionId === 'd')).toMatchObject({ n: 1, spaceId: 'S2' });
+    expect(rows.find((r) => r.sessionId === 'f')).toMatchObject({ n: 3, agent: 'antigravity', agentId: 'antigravity', spaceId: 'S2' });
     expect(spaceState(rows, 'S1')).toBe('waiting');
     expect(spaceState(rows, 'S3')).toBeUndefined();
   });

@@ -140,7 +140,8 @@ export class BlockTracker {
           status: 'running',
           startedAt: tr.command.startedAt,
           usedAltScreen: false,
-          collapsed: false,
+          // folded: a finished command shows its one line until it is opened
+          collapsed: true,
           ...(this.pendingPrompt ? { prompt: this.pendingPrompt } : {})
         };
         this.pendingPrompt = undefined;

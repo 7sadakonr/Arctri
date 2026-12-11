@@ -7,6 +7,7 @@ import { useUi } from '@/stores/ui';
 import { disposeHost } from '../terminal/xterm-host';
 import type { Space } from '@shared/types/space';
 import { activeSpaceCwd, claimSession, revealSession, spaceForOpening } from '@/stores/space-layouts';
+import { spaceById, useSpaces } from '@/stores/spaces';
 import { useBlocks } from '@/stores/blocks';
 import { projectName, pushRecent, removeRecent, toRecent, isHomeFolder } from '../welcome/recent';
 import { confirmPreWork } from './preWork';
@@ -69,17 +70,25 @@ export async function openShell(
   if (!profile) return undefined;
   useSessions.getState().addPending(1);
   try {
-    // a tab without a folder starts in the Space in front
-    const cwd = opts.cwd ?? activeSpaceCwd(profile.env);
-    const space = opts.space ?? (await spaceForOpening(cwd));
-    const info = await api.sessions.create({
-      profileId: profile.id,
-      kind: 'shell',
-      ...INITIAL,
-      presentation: 'blocks',
-      ...(cwd ? { cwd } : {}),
-      ...(space ? { spaceId: space.id } : {}),
-      ...(opts.title ? { title: opts.title } : {})
+    // a tab opened without naming a folder stays in the Space in front, even when its folder (followed from `cd`) is outside it
+    const front = spaceById(useSpaces.getState().activeSpaceId);
+    let cwd = opts.cwd ?? activeSpaceCwd();
+    const space = opts.space ?? (opts.cwd ? await spaceForOpening(opts.cwd) : front);
+    const create = () =>
+      api.sessions.create({
+        profileId: profile.id,
+        kind: 'shell',
+        ...INITIAL,
+        presentation: 'blocks',
+        ...(cwd ? { cwd } : {}),
+        ...(space ? { spaceId: space.id } : {}),
+        ...(opts.title ? { title: opts.title } : {})
+      });
+    const info = await create().catch((e: unknown) => {
+      // the folder followed from the tab in front has been deleted since: start in the workspace's own folder instead
+      if (opts.cwd || !space || cwd?.path === space.path.path || !errText(e).startsWith(FOLDER_MISSING)) throw e;
+      cwd = space.path;
+      return create();
     });
     claimSession(info.id, space);
     useSessions.getState().upsert(info, true);
@@ -97,7 +106,7 @@ export async function openShell(
   }
 }
 
-/** A new tab for the shell the user is currently in, starting where that shell starts (not in the folder the tab has moved to). */
+/** A new tab for the shell the user is currently in, starting in the folder that tab is in now. */
 export async function openSimilarTab(): Promise<void> {
   const { activeId, infos } = useSessions.getState();
   const cur = activeId ? infos[activeId] : undefined;
@@ -116,13 +125,15 @@ export async function openAgent(
   options: AgentLaunchOptions = {},
   cwd?: EnvPath,
   /** Bringing back an agent that was already working there (after a restart): nothing to check or ask. */
-  restoring = false
+  restoring = false,
+  /** The workspace the tab belongs to; without it the folder decides. */
+  inSpace?: Space
 ): Promise<SessionInfo | undefined> {
   // Arctri's own buttons look at the repository first (a typed `claude` is never intercepted); the user decides
   if (cwd && !restoring && !(await confirmPreWork(cwd))) return undefined;
   useSessions.getState().addPending(1);
   try {
-    const space = await spaceForOpening(cwd);
+    const space = inSpace ?? (await spaceForOpening(cwd));
     const info = await api.sessions.create({
       profileId,
       kind: 'agent',

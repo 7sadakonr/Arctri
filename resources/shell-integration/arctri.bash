@@ -33,7 +33,7 @@ __ad_expanded() {
   case "$word" in ''|*[!A-Za-z0-9_.-]*) return ;; esac
   [ -n "${BASH_ALIASES[$word]+x}" ] || return 0
   full="${BASH_ALIASES[$word]}${1#"$word"}"
-  case "$full" in *claude*|*codex*) printf '%s' "${full:0:4096}" ;; esac
+  case "$full" in *claude*|*codex*|*agy*) printf '%s' "${full:0:4096}" ;; esac
 }
 
 __ad_ps0() {
@@ -79,7 +79,7 @@ esac
 # the screen is cleared between commands.
 printf '\033]6973;%s;hello;bash;%s;1\007' "$ARCTRI_NONCE" "${BASH_VERSION%%[^0-9.]*}"
 
-# Status of agents started by hand: `claude` and `codex` get this tab's hook / notify flags, so Arctri can show what they are doing.
+# Status of agents started by hand: `claude`, `codex` and `agy` get this tab's hook / notify / settings flags, so Arctri can show what they are doing.
 # A function or alias of the user's own with these names is left alone (the tab then shows an unknown status). Nothing else is changed.
 if [ -n "$ARCTRI_EVENTS_DIR" ] && [ -f "$ARCTRI_HOOK_SCRIPT" ]; then
   if [ -f "$ARCTRI_CLAUDE_SETTINGS" ]; then
@@ -105,4 +105,20 @@ if [ -n "$ARCTRI_EVENTS_DIR" ] && [ -f "$ARCTRI_HOOK_SCRIPT" ]; then
          command codex "${__ad_args[@]}" "$@"
        } ;;
   esac
+  if [ -f "$ARCTRI_AGY_SETTINGS" ]; then
+    case "$(type -t agy 2>/dev/null)" in
+      function|alias) ;;
+      *) agy() {
+         local __ad_a __ad_has=""
+         for __ad_a in "$@"; do
+           case "$__ad_a" in --settings|--settings=*) __ad_has=1; break ;; esac
+         done
+         if [ -z "$__ad_has" ]; then
+           command agy --settings "$ARCTRI_AGY_SETTINGS" "$@"
+         else
+           command agy "$@"
+         fi
+       } ;;
+    esac
+  fi
 fi

@@ -1,0 +1,106 @@
+.ad-pdf-stage {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  background: color-mix(in srgb, var(--ad-bg) 82%, #000000);
+}
+
+[data-theme='light'] .ad-pdf-stage {
+  background: #dedede;
+}
+
+.ad-pdf-page {
+  position: relative;
+  background: #ffffff;
+  border-radius: 2px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+[data-theme='light'] .ad-pdf-page {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+.ad-pdf-page canvas {
+  display: block;
+}
+
+/* PDF.js v6 TextLayer positioning */
+.ad-pdf-page .textLayer {
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 2;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.ad-pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.ad-pdf-page .textLayer > :not(.markedContent),
+.ad-pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.ad-pdf-page .textLayer .markedContent {
+  display: contents;
+}
+
+.ad-pdf-page .textLayer ::selection {
+  background: rgba(31, 111, 235, 0.28);
+  color: transparent;
+}
+
+.ad-pdf-page .textLayer br::selection {
+  background: transparent;
+}
+
+.ad-pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.ad-pdf-page .textLayer mark.ad-pdf-match {
+  color: transparent;
+  background: rgba(250, 204, 21, 0.45);
+  border-radius: 2px;
+  padding: 1px 0;
+}
+
+.ad-pdf-page .textLayer mark.ad-pdf-match-active {
+  color: transparent;
+  background: rgba(249, 115, 22, 0.6);
+  outline: 1px solid rgba(234, 88, 12, 0.85);
+  border-radius: 2px;
+  padding: 1px 0;
+}

@@ -159,6 +159,19 @@ $(cat "$f")"; else out="MISSING"; fi
       [ -f "$f" ] && [ -n "$bk" ] && cp "$f" "$dir/$bk" 2>/dev/null
       if dec "$a1" > "$f.arctri-tmp" 2>/dev/null && mv "$f.arctri-tmp" "$f" 2>/dev/null; then out=OK; else rm -f "$f.arctri-tmp"; out=FAIL; fi
       ;;
+    agyhooks)
+      f="$HOME/.gemini/config/hooks.json"
+      if [ -f "$f" ]; then out="EXISTS
+$(cat "$f")"; else out="MISSING"; fi
+      ;;
+    agyhooksw)
+      dir="$HOME/.gemini/config"
+      f="$dir/hooks.json"
+      bk=$(dec "$a2" | tr -cd 'A-Za-z0-9._-')
+      mkdir -p "$dir" 2>/dev/null
+      [ -f "$f" ] && [ -n "$bk" ] && cp "$f" "$dir/$bk" 2>/dev/null
+      if dec "$a1" > "$f.arctri-tmp" 2>/dev/null && mv "$f.arctri-tmp" "$f" 2>/dev/null; then out=OK; else rm -f "$f.arctri-tmp"; out=FAIL; fi
+      ;;
     statfile|readfile|writefile)
       # a1 = absolute path, a2 = max bytes (read) or base64 content (write), a3 = "<root>|<expected mtime ms>"
       f=$(dec "$a1")

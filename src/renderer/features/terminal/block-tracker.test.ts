@@ -40,6 +40,12 @@ describe('BlockTracker', () => {
     expect(blockText(b.output)).toBe('hi');
   });
 
+  it('gives a finished command a folded block, whatever came of it', async () => {
+    const { write, finished } = setup();
+    await write(hello + cycle(1, 'ok', 'one\r\n') + cycle(2, 'bad', 'boom\r\n', 1));
+    expect(finished.map((b) => b.collapsed)).toEqual([true, true]);
+  });
+
   it('keeps every block separate and in order across clears', async () => {
     const { write, finished } = setup();
     await write(hello);

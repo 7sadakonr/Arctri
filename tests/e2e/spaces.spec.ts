@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { activeBlocks, activeEditor, expect, test, waitForEditor } from './fixtures';
+import { activeBlocks, activeEditor, expect, expectBlockText, test, waitForEditor } from './fixtures';
 
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
 
@@ -55,12 +55,13 @@ test('workspaces: one row per folder, worktrees an AI makes appear as rows, and 
   // its terminal has a port of its own, its name, and Arctri's MCP for a hand-typed claude or codex
   await activeEditor(page).fill('echo "P=$PORT S=$ARCTRI_SPACE M=${ARCTRI_MCP_URL:+yes} C=${ARCTRI_MCP_CONFIG:+yes}"');
   await activeEditor(page).press('Enter');
-  await expect(activeBlocks(page).last()).toContainText(/P=3010 S=\S+ M=yes C=yes/, { timeout: 20_000 });
+  await expectBlockText(activeBlocks(page).last(), /P=3010 S=\S+ M=yes C=yes/);
 
   // an agent in this terminal can reach the MCP server with the tab's token and sees its repository's tasks
   await activeEditor(page).fill(`curl -s -H "Authorization: Bearer $ARCTRI_MCP_TOKEN" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"space_list","arguments":{}}}' "$ARCTRI_MCP_URL"`);
   await activeEditor(page).press('Enter');
-  await expect(activeBlocks(page).last()).toContainText(/mine/, { timeout: 20_000 });
+  await expect(activeBlocks(page)).toHaveCount(2);
+  await expectBlockText(activeBlocks(page).last(), /mine/);
 
   // the window follows the workspace: its name in the title bar and the window title
   await expect(page.getByTestId('location-space')).toHaveText(await worktree.getAttribute('data-space') as string);
@@ -113,7 +114,8 @@ test('workspaces: one row per folder, worktrees an AI makes appear as rows, and 
   const parentPane = page.locator(`[data-session="${before.me}"]`);
   await parentPane.getByTestId('command-editor').fill(`curl -s -H "Authorization: Bearer $ARCTRI_MCP_TOKEN" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_list","arguments":{}}}' "$ARCTRI_MCP_URL"`);
   await parentPane.getByTestId('command-editor').press('Enter');
-  await expect(parentPane.locator('[data-block-id]').last()).toContainText('"text":"[]"', { timeout: 20_000 });
+  await expect(parentPane.locator('[data-block-id]').filter({ hasText: 'agent_list' })).toHaveCount(1);
+  await expectBlockText(parentPane.locator('[data-block-id]').last(), '"text":"[]"');
   // close the extra pane again
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+w' : 'Control+Shift+w');
 

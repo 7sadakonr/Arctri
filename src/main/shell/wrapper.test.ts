@@ -29,6 +29,29 @@ describe.skipIf(process.platform === 'win32')('claude wrapper of the shell integ
   }
 });
 
+describe.skipIf(process.platform === 'win32')('agy wrapper of the shell integration', () => {
+  for (const sh of ['zsh', 'bash']) {
+    it(`${sh}: injects --settings ARCTRI_AGY_SETTINGS unless the user passes --settings`, () => {
+      const dir = join(mkdtempSync(join(tmpdir(), 'arctri-agy-wrap-')), 'with space');
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'agy'), '#!/bin/sh\nfor a in "$@"; do echo "ARG[$a]"; done\n');
+      chmodSync(join(dir, 'agy'), 0o755);
+      writeFileSync(join(dir, 'hook.sh'), '');
+      writeFileSync(join(dir, 'agy.json'), '{}');
+      const script = resolve(`resources/shell-integration/arctri.${sh}`);
+      const env = {
+        PATH: `${dir}:/usr/bin:/bin`, HOME: dir, ARCTRI_NONCE: 'n', ARCTRI_EVENTS_DIR: dir, ARCTRI_HOOK_SCRIPT: join(dir, 'hook.sh'),
+        ARCTRI_AGY_SETTINGS: join(dir, 'agy.json')
+      };
+      const out = execFileSync(sh, ['-c', `. "${script}" >/dev/null; agy --continue`], { encoding: 'utf8', env });
+      expect(out.split('\n').filter(Boolean)).toEqual(['ARG[--settings]', `ARG[${join(dir, 'agy.json')}]`, 'ARG[--continue]']);
+
+      const custom = execFileSync(sh, ['-c', `. "${script}" >/dev/null; agy --settings '{"colorScheme":"dark"}' --continue`], { encoding: 'utf8', env });
+      expect(custom.split('\n').filter(Boolean)).toEqual(['ARG[--settings]', 'ARG[{"colorScheme":"dark"}]', 'ARG[--continue]']);
+    });
+  }
+});
+
 /** An alias for `claude` with its own environment (a second account, a company API) must look and behave like `claude`. */
 describe.skipIf(process.platform === 'win32')('an alias of claude in the shell integration', () => {
   const decode = (b64: string) => Buffer.from(b64, 'base64').toString('utf8');

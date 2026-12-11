@@ -21,6 +21,8 @@ export interface StatusServiceDeps {
   noEventsMs?: number;
   /** What the agent is doing now, for the name of the tab; null once it is not working on anything. */
   onActivity?: (id: SessionId, activity: string | null) => void;
+  /** Conversation title reported by the agent; null when cleared (e.g. /clear). */
+  onTopic?: (id: SessionId, topic: string | null) => void;
   /** Where to read a transcript the agent named (a path as the agent sees it); null when it cannot be reached from here. */
   transcriptFile?: (id: SessionId, agentPath: string) => string | null;
   onChanged: (status: AgentStatus | null, id: SessionId) => void;
@@ -64,6 +66,10 @@ export class AgentStatusService {
 
   settingsPath(id: SessionId): string {
     return join(this.deps.root, `${id}.settings.json`);
+  }
+
+  agySettingsPath(id: SessionId): string {
+    return join(this.deps.root, `${id}.agy-settings.json`);
   }
 
   /** Starts listening for the hook events of a tab; returns the directory the agent must write to. */
@@ -110,7 +116,7 @@ export class AgentStatusService {
   }
 
   apply(raw: AgentStatusEvent, meta: EventMeta = {}): void {
-    const { activity, transcriptPath, ...ev } = raw; // the activity and the transcript go elsewhere, not into the status
+    const { activity, topic, transcriptPath, ...ev } = raw; // the activity, topic and transcript go elsewhere, not into the status
     if (ev.source !== 'pty' && this.deps.acceptsEvents && !this.deps.acceptsEvents(ev.sessionId)) {
       this.deps.log?.('agent event ignored: no agent runs in this tab', { id: ev.sessionId, event: ev.detail?.event });
       return;
@@ -133,6 +139,7 @@ export class AgentStatusService {
     }
     if (ev.source !== 'pty') this.cancelStartTimer(ev.sessionId);
     if (transcriptPath) this.followTranscript(ev.sessionId, transcriptPath);
+    if (topic !== undefined) this.deps.onTopic?.(ev.sessionId, topic);
     if (ev.state === 'exited') this.stopTranscript(ev.sessionId);
     const next = reduceStatus(this.status.get(ev.sessionId), ev, this.watching(ev.sessionId));
     if (next === this.status.get(ev.sessionId)) return;
@@ -282,6 +289,7 @@ export class AgentStatusService {
     this.spools.delete(id);
     try {
       rmSync(this.settingsPath(id), { force: true });
+      rmSync(this.agySettingsPath(id), { force: true });
     } catch {
       // removed with the rest of the folder at the next start
     }

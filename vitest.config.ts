@@ -3,7 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  resolve: { alias: { '@shared': resolve(fileURLToPath(new URL('.', import.meta.url)), 'src/shared') } },
+  resolve: {
+    alias: {
+      '@shared': resolve(fileURLToPath(new URL('.', import.meta.url)), 'src/shared'),
+      '@': resolve(fileURLToPath(new URL('.', import.meta.url)), 'src/renderer')
+    }
+  },
   test: {
     include: process.env['ARCTRI_INTEGRATION']
       ? ['tests/integration/**/*.test.ts']

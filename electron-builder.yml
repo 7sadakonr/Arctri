@@ -36,6 +36,13 @@ extraResources:
     filter:
       - '**/*'
       - '!**/.zcompdump*'
+  # PDF.js CMap, standard font and wasm assets read over IPC when packaged
+  - from: node_modules/pdfjs-dist/cmaps
+    to: pdfjs/cmaps
+  - from: node_modules/pdfjs-dist/standard_fonts
+    to: pdfjs/standard_fonts
+  - from: node_modules/pdfjs-dist/wasm
+    to: pdfjs/wasm
 win:
   files:
     # x64 only: leave out the other platforms' native binaries
@@ -73,6 +80,18 @@ mac:
     - '!node_modules/better-sqlite3/prebuilds/{linux*,win32-*}.node'
 dmg:
   sign: false
+  title: '${productName} ${version}'
+  background: build/dmg-background.png
+  iconSize: 112
+  iconTextSize: 13
+  contents:
+    - x: 185
+      y: 206
+      type: file
+    - x: 475
+      y: 206
+      type: link
+      path: /Applications
 nsis:
   oneClick: false
   perMachine: false

@@ -38,10 +38,17 @@ export function SettingsDialog() {
   const agents = useUi((s) => s.agents);
   const update = useUpdate((s) => s.status);
   const [agentPaths, setAgentPaths] = useState<Record<string, string>>(prefs.agentPaths);
+  const [agyHooks, setAgyHooks] = useState<Record<string, { enabled: boolean; outdated: boolean; available: boolean }>>({});
 
   useEffect(() => {
-    if (open) setAgentPaths(useUi.getState().prefs.agentPaths);
-  }, [open]);
+    if (!open) return;
+    setAgentPaths(useUi.getState().prefs.agentPaths);
+    const agyEnvs = useUi.getState().agents.find((a) => a.adapterId === 'antigravity')?.environments.filter((e) => !e.stopped && e.env.kind !== 'windows') ?? [];
+    for (const e of agyEnvs) {
+      const k = envSettingKey(e.env);
+      void api.agents.antigravityHooks(e.env, 'status').then((r) => setAgyHooks((m) => ({ ...m, [k]: r })), () => undefined);
+    }
+  }, [open, agents]);
 
   const save = async (patch: Partial<Prefs>) => {
     try {
@@ -227,6 +234,35 @@ export function SettingsDialog() {
               );
             })
         )}
+
+        {agents
+          .find((a) => a.adapterId === 'antigravity')
+          ?.environments.filter((e) => !e.stopped && e.env.kind !== 'windows')
+          .map((e) => {
+            const k = envSettingKey(e.env);
+            const st = agyHooks[k];
+            if (!st?.available) return null;
+            const envName = envLabel(e.env);
+            const toggle = async (action: 'enable' | 'disable') => {
+              const r = await api.agents.antigravityHooks(e.env, action);
+              setAgyHooks((m) => ({ ...m, [k]: r }));
+              useUi.getState().toast(r.changed ? tNow(action === 'enable' ? 'agent.hooksEnabled' : 'agent.hooksDisabled') : tNow('agent.hooksEnableFailed'));
+            };
+            return (
+              <Row key={`agy-hooks:${k}`} label={t('settings.antigravityHooks', { env: envName })} hint={t('settings.antigravityHooksHint')}>
+                <div className="flex items-center gap-2">
+                  {st.enabled && st.outdated && (
+                    <Button variant="outline" onClick={() => void toggle('enable')}>
+                      {t('settings.antigravityHooksUpdate')}
+                    </Button>
+                  )}
+                  <Button variant="outline" onClick={() => void toggle(st.enabled ? 'disable' : 'enable')}>
+                    {st.enabled ? t('settings.antigravityHooksDisable') : t('settings.antigravityHooksEnable')}
+                  </Button>
+                </div>
+              </Row>
+            );
+          })}
 
         <div className="pt-4">
           <Button

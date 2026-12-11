@@ -24,3 +24,19 @@ export const integrationDir = (): string => join(resourcesDir(), 'shell-integrat
 
 /** The script agent CLIs run to report their status. */
 export const hookScript = (): string => join(resourcesDir(), 'agent-hooks', 'arctri-hook.sh');
+
+/** Read-only PDF.js CMap, standard font and wasm folders (packaged under resources/pdfjs, or in node_modules during dev). */
+export function pdfAssetDir(kind: 'cmap' | 'font' | 'wasm'): string | undefined {
+  const sub = kind === 'cmap' ? 'cmaps' : kind === 'font' ? 'standard_fonts' : 'wasm';
+  if (override) {
+    const packaged = join(override, 'pdfjs', sub);
+    if (existsSync(packaged)) return packaged;
+  }
+  let dir = import.meta.dirname;
+  for (let i = 0; i < 8; i++) {
+    const candidate = join(dir, 'node_modules', 'pdfjs-dist', sub);
+    if (existsSync(candidate)) return candidate;
+    dir = dirname(dir);
+  }
+  return undefined;
+}

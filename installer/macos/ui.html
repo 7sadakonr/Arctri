@@ -1,0 +1,1009 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Arctri</title>
+<style>
+@font-face {
+  font-family: 'Roboto';
+  font-weight: 400;
+  font-style: normal;
+  src: url('./fonts/roboto-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto';
+  font-weight: 500;
+  font-style: normal;
+  src: url('./fonts/roboto-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-weight: 400;
+  font-style: normal;
+  src: url('./fonts/roboto-mono-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-weight: 500;
+  font-style: normal;
+  src: url('./fonts/roboto-mono-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-weight: 600;
+  font-style: normal;
+  src: url('./fonts/roboto-mono-latin-600-normal.woff2') format('woff2');
+}
+
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Same values as the app: src/renderer/styles/globals.css */
+  --ad-bg: #0a0a0a;
+  --ad-panel: #121212;
+  --ad-fg: #ededed;
+  --ad-fg-muted: #8e8e8e;
+  --ad-border: #262626;
+  --ad-border-strong: #383838;
+  --ad-hover: #222222;
+  --ad-accent: #f2f2f2;
+  --ad-accent-fg: #0a0a0a;
+  --ad-ok: #7bc68f;
+  --ad-danger: #e5736b;
+  --ad-warn: #d9b36a;
+  --ad-space-1: #6ea8fe;
+  --ad-space-5: #4fd1d9;
+  --ad-space-8: #d4a888;
+
+  --btn-bg-hover: #ffffff;
+  --focus-ring: rgba(237, 237, 237, 0.36);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --ad-bg: #ededed;
+    --ad-panel: #ffffff;
+    --ad-fg: #111111;
+    --ad-fg-muted: #636363;
+    --ad-border: #e3e3e3;
+    --ad-border-strong: #cfcfcf;
+    --ad-hover: #e2e2e2;
+    --ad-accent: #111111;
+    --ad-accent-fg: #ffffff;
+    --ad-ok: #2e8b57;
+    --ad-danger: #c23b3b;
+    --ad-warn: #b7791f;
+    --ad-space-1: #2563c9;
+    --ad-space-5: #0f7c85;
+    --ad-space-8: #8a5a35;
+
+    --btn-bg-hover: #262626;
+    --focus-ring: rgba(23, 23, 23, 0.28);
+    color-scheme: light;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--ad-bg);
+  color: var(--ad-fg);
+  font-family: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  animation: enter 340ms var(--ease) both;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Top strip: the native traffic lights sit here */
+.titlebar {
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.content {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  min-height: 0;
+}
+
+/* Left column: quiet chrome */
+.left {
+  padding: 12px 24px 24px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.brand img {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: block;
+}
+
+.brand-name {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ad-fg);
+  line-height: 1;
+}
+
+.brand-ver {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ad-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+h1 {
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ad-fg);
+  margin-bottom: 8px;
+}
+
+.sub {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--ad-fg-muted);
+  margin-bottom: 24px;
+  min-height: 40px;
+}
+
+.specs {
+  border-top: 1px solid var(--ad-border);
+  margin-bottom: 16px;
+}
+
+.spec-row {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--ad-border);
+  font-size: 12px;
+}
+
+.spec-k {
+  color: var(--ad-fg-muted);
+  flex-shrink: 0;
+}
+
+.spec-v {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11.5px;
+  color: var(--ad-fg);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dest-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin-right: -4px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ad-fg);
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 172px;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.dest-btn:hover:not(:disabled) {
+  background: var(--ad-hover);
+}
+
+.dest-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dest-btn:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.dest-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dest-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--ad-fg-muted);
+  flex-shrink: 0;
+}
+
+/* Error note (quiet, inline) */
+.err-note {
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ad-border);
+  background: var(--ad-panel);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ad-fg-muted);
+  margin-bottom: 12px;
+}
+
+.err-note.show {
+  display: flex;
+}
+
+.err-note .dot {
+  margin-top: 5px;
+}
+
+/* Bottom control zone (fixed height so states swap without jumping) */
+.footer-zone {
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.actions.hidden {
+  display: none;
+}
+
+.btn-primary {
+  appearance: none;
+  border: 0;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--ad-accent);
+  color: var(--ad-accent-fg);
+  font-family: 'Roboto', -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease), transform 120ms var(--ease), opacity 140ms var(--ease);
+}
+
+.btn-primary:hover {
+  background: var(--btn-bg-hover);
+}
+
+.btn-primary:active {
+  transform: scale(0.98);
+}
+
+.btn-primary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.btn-quiet {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-family: 'Roboto', -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ad-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms var(--ease), background-color 140ms var(--ease), transform 120ms var(--ease);
+}
+
+.btn-quiet:hover {
+  color: var(--ad-fg);
+  background: var(--ad-hover);
+}
+
+.btn-quiet:active {
+  transform: scale(0.98);
+}
+
+.btn-quiet:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Progress block */
+.progress-wrap {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress-wrap.show {
+  display: flex;
+}
+
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.progress-phase {
+  color: var(--ad-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-pct {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11.5px;
+  color: var(--ad-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.rail {
+  height: 4px;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--ad-border);
+  overflow: hidden;
+}
+
+.rail-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--ad-accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 180ms var(--ease);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot.ok { background: var(--ad-ok); }
+.dot.err { background: var(--ad-danger); }
+
+/* Right column: a picture of the app, drawn with the app's sizes and shrunk to fit. */
+.right {
+  position: relative;
+  margin-top: 12px;
+  overflow: hidden;
+}
+
+.app {
+  --scale: 0.85;
+  position: absolute;
+  top: 0;
+  left: 8px;
+  width: calc((100% - 8px) / var(--scale));
+  height: calc(100% / var(--scale));
+  transform: scale(var(--scale));
+  transform-origin: top left;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ad-bg);
+  border-top: 1px solid var(--ad-border-strong);
+  border-left: 1px solid var(--ad-border-strong);
+  border-top-left-radius: 12px;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.app svg {
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.a-title {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 14px;
+  background: var(--ad-panel);
+  border-bottom: 1px solid var(--ad-border);
+}
+
+/* the window's traffic lights */
+.a-title i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+.a-title i:nth-child(2) { background: #febc2e; }
+.a-title i:nth-child(3) { background: #28c840; }
+
+.a-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* Workspaces and agents column */
+.a-rail {
+  width: 164px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ad-border);
+}
+
+.a-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 8px;
+  font-size: 14px;
+  color: var(--ad-fg-muted);
+}
+
+.a-list {
+  padding: 0 8px;
+}
+
+.a-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-weight: 500;
+  color: var(--ad-fg);
+  white-space: nowrap;
+}
+
+.a-row.active {
+  background: var(--ad-hover);
+}
+
+.a-row .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a-avatar {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  color: var(--c);
+}
+
+.a-row.active .a-avatar {
+  background: var(--c);
+  color: var(--ad-bg);
+}
+
+.a-agents {
+  margin-top: auto;
+  border-top: 1px solid var(--ad-border);
+  padding-bottom: 8px;
+}
+
+.a-age {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ad-fg-muted);
+}
+
+.a-state {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--ad-ok);
+}
+
+.a-state.done {
+  background: var(--ad-ok);
+}
+
+.a-state.working {
+  border-color: var(--ad-accent);
+}
+
+.a-settings {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ad-border);
+  color: var(--ad-fg-muted);
+}
+
+/* Tabs, command blocks, command input */
+.a-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.a-tabbar {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  background: var(--ad-panel);
+  border-bottom: 1px solid var(--ad-border);
+}
+
+.a-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--ad-bg);
+  border-right: 1px solid var(--ad-border);
+  color: var(--ad-fg);
+  white-space: nowrap;
+}
+
+.a-tab .dot {
+  margin-left: 12px;
+}
+
+.a-tab svg:last-child {
+  color: var(--ad-fg-muted);
+}
+
+.a-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  color: var(--ad-fg-muted);
+}
+
+.a-blocks {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  font-family: 'Roboto Mono', monospace;
+  letter-spacing: -0.02em;
+}
+
+.a-block {
+  position: relative;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ad-border);
+}
+
+.a-block:first-child {
+  border-top: 1px solid var(--ad-border);
+}
+
+.a-block.failed {
+  background: color-mix(in srgb, var(--ad-danger) 10%, transparent);
+}
+
+.a-block.failed::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--ad-danger);
+}
+
+.a-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--ad-fg);
+  white-space: nowrap;
+}
+
+.a-cmd svg {
+  color: var(--ad-fg-muted);
+}
+
+.a-dir {
+  font-weight: 400;
+  color: var(--ad-fg-muted);
+}
+
+.a-meta {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  font-family: 'Roboto', sans-serif;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ad-fg-muted);
+}
+
+.a-meta .exit {
+  font-weight: 500;
+  color: var(--ad-danger);
+}
+
+.a-out {
+  padding-top: 8px;
+  line-height: 1.45;
+  white-space: pre;
+  color: var(--ad-fg);
+}
+
+.a-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  font-family: 'Roboto Mono', monospace;
+  letter-spacing: -0.02em;
+  color: var(--ad-fg-muted);
+}
+
+.a-caret {
+  width: 2px;
+  height: 16px;
+  background: var(--ad-fg);
+}
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="titlebar"></div>
+
+    <div class="content">
+      <div class="left">
+        <div>
+          <div class="brand">
+            <img src="./icon.png" alt="Arctri">
+            <span class="brand-name">Arctri</span>
+            <span class="brand-ver" id="brandVer">0.6.0-beta</span>
+          </div>
+
+          <h1 id="headline">Install Arctri</h1>
+          <p class="sub" id="subhead">Desktop terminal for Claude Code, Codex, Antigravity, and your shell</p>
+
+          <div class="specs">
+            <div class="spec-row">
+              <span class="spec-k">Destination</span>
+              <button class="dest-btn" id="destBtn" type="button" title="Choose install folder">
+                <span class="dest-path" id="destText">/Applications</span>
+                <svg class="dest-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 4l4 4-4 4"/>
+                </svg>
+              </button>
+            </div>
+            <div class="spec-row">
+              <span class="spec-k" id="row2Key">Architecture</span>
+              <span class="spec-v" id="row2Val">arm64</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-k" id="row3Key">Install size</span>
+              <span class="spec-v" id="row3Val">332 MB</span>
+            </div>
+          </div>
+
+          <div class="err-note" id="errNote" role="alert">
+            <span class="dot err"></span>
+            <span id="errText"></span>
+          </div>
+        </div>
+
+        <div class="footer-zone">
+          <div class="actions" id="readyActions">
+            <button class="btn-primary" id="installBtn" type="button">Install to Applications</button>
+            <button class="btn-quiet" id="quitBtn" type="button">Quit</button>
+          </div>
+
+          <div class="progress-wrap" id="progressWrap" aria-live="polite">
+            <div class="progress-head">
+              <span class="progress-phase" id="progressPhase">Preparing destination</span>
+              <span class="progress-pct" id="progressPct">0%</span>
+            </div>
+            <div class="rail">
+              <div class="rail-fill" id="railFill"></div>
+            </div>
+          </div>
+
+          <div class="actions hidden" id="doneActions">
+            <button class="btn-primary" id="openBtn" type="button">Open Arctri</button>
+            <button class="btn-quiet" id="closeBtn" type="button">Close</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="right" aria-hidden="true">
+        <div class="app">
+          <div class="a-title"><i></i><i></i><i></i></div>
+          <div class="a-body">
+            <div class="a-rail">
+              <div class="a-head"><span>Workspaces</span><svg width="16" height="16" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></div>
+              <div class="a-list">
+              <div class="a-row active"><span class="a-avatar" style="--c: var(--ad-space-8)">M</span><span class="grow">my-app</span></div>
+              <div class="a-row"><span class="a-avatar" style="--c: var(--ad-space-1)">W</span><span class="grow">website</span><span class="a-state working"></span></div>
+              <div class="a-row"><span class="a-avatar" style="--c: var(--ad-space-5)">S</span><span class="grow">server</span><span class="a-state done"></span></div>
+              </div>
+              <div class="a-agents">
+                <div class="a-head"><span>Agents</span><svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
+                <div class="a-list">
+                  <div class="a-row"><svg width="16" height="16" viewBox="0 0 24 24" style="color:#d97757"><path style="fill:currentColor;stroke:none" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg><span class="grow">website</span><span class="a-age">5m</span><span class="a-state working"></span></div>
+                  <div class="a-row"><svg width="16" height="16" viewBox="0 0 24 24" style="color:var(--ad-fg)"><path style="fill:currentColor;stroke:none" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg><span class="grow">server</span><span class="a-age">1h</span><span class="a-state done"></span></div>
+                </div>
+              </div>
+              <div class="a-settings"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span>Settings</span></div>
+            </div>
+            <div class="a-main">
+              <div class="a-tabbar">
+                <div class="a-tab"><svg width="16" height="16" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m8 9 3 3-3 3M13 15h3"/></svg><span>zsh · my-app</span><span class="dot ok"></span><svg width="14" height="14" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></div>
+                <div class="a-new"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><svg width="14" height="14" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+              </div>
+              <div class="a-blocks">
+                <div class="a-block"><div class="a-cmd"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><span class="a-dir">my-app</span><span>git pull</span><span class="a-meta"><span>3 lines</span><span>1.2 s</span></span></div></div>
+                <div class="a-block failed"><div class="a-cmd"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><span class="a-dir">my-app</span><span>npm run lint</span><span class="a-meta"><span class="exit">exit 1</span></span></div></div>
+                <div class="a-block">
+                  <div class="a-cmd"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><span class="a-dir">my-app</span><span>npm test</span><span class="a-meta"><span>2 lines</span><span>4.8 s</span></span></div>
+                  <div class="a-out">Test Files  12 passed
+Tests  148 passed</div>
+                </div>
+              </div>
+              <div class="a-input"><span>my-app</span><span>›</span><span class="a-caret"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const post = (action) => {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.installer) {
+      window.webkit.messageHandlers.installer.postMessage({ action });
+    }
+  };
+
+  const els = {
+    brandVer: document.getElementById('brandVer'),
+    headline: document.getElementById('headline'),
+    subhead: document.getElementById('subhead'),
+    destBtn: document.getElementById('destBtn'),
+    destText: document.getElementById('destText'),
+    row2Key: document.getElementById('row2Key'),
+    row2Val: document.getElementById('row2Val'),
+    row3Key: document.getElementById('row3Key'),
+    row3Val: document.getElementById('row3Val'),
+    errNote: document.getElementById('errNote'),
+    errText: document.getElementById('errText'),
+    readyActions: document.getElementById('readyActions'),
+    doneActions: document.getElementById('doneActions'),
+    progressWrap: document.getElementById('progressWrap'),
+    progressPhase: document.getElementById('progressPhase'),
+    progressPct: document.getElementById('progressPct'),
+    railFill: document.getElementById('railFill'),
+    installBtn: document.getElementById('installBtn'),
+    quitBtn: document.getElementById('quitBtn'),
+    openBtn: document.getElementById('openBtn'),
+    closeBtn: document.getElementById('closeBtn'),
+  };
+
+  let state = {
+    mode: 'ready', // ready | installing | done | error
+    version: '0.6.0-beta',
+    arch: 'arm64',
+    installSizeLabel: '332 MB',
+    destinationDir: '/Applications',
+    existingVersion: null,
+  };
+
+  function shortDest(dir) {
+    if (dir === '/Applications') return '/Applications';
+    const parts = dir.split('/').filter(Boolean);
+    if (parts.length <= 2) return dir;
+    return '…/' + parts.slice(-2).join('/');
+  }
+
+  function renderReady() {
+    const isUpdate = Boolean(state.existingVersion);
+    const isApps = state.destinationDir === '/Applications';
+    els.headline.textContent = isUpdate ? 'Update Arctri' : 'Install Arctri';
+    els.subhead.textContent = isUpdate
+      ? (state.existingVersion === state.version
+        ? `Reinstall Arctri ${state.version}`
+        : `Replace Arctri ${state.existingVersion} with ${state.version}`)
+      : 'Desktop terminal for Claude Code, Codex, Antigravity, and your shell';
+    els.destText.textContent = shortDest(state.destinationDir);
+    els.destBtn.title = state.destinationDir;
+    els.destBtn.disabled = false;
+    els.row2Key.textContent = 'Architecture';
+    els.row2Val.textContent = state.arch;
+    els.row3Key.textContent = 'Install size';
+    els.row3Val.textContent = state.installSizeLabel;
+    els.installBtn.textContent = isUpdate
+      ? (isApps ? 'Update in Applications' : 'Update Arctri')
+      : (isApps ? 'Install to Applications' : 'Install Arctri');
+    els.readyActions.classList.remove('hidden');
+    els.doneActions.classList.add('hidden');
+    els.progressWrap.classList.remove('show');
+  }
+
+  function renderInstalling(percent, phase) {
+    els.errNote.classList.remove('show');
+    els.destBtn.disabled = true;
+    els.headline.textContent = 'Installing Arctri';
+    els.subhead.textContent = `Copying to ${state.destinationDir}/Arctri.app`;
+    els.readyActions.classList.add('hidden');
+    els.doneActions.classList.add('hidden');
+    els.progressWrap.classList.add('show');
+    els.progressPhase.textContent = phase || 'Copying Arctri.app';
+    els.progressPct.textContent = `${Math.round(percent)}%`;
+    els.railFill.style.transform = `scaleX(${Math.max(0.02, Math.min(1, percent / 100))})`;
+  }
+
+  function renderDone(appPath) {
+    els.errNote.classList.remove('show');
+    els.destBtn.disabled = true;
+    els.headline.textContent = 'Arctri is installed';
+    els.subhead.textContent = `Ready to launch from ${shortDest(state.destinationDir)}`;
+    els.row2Key.textContent = 'Version';
+    els.row2Val.textContent = state.version;
+    els.row3Key.textContent = 'Status';
+    els.row3Val.innerHTML = '<span class="dot ok"></span><span>Verified</span>';
+    els.readyActions.classList.add('hidden');
+    els.progressWrap.classList.remove('show');
+    els.doneActions.classList.remove('hidden');
+    els.openBtn.focus();
+  }
+
+  function renderError(message) {
+    state.mode = 'error';
+    renderReady();
+    els.installBtn.textContent = 'Try again';
+    els.errText.textContent = message || 'Installation could not be completed.';
+    els.errNote.classList.add('show');
+  }
+
+  window.__installerEvent = (ev) => {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'init') {
+      state.version = ev.version || state.version;
+      state.arch = ev.arch || state.arch;
+      state.installSizeLabel = ev.installSizeLabel || state.installSizeLabel;
+      state.destinationDir = ev.destinationDir || state.destinationDir;
+      state.existingVersion = ev.existingVersion || null;
+      els.brandVer.textContent = state.version;
+      state.mode = 'ready';
+      renderReady();
+      if (ev.hasPayload === false) {
+        renderError('Bundled Arctri.app payload is missing from this installer.');
+      }
+    } else if (ev.type === 'destination') {
+      state.destinationDir = ev.destinationDir || state.destinationDir;
+      state.existingVersion = ev.existingVersion || null;
+      if (state.mode === 'ready' || state.mode === 'error') {
+        els.errNote.classList.remove('show');
+        renderReady();
+      }
+    } else if (ev.type === 'progress') {
+      state.mode = 'installing';
+      renderInstalling(ev.percent || 0, ev.phase || 'Installing');
+    } else if (ev.type === 'done') {
+      state.mode = 'done';
+      renderDone(ev.appPath);
+    } else if (ev.type === 'error') {
+      renderError(ev.message);
+    }
+  };
+
+  els.installBtn.addEventListener('click', () => post('install'));
+  els.destBtn.addEventListener('click', () => post('chooseFolder'));
+  els.openBtn.addEventListener('click', () => post('openApp'));
+  els.quitBtn.addEventListener('click', () => post('quit'));
+  els.closeBtn.addEventListener('click', () => post('quit'));
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      if (state.mode === 'ready' || state.mode === 'error') {
+        if (document.activeElement !== els.destBtn && document.activeElement !== els.quitBtn) {
+          e.preventDefault();
+          post('install');
+        }
+      } else if (state.mode === 'done') {
+        if (document.activeElement !== els.closeBtn) {
+          e.preventDefault();
+          post('openApp');
+        }
+      }
+    } else if (e.key === 'Escape') {
+      if (state.mode !== 'installing') {
+        e.preventDefault();
+        post('quit');
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

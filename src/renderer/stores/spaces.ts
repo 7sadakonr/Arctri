@@ -173,6 +173,32 @@ export function uniqueNames(spaces: Space[], where: Record<string, Where | undef
   return out;
 }
 
+/** How many colours the rail has (`--ad-space-1` … `--ad-space-8` in the stylesheet). */
+export const SPACE_COLORS = 8;
+
+const hash = (s: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+
+/**
+ * A colour (1-based) for each workspace. It comes from the folder, so it is the same after a restart; when an older workspace already
+ * has it, the next free one is taken, so no two look alike until the colours run out.
+ */
+export function spaceColors(spaces: Space[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const taken = new Set<number>();
+  for (const s of [...spaces].sort((a, b) => a.createdAt - b.createdAt)) {
+    if (taken.size === SPACE_COLORS) taken.clear();
+    let c = hash(s.path.path) % SPACE_COLORS;
+    while (taken.has(c)) c = (c + 1) % SPACE_COLORS;
+    taken.add(c);
+    out.set(s.id, c + 1);
+  }
+  return out;
+}
+
 /** React side of `uniqueNames`. */
 export function useSpaceNames(): Map<string, string> {
   const spaces = useSpaces((s) => s.spaces);

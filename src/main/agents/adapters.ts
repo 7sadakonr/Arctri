@@ -88,5 +88,34 @@ export const codex: AgentAdapter = {
   }
 };
 
-export const ADAPTERS: AgentAdapter[] = [claudeCode, codex];
+export const antigravity: AgentAdapter = {
+  id: 'antigravity',
+  displayName: 'Antigravity',
+  command: 'agy',
+  capabilities: (help) => ({
+    resumeLast: has(help, '--continue'),
+    resumePicker: has(help, '--resume'),
+    launchFlags: {
+      model: has(help, '--model'),
+      permissionMode: has(help, '--mode'),
+      extraArgs: true,
+      noAltScreen: has(help, '--settings')
+    },
+    permissionModes: has(help, '--mode') ? ['plan', 'accept-edits', 'auto'].filter((m) => help.includes(m)) : [],
+    structuredStatus: has(help, '--settings') ? 'hooks' : 'none',
+    nativeCommands: AGENT_META.antigravity.nativeCommands
+  }),
+  normalBufferArgs: (caps) => (caps.launchFlags.noAltScreen ? ['--settings', '{"altScreenMode":"never"}'] : []),
+  buildArgs(caps, o) {
+    const args: string[] = [];
+    if (o.resume === 'last' && caps.resumeLast) args.push('--continue');
+    else if (o.resume === 'picker' && caps.resumePicker) args.push('--resume');
+    if (o.model && caps.launchFlags.model && isSafeValue(o.model)) args.push('--model', o.model);
+    if (o.permissionMode && caps.permissionModes.includes(o.permissionMode)) args.push('--mode', o.permissionMode);
+    if (o.extraArgs) args.push(...o.extraArgs);
+    return args;
+  }
+};
+
+export const ADAPTERS: AgentAdapter[] = [claudeCode, codex, antigravity];
 export const adapterById = (id: AgentId): AgentAdapter => ADAPTERS.find((a) => a.id === id)!;

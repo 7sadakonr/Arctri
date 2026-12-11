@@ -8,11 +8,15 @@ const ONE_SHOT: Record<AgentId, Set<string>> = {
   codex: new Set([
     'exec', 'e', 'login', 'logout', 'mcp', 'mcp-server', 'app-server', 'remote-control', 'completion', 'apply', 'a',
     'cloud', 'features', 'sandbox', 'debug', 'help', 'proto'
+  ]),
+  antigravity: new Set([
+    'acp', 'agent', 'agents', 'changelog', 'conversations', 'help', 'install', 'login', 'logout', 'mcp',
+    'mic-serve', 'models', 'plugin', 'plugins', 'remote-control', 'update', 'usage'
   ])
 };
 const INFO_FLAGS = new Set(['-v', '-V', '--version', '-h', '--help']);
 const PACKAGES: Record<string, AgentId> = { '@anthropic-ai/claude-code': 'claude-code', '@openai/codex': 'codex' };
-const PROGRAMS: Record<string, AgentId> = { claude: 'claude-code', codex: 'codex' };
+const PROGRAMS: Record<string, AgentId> = { claude: 'claude-code', codex: 'codex', agy: 'antigravity' };
 const WRAPPERS = new Set(['command', 'exec', 'env', 'time', 'nohup', 'builtin']);
 
 /** Splits a command line at unquoted `;`, `&&`, `||`, `|` and newlines. Pipes are kept so the left side can be ignored. */
@@ -75,6 +79,7 @@ function detectSegment(seg: string, shell: ShellKind): AgentId | undefined {
   if (!agent) return undefined;
   if (args.some((a) => INFO_FLAGS.has(a))) return undefined;
   if (agent === 'claude-code' && args.some((a) => a === '-p' || a === '--print')) return undefined;
+  if (agent === 'antigravity' && args.some((a) => a === '-p' || a === '--print' || a === '--prompt')) return undefined;
   const firstPositional = args.find((a) => !a.startsWith('-'));
   if (firstPositional && ONE_SHOT[agent].has(firstPositional) && args.indexOf(firstPositional) === args.findIndex((a) => !a.startsWith('-'))) {
     return undefined;
