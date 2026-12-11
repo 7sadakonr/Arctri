@@ -204,7 +204,7 @@ try {
     format: 'UDZO',
     'icon-size': 112,
     'text-size': 13,
-    window: { position: { x: 400, y: 200 }, size: { width: 660, height: 400 } },
+    window: { position: { x: 400, y: 200 }, size: { width: 660, height: 456 } },
     contents: [{ x: 330, y: 206, type: 'file', path: outApp }],
   }));
   execFileSync(wrapper, ['-s', settings, 'Install Arctri', outDmg], { stdio: 'inherit', env });

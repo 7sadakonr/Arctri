@@ -1,7 +1,8 @@
 #!/usr/bin/env swift
-// Generates Retina-ready macOS DMG installer backgrounds:
-//   build/dmg-background.png     (660x400, 1x logical points)
-//   build/dmg-background@2x.png  (1320x800, 2x Retina pixels)
+// Generates Retina-ready macOS DMG installer backgrounds. The design sits in the top-left 660x400; the image is larger and plain
+// beyond it, so no bare area shows when the window is taller (Finder's path and status bars are the user's setting) or resized.
+//   build/dmg-background.png     (1320x900, 1x logical points)
+//   build/dmg-background@2x.png  (2640x1800, 2x Retina pixels)
 //   build/dmg-installer-background.png, @2x  (the disk image that holds Install Arctri: one icon, no arrow)
 // Usage: swift scripts/make-dmg-bg.swift [--theme dark|light]
 
@@ -63,10 +64,12 @@ let lightPalette = Palette(
 func renderBackground(scale: CGFloat, palette p: Palette, installer: Bool = false, outPath: String) throws {
     let w: CGFloat = 660
     let h: CGFloat = 400
+    let canvasW: CGFloat = 1320
+    let canvasH: CGFloat = 900
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
-        pixelsWide: Int(w * scale),
-        pixelsHigh: Int(h * scale),
+        pixelsWide: Int(canvasW * scale),
+        pixelsHigh: Int(canvasH * scale),
         bitsPerSample: 8,
         samplesPerPixel: 4,
         hasAlpha: true,
@@ -75,16 +78,19 @@ func renderBackground(scale: CGFloat, palette p: Palette, installer: Bool = fals
         bytesPerRow: 0,
         bitsPerPixel: 0
     )!
-    rep.size = NSSize(width: w, height: h)
+    rep.size = NSSize(width: canvasW, height: canvasH)
 
     let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
-    ctx.translateBy(x: 0, y: h)
+    ctx.translateBy(x: 0, y: canvasH)
     ctx.scaleBy(x: 1, y: -1)
 
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
 
     let cs = CGColorSpaceCreateDeviceRGB()
+
+    ctx.setFillColor(p.bgBottom.cgColor)
+    ctx.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
 
     // Base vertical gradient
     let grad = CGGradient(colorsSpace: cs, colors: [p.bgTop.cgColor, p.bgBottom.cgColor] as CFArray, locations: [0, 1])!
@@ -102,7 +108,7 @@ func renderBackground(scale: CGFloat, palette p: Palette, installer: Bool = fals
         if fade > 0.01 {
             ctx.setFillColor(p.dotColor.withAlphaComponent(p.dotColor.alphaComponent * fade).cgColor)
             var gx: CGFloat = 16
-            while gx < w - 10 {
+            while gx < canvasW - 10 {
                 ctx.fillEllipse(in: CGRect(x: gx - 0.75, y: gy - 0.75, width: 1.5, height: 1.5))
                 gx += step
             }
@@ -215,4 +221,4 @@ try renderBackground(scale: 1.0, palette: palette, outPath: "build/dmg-backgroun
 try renderBackground(scale: 2.0, palette: palette, outPath: "build/dmg-background@2x.png")
 try renderBackground(scale: 1.0, palette: palette, installer: true, outPath: "build/dmg-installer-background.png")
 try renderBackground(scale: 2.0, palette: palette, installer: true, outPath: "build/dmg-installer-background@2x.png")
-print("DMG backgrounds written (theme: \(theme)): build/dmg-background.png (660x400), build/dmg-background@2x.png (1320x800)")
+print("DMG backgrounds written (theme: \(theme)): build/dmg-background.png (1320x900), build/dmg-background@2x.png (2640x1800)")
