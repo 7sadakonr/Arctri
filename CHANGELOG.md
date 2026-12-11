@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0-beta
+
+- **Agents.** Antigravity CLI (`agy`) works like Claude Code and Codex: agent bar, status, topic, attachments and starting other agents.
+- **Files.** Markdown opens rendered (preview, split or source) with tables, code highlighting, math and Mermaid diagrams. PDFs open in the app with search, zoom, rotate and selectable text.
+- **Blocks.** A finished command folds to one line showing its exit code, line count and time; click it to see the output.
+- **Blocks.** Moving the pointer over a block no longer makes it jump.
+- **Split panes.** Fixed: a pane could go black or lose most of its text when another terminal redrew, for example after switching tabs beside a running dev server.
+- **Tabs.** A new tab or split starts in the folder the tab in front has `cd`-ed to, and stays in the same workspace.
+- **Workspaces.** Each workspace has its own colour. After a restart, agent tabs bring their file panel back.
+- **macOS.** A double-click installer, Install Arctri.
+
 ## 0.5.0-beta
 
 - **Agents.** Claude Code or Codex started through a zsh or bash alias (for example one with its own account or API) now gets the agent bar and status, and comes back through the same alias after a restart.
