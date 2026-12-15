@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2-beta
+
+- **Workspaces.** Fixed: a workspace could stay blank while its agent was running. Clicking the agent in the list, or the workspace, now shows its tab.
+
 ## 0.6.1-beta
 
 - **macOS.** The installer now comes as a `.dmg`: open it and double-click Install Arctri.
