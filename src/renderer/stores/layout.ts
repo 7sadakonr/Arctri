@@ -124,9 +124,10 @@ useSessions.subscribe((s, prev) => {
     const key = sessionKey(s.activeId);
     if (groupOf(useLayout.getState(), key)) useLayout.getState().apply((l) => reveal(l, key));
     else {
-      // activated from elsewhere (a notification, the agents list): its Space comes to the front
+      // activated from elsewhere (a notification, the agents list): its Space comes to the front, and a session of the Space already
+      // in front that has no tab yet gets one (the switch adopts it), instead of leaving that Space blank
       const spaceId = useSpaces.getState().sessionSpace[s.activeId];
-      if (spaceId && spaceId !== useSpaces.getState().activeSpaceId) useSpaces.getState().requestSwitch?.(spaceId, s.activeId);
+      if (spaceId) useSpaces.getState().requestSwitch?.(spaceId, s.activeId);
     }
   }
 });
