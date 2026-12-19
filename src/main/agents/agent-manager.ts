@@ -200,14 +200,14 @@ export class AgentManager {
         const file = join(dirname(ctx.settingsPath), `mcp-${ctx.id}.json`);
         const agentFile = env.kind === 'wsl' ? ((await this.wsl.toPosix(env.distro, file)) ?? '') : file;
         const m = mcpLaunch(a.id, ctx.mcp.url, ctx.mcp.token, agentFile);
+        Object.assign(mcpEnv, m.env); // where the server is, for the `arctri` command (even for an agent with no MCP flag)
+        Object.assign(baseEnv, m.env);
         if (m.args.length && (!m.file || agentFile)) {
           if (m.file) {
             mkdirSync(dirname(file), { recursive: true });
             writeFileSync(file, m.file.contents, { mode: 0o600 });
           }
           mcpArgs = m.args;
-          Object.assign(mcpEnv, m.env);
-          Object.assign(baseEnv, m.env);
         }
       } catch {
         mcpArgs = []; // no MCP is never a reason to fail the launch

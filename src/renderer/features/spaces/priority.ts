@@ -95,3 +95,21 @@ export function formatElapsed(ms: number): string {
   const sec = String(total % 60).padStart(2, '0');
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
+
+/**
+ * Splits rows (already in the order to show) by Space, for a Space with several agents: the Spaces keep the order of the Spaces list
+ * (so a state change moves a row inside its Space, never the Space), and the rows of a Space keep their own order.
+ */
+export function bySpace(rows: AgentRow[], spaceOrder: string[]): Array<{ spaceId: string | undefined; rows: AgentRow[] }> {
+  const at = (id: string | undefined): number => {
+    const i = id ? spaceOrder.indexOf(id) : -1;
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const out: Array<{ spaceId: string | undefined; rows: AgentRow[] }> = [];
+  for (const r of rows) {
+    const g = out.find((x) => x.spaceId === r.spaceId);
+    if (g) g.rows.push(r);
+    else out.push({ spaceId: r.spaceId, rows: [r] });
+  }
+  return out.sort((a, b) => at(a.spaceId) - at(b.spaceId));
+}

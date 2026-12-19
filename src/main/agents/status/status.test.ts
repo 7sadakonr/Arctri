@@ -126,6 +126,39 @@ describe('subagent hooks', () => {
   });
 });
 
+describe('what an agent says about itself', () => {
+  const hook = (payload: object) => parseEnvelope(env('claude', payload), 'n1', b);
+  const mk = () => new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-rep-')), windowFocused: () => true, onChanged: () => {} });
+
+  it('keeps the id of its Claude Code session (the team rows and pasted images follow it)', () => {
+    const svc = mk();
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: 'S1' })!, sessionId: 'a' });
+    expect(svc.list()[0]!.agentSessionId).toBe('S1');
+    svc.report('a', 'claude-code', { state: 'working' }, 'mcp-report');
+    expect(svc.list()[0]!.agentSessionId).toBe('S1');
+  });
+
+  it('is not undone by the PostToolUse of the call that made it, but is by the next real event', () => {
+    const svc = mk();
+    const t0 = Date.now();
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'mcp__arctri__agent_report_status' })!, sessionId: 'a', timestamp: t0 });
+    svc.report('a', 'claude-code', { state: 'blocked', message: 'need a decision' }, 'mcp-report');
+    const at = svc.list()[0]!.timestamp;
+    svc.apply({ ...hook({ hook_event_name: 'PostToolUse', tool_name: 'mcp__arctri__agent_report_status' })!, sessionId: 'a', timestamp: at + 20 });
+    expect(svc.list()[0]!.state).toBe('needs-approval');
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash' })!, sessionId: 'a', timestamp: at + 4000 });
+    expect(svc.list()[0]!.state).toBe('working');
+  });
+
+  it('does not keep the transcript of an agent that ended for the next one in the tab', () => {
+    const svc = new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-rep-')), windowFocused: () => true, onChanged: () => {}, transcriptFile: (_i, p) => p });
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', transcript_path: '/h/p/S1.jsonl' })!, sessionId: 'a' });
+    expect(svc.subagentTranscriptFile('a', 'x1')).not.toBeNull();
+    svc.clear('a');
+    expect(svc.subagentTranscriptFile('a', 'x1')).toBeNull();
+  });
+});
+
 describe('codex notify parsing', () => {
   it('only a finished turn is reported, never an approval', () => {
     expect(parseCodexNotify({ type: 'agent-turn-complete', 'thread-id': 't1' }, b)).toMatchObject({ state: 'finished', agentSessionId: 't1', source: 'codex-notify' });

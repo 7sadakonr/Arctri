@@ -42,6 +42,9 @@ const ACTIVE = new Set<AgentState>(['working', 'needs-approval', 'waiting']);
 
 export const NO_EVENTS_MS = 20_000;
 
+/** How long after an agent's own report the PostToolUse of the call that made it is still ignored. */
+const REPORT_HOLD_MS = 3000;
+
 export class AgentStatusService {
   private status = new Map<SessionId, AgentStatus>();
   private spools = new Map<SessionId, EventSpool>();
@@ -131,6 +134,15 @@ export class AgentStatusService {
     // Claude sends a "needs permission" notification for an AskUserQuestion several seconds after the question is on screen;
     // the question is already shown as waiting, and it is not an approval.
     const cur = this.status.get(ev.sessionId);
+    // The agent said blocked / done / idle with a tool call, and Claude's PostToolUse for that very call arrives right after:
+    // it only says the call returned, so it must not undo what the agent just said.
+    if (
+      cur && (cur.source === 'osc-7501' || cur.source === 'mcp-report') && cur.state !== 'working' && ev.detail?.event?.startsWith('PostToolUse') &&
+      ev.timestamp - cur.timestamp < REPORT_HOLD_MS
+    ) {
+      this.deps.log?.('agent event ignored: the call that reported a state returned', { id: ev.sessionId, event: ev.detail?.event });
+      return;
+    }
     if (ev.detail?.event === 'Notification' && ev.state === 'needs-approval' && cur?.state === 'waiting' && cur.detail?.tool === 'AskUserQuestion') {
       this.deps.log?.('agent event ignored: the notification belongs to a question', { id: ev.sessionId });
       return;
@@ -216,9 +228,12 @@ export class AgentStatusService {
    * It goes through the same reducer as a hook event, so it never overrides a newer one.
    */
   report(id: SessionId, agentId: AgentId, r: AgentReport, source: 'osc-7501' | 'mcp-report'): void {
+    const cur = this.status.get(id);
     this.apply({
       sessionId: id, agentId, state: REPORT_TO_STATE[r.state], timestamp: this.now(), source, confidence: 'high',
-      detail: { event: `report:${r.state}` }, ...(r.message ? { message: r.message } : {})
+      detail: { event: `report:${r.state}` }, ...(r.message ? { message: r.message } : {}),
+      // a report is not a session event: the id of the agent's session stays (the team rows, the pasted images and the transcript follow it)
+      ...(cur?.agentSessionId ? { agentSessionId: cur.agentSessionId } : {})
     });
   }
 
@@ -278,6 +293,7 @@ export class AgentStatusService {
     this.cancelClear(id);
     this.cancelStartTimer(id);
     this.lastSentAt.delete(id);
+    this.agentTranscripts.delete(id);
     // a file the ended agent wrote but we have not read yet must not land on the next agent of this tab
     this.spools.get(id)?.discardPending();
     this.spools.get(id)?.setFast(false);
@@ -321,6 +337,8 @@ export class AgentStatusService {
     this.lastSentAt.delete(id);
     this.hookTabs.delete(id);
     this.noHooksTabs.delete(id);
+    this.agentTranscripts.delete(id);
+    this.stopTranscript(id);
     if (!this.spools.has(id) && !this.status.has(id)) return;
     this.spools.get(id)?.stop();
     this.spools.delete(id);

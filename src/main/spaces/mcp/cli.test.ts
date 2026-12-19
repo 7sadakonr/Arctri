@@ -47,6 +47,16 @@ describe('the arctri command', () => {
     expect(JSON.parse((await arctri(['whoami', '--json'])).out)).toEqual({ session: 's1', workspace: 'Arctri', branch: 'main', cwd: '/work/Arctri', state: 'working' });
   });
 
+  it('takes its options in any order, says what is missing, and never puts the token on a command line', async () => {
+    const noValue = await arctri(['spawn', 'do it', '--agent']);
+    expect(noValue.code).toBe(1);
+    expect(noValue.err).toContain('--agent needs a value');
+    expect((await arctri(['wait', '--until'])).err).toContain('--until needs a value');
+    expect((await arctri(['spawn', '--bogus'])).err).toContain('unknown option');
+    // the token travels on curl's stdin: the script must not pass it as an argument
+    expect(readFileSync(script, 'utf8')).not.toMatch(/-H "Authorization: Bearer \$ARCTRI_MCP_TOKEN"/);
+  });
+
   it('fails with a reason and a non-zero code', async () => {
     const bad = await arctri(['status', 'thinking']);
     expect(bad.code).toBe(1);

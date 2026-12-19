@@ -36,7 +36,8 @@ post() {
   trap 'rm -f "$out"' EXIT
   # every KEY=VALUE becomes --data-urlencode KEY=VALUE (the values never pass through the shell a second time)
   for kv in "$@"; do set -- "$@" --data-urlencode "$kv"; shift; done
-  code=$(curl -sS -o "$out" -w '%{http_code}' -H "Authorization: Bearer $ARCTRI_MCP_TOKEN" -X POST "$base/cli/$tool" "$@") \
+  # the token goes to curl on its stdin (printf is a builtin), never on a command line a `ps` could show; the server is local, so no proxy
+  code=$(printf 'header = "Authorization: Bearer %s"\n' "$ARCTRI_MCP_TOKEN" | curl -sS --noproxy '*' -K - -o "$out" -w '%{http_code}' -X POST "$base/cli/$tool" "$@") \
     || die "cannot reach Arctri (is the app still running?)"
   if [ "$code" = 200 ]; then
     cat "$out"
@@ -92,13 +93,26 @@ case "$cmd" in
   agents) post agent_list ;;
   read)   [ -n "$1" ] || die "usage: arctri read ID [LINES]"
           if [ -n "$2" ]; then post agent_read "id=$1" "lines=$2"; else post agent_read "id=$1"; fi ;;
-  spawn)  [ -n "$1" ] || die "usage: arctri spawn PROMPT [--agent NAME]"
-          prompt=$1; shift; agent=
-          while [ $# -gt 0 ]; do case "$1" in --agent) agent=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
+  spawn)  prompt=; agent=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --agent) [ $# -ge 2 ] || die "--agent needs a value"; agent=$2; shift 2 ;;
+              -*) die "unknown option $1" ;;
+              *) [ -z "$prompt" ] || die "give the prompt as one argument (quote it)"; prompt=$1; shift ;;
+            esac
+          done
+          [ -n "$prompt" ] || die "usage: arctri spawn PROMPT [--agent NAME]"
           if [ -n "$agent" ]; then post agent_spawn "prompt=$prompt" "agent=$agent"; else post agent_spawn "prompt=$prompt"; fi ;;
-  wait)   [ -n "$1" ] || die "usage: arctri wait ID [--until stopped|blocked|done] [--timeout MS]"
-          id=$1; shift; until=; timeout=
-          while [ $# -gt 0 ]; do case "$1" in --until) until=$2; shift 2 ;; --timeout) timeout=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
+  wait)   id=; until=; timeout=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --until) [ $# -ge 2 ] || die "--until needs a value"; until=$2; shift 2 ;;
+              --timeout) [ $# -ge 2 ] || die "--timeout needs a value"; timeout=$2; shift 2 ;;
+              -*) die "unknown option $1" ;;
+              *) [ -z "$id" ] || die "usage: arctri wait ID [--until stopped|blocked|done] [--timeout MS]"; id=$1; shift ;;
+            esac
+          done
+          [ -n "$id" ] || die "usage: arctri wait ID [--until stopped|blocked|done] [--timeout MS]"
           set -- "id=$id"
           [ -n "$until" ] && set -- "$@" "until=$until"
           [ -n "$timeout" ] && set -- "$@" "timeoutMs=$timeout"

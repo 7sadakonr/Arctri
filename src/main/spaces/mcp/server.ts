@@ -12,7 +12,7 @@ const INSTRUCTIONS = [
   'To hand off work that edits code, use space_create instead: the agent gets its own git worktree, so your files and its files cannot clash. Merge it back with space_merge when it is done.',
   'Several agents can run at once: spawn them all first, then wait for each. Do not poll with agent_read in a loop: agent_wait returns when the agent stops.',
   'Agents you start cannot start agents of their own, and there is a limit on how many are open at once.',
-  'Say what you are doing with agent_report_status (working when a long task starts, blocked when you need the person, done when finished): Arctri shows it on your tab and notifies the person for blocked and done. notify is only for something else they must know. The same is available as the `arctri` command in the terminal (`arctri status`, `arctri notify`, `arctri --help`).'
+  'Say what you are doing with agent_report_status (working when a long task starts, blocked when you need the person, done when finished): Arctri shows it on your tab and notifies the person for blocked and done. notify is only for something else they must know. In a local terminal tab the same is available as the `arctri` command (`arctri status`, `arctri notify`, `arctri --help`); where that command is missing (WSL, Windows), use these tools.'
 ].join(' ');
 
 type Json = Record<string, unknown>;
@@ -103,7 +103,9 @@ export class SpaceMcpServer {
       const params = Object.fromEntries(new URLSearchParams(await readBody(req)));
       text(200, await callToolText(this.deps, caller, name, params));
     } catch (e) {
-      text(e instanceof ToolError ? 422 : 400, e instanceof ToolError ? e.message : 'Bad request');
+      if (e instanceof ToolError) return text(422, e.message);
+      if (e instanceof Error && e.message === 'too large') return text(413, 'Too large: the message must be under 1 MB');
+      text(400, 'Bad request');
     }
   }
 

@@ -115,6 +115,14 @@ export class TeamWatcher {
   /** What the SubagentStart / SubagentStop hooks said, by tab: the subagents running now are those started and not yet stopped. */
   private started = new Map<string, Map<string, string>>();
   private stopped = new Map<string, Set<string>>();
+  /** The Claude Code session each tab's hook state belongs to: a new one (`/clear`, resume) starts the hook state over. */
+  private sessionOf = new Map<string, string>();
+  /** Tabs seen as agent tabs at least once: hook state of a tab that has not shown up yet (its first event is still on the way) is kept. */
+  private seenLive = new Set<string>();
+  /** The team members last read for a lead, and how many polls in a row its folder has been missing: one missed poll is kept (a config being rewritten). */
+  private teamSeen = new Map<string, { members: TeamMember[]; missed: number }>();
+  /** Hook-started subagents with no meta file: when each was started, to let go of one that never got its Stop. */
+  private startedAt = new Map<string, number>();
 
   constructor(private readonly deps: TeamWatcherDeps) {}
 
@@ -129,12 +137,19 @@ export class TeamWatcher {
     this.timer = undefined;
   }
 
+  /** The window was reloaded and has no rows: the next poll tells every tab's members again. */
+  resend(): void {
+    this.last.clear();
+    this.poll();
+  }
+
   /** A hook told that a subagent of the agent in a tab started or stopped: the list is brought up to date at once. */
   noteSubagent(sessionId: string, s: { phase: 'start' | 'stop'; id: string; type: string }): void {
     if (s.phase === 'start') {
       const m = this.started.get(sessionId) ?? new Map<string, string>();
       m.set(s.id, s.type);
       this.started.set(sessionId, m);
+      this.startedAt.set(`${sessionId}:${s.id}`, Date.now());
       this.stopped.get(sessionId)?.delete(s.id);
     } else {
       const st = this.stopped.get(sessionId) ?? new Set<string>();
@@ -149,6 +164,14 @@ export class TeamWatcher {
   private subagentsOf(tabId: string, transcript: string | undefined, metas: SubagentMeta[]): TeamMember[] {
     const stopped = this.stopped.get(tabId);
     const over = new Set(metas.filter((m) => m.finished).map((m) => m.id)); // finished, even if its Stop was never seen
+    const known = new Set(metas.map((m) => m.id));
+    if (stopped) for (const id of [...stopped]) if (over.has(id) || stopped.size > 200) stopped.delete(id); // the folder confirms it now
+    // started by a hook, never stopped, and the folder knows nothing of it a minute on: it was cut short, no Stop came
+    if (transcript && metas.length > 0) {
+      for (const id of [...(this.started.get(tabId)?.keys() ?? [])]) {
+        if (!known.has(id) && Date.now() - (this.startedAt.get(`${tabId}:${id}`) ?? Date.now()) > 60_000) this.started.get(tabId)?.delete(id);
+      }
+    }
     const fromFolder = (transcript ? (this.deps.readSubagents ?? readSubagents)(transcript) : []).filter((m) => !(m.id && stopped?.has(m.id)));
     const seen = new Set(fromFolder.map((m) => m.id));
     const fromHooks = [...(this.started.get(tabId) ?? [])]
@@ -160,7 +183,7 @@ export class TeamWatcher {
   /** Teammates come from the team folder (gone with the team); the meta file of the same name gives each its id, for its transcript. */
   private teammatesOf(team: TeamMember[], metas: SubagentMeta[]): TeamMember[] {
     return team.map((m) => {
-      const meta = metas.find((x) => x.teammate && x.name === m.name);
+      const meta = metas.filter((x) => x.teammate && x.name === m.name).at(-1); // the last of the sorted ids: a teammate that was replaced under the same name
       return meta ? { ...m, id: meta.id } : m;
     });
   }
@@ -174,12 +197,34 @@ export class TeamWatcher {
       this.last.delete(id);
       if (key !== '[]') this.deps.onChanged(id, []);
     }
-    for (const m of [this.started, this.stopped]) for (const id of [...m.keys()]) if (!live.has(id)) m.delete(id);
+    for (const id of live) this.seenLive.add(id);
+    for (const id of [...this.seenLive]) {
+      if (live.has(id)) continue;
+      this.seenLive.delete(id);
+      this.sessionOf.delete(id);
+      this.started.delete(id);
+      this.stopped.delete(id);
+    }
     if (tabs.length === 0) return;
     const teams = (this.deps.read ?? readTeams)();
     for (const t of tabs) {
+      // a new Claude Code session in the tab (`/clear`, resume): what the hooks said about the old one is over
+      const was = this.sessionOf.get(t.id);
+      if (was !== undefined && was !== t.agentSessionId) {
+        this.started.delete(t.id);
+        this.stopped.delete(t.id);
+      }
+      this.sessionOf.set(t.id, t.agentSessionId);
       const metas = t.transcript ? (this.deps.readMetas ?? readSubagentMetas)(t.transcript) : [];
-      const members = [...this.teammatesOf(teams.get(t.agentSessionId) ?? [], metas), ...this.subagentsOf(t.id, t.transcript, metas)];
+      // a team whose config is not there for one poll (rewritten in place) keeps its members for that poll
+      let team = teams.get(t.agentSessionId);
+      const seen = this.teamSeen.get(t.agentSessionId);
+      if (team) this.teamSeen.set(t.agentSessionId, { members: team, missed: 0 });
+      else if (seen && seen.missed < 1) {
+        seen.missed += 1;
+        team = seen.members;
+      } else this.teamSeen.delete(t.agentSessionId);
+      const members = [...this.teammatesOf(team ?? [], metas), ...this.subagentsOf(t.id, t.transcript, metas)];
       const key = JSON.stringify(members);
       if ((this.last.get(t.id) ?? '[]') === key) continue;
       this.last.set(t.id, key);

@@ -16,7 +16,7 @@ import { useRecentFolders } from './useRecentFolders';
 import { AgentLogo } from '../agents/AgentLogo';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { closeSpaceOnly, discardSpace, duplicateSpace, mergeSpace, newSpace, openRecent, toggleRail, newWorktreeFrom, openWorktreeOf, railTree, selectSpace } from './actions';
-import { agentRows, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
+import { agentRows, bySpace, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
 
 /** The five states of an agent: filled while something waits for the user, a ring otherwise. */
 const ring = (five: FiveState | undefined): string => {
@@ -78,6 +78,7 @@ export function SpacesRail() {
     return () => clearInterval(timer);
   }, [anyWorking]);
   const names = useSpaceNames();
+  const spaceIds = useMemo(() => spaces.map((x) => x.id), [spaces]);
   const colors = useMemo(() => spaceColors(spaces), [spaces]);
   const recentList = useRecentFolders(5);
   const listRef = useRef<HTMLDivElement>(null);
@@ -201,7 +202,12 @@ export function SpacesRail() {
                 {t(`spaces.five.${g.five}` as 'spaces.five.idle')} <span className="ml-1">{g.rows.length}</span>
               </div>
             )}
-            {g.rows.map((r) => {
+            {(g.five ? bySpace(g.rows, spaceIds) : [{ spaceId: undefined, rows: g.rows }]).map((c) => (
+              <div key={c.spaceId ?? 'all'}>
+                {g.five && c.spaceId && (
+                  <div data-testid="agent-space" className="truncate px-2.5 pb-0.5 pt-1.5 text-[11px] text-fg-muted">{names.get(c.spaceId) ?? '—'}</div>
+                )}
+                {c.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
               return (
                 <Fragment key={r.sessionId}>
@@ -216,7 +222,7 @@ export function SpacesRail() {
                   <AgentLogo agent={r.agentId} size={16} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-fg">
-                      {r.spaceId ? (names.get(r.spaceId) ?? '—') : '—'}
+                      {g.five ? r.agent : r.spaceId ? (names.get(r.spaceId) ?? '—') : '—'}
                       {r.n > 1 && <span className="font-normal text-fg-muted"> · {r.n}</span>}
                     </span>
                     {r.message && <span data-testid="agent-message" className="block truncate text-[12px] text-fg-muted">{r.message}</span>}
@@ -231,7 +237,10 @@ export function SpacesRail() {
                     role="listitem"
                     data-testid="agent-teammate"
                     title={m.kind ? `${m.name} · ${m.kind}` : m.name}
-                    onClick={() => (m.id ? useLayout.getState().openTranscript({ sessionId: r.sessionId, agentId: m.id, title: m.name }) : useSessions.getState().setActive(r.sessionId))}
+                    onClick={() => {
+                      useSessions.getState().setActive(r.sessionId); // brings its Space (and the lead's tab) to the front first
+                      if (m.id) useLayout.getState().openTranscript({ sessionId: r.sessionId, agentId: m.id, title: m.name });
+                    }}
                     className="flex w-full items-center gap-2 rounded-lg py-1 pl-9 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover"
                   >
                     <span className="min-w-0 flex-1 truncate">{m.name}</span>
@@ -241,6 +250,8 @@ export function SpacesRail() {
                 </Fragment>
               );
             })}
+              </div>
+            ))}
           </div>
         ))}
       </div>

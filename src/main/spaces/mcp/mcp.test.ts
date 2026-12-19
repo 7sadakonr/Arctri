@@ -55,8 +55,10 @@ describe('space MCP', () => {
   it('builds launch args per agent and refuses odd values', () => {
     const tok = 'a'.repeat(48);
     expect(mcpLaunch('claude-code', 'http://127.0.0.1:5000/mcp', tok, '/tmp/m.json').args).toEqual(['--mcp-config=/tmp/m.json']);
-    expect(mcpLaunch('codex', 'http://127.0.0.1:5000/mcp', tok, '').env).toEqual({ ARCTRI_MCP_TOKEN: tok });
-    expect(mcpLaunch('antigravity', 'http://127.0.0.1:5000/mcp', tok, '/tmp/m.json')).toEqual({ args: [], env: {} });
+    expect(mcpLaunch('codex', 'http://127.0.0.1:5000/mcp', tok, '').env).toEqual({ ARCTRI_MCP_URL: 'http://127.0.0.1:5000/mcp', ARCTRI_MCP_TOKEN: tok });
+    // every agent learns where the server is, so the `arctri` command works in its tab
+    expect(mcpLaunch('claude-code', 'http://127.0.0.1:5000/mcp', tok, '/tmp/m.json').env).toEqual({ ARCTRI_MCP_URL: 'http://127.0.0.1:5000/mcp', ARCTRI_MCP_TOKEN: tok });
+    expect(mcpLaunch('antigravity', 'http://127.0.0.1:5000/mcp', tok, '/tmp/m.json')).toEqual({ args: [], env: { ARCTRI_MCP_URL: 'http://127.0.0.1:5000/mcp', ARCTRI_MCP_TOKEN: tok } });
     expect(mcpLaunch('codex', 'http://evil.example/mcp', tok, '').args).toEqual([]);
     expect(mcpLaunch('codex', 'http://127.0.0.1:5000/mcp', 'bad', '').args).toEqual([]);
   });

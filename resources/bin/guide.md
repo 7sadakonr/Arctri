@@ -2,7 +2,7 @@
 
 Arctri is the terminal app you run in. It shows a coloured dot for every agent (working, needs the person, finished) and can notify the person. Most of this happens by itself through hooks. You act only in the cases below, with the `arctri` command (or the same tools of the `arctri` MCP server, when you have it).
 
-Start with `arctri whoami`: it says which tab, workspace and folder you are in. If it fails, you are not in an Arctri tab.
+Start with `arctri whoami`: it says which tab, workspace and folder you are in. If it says the command is not found, use the tools of the `arctri` MCP server instead (the same names: `agent_report_status`, `notify`, ...); if it says this is not an Arctri tab, you are not in one.
 
 ## Say what you are doing: `arctri status STATE [MESSAGE]`
 

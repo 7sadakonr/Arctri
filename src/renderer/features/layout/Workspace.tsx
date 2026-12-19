@@ -49,13 +49,14 @@ function PaneGroup({ id }: { id: string }) {
           if (!tab) return null;
           const front = group.active === k;
           if (tab.kind === 'session') return <SessionTab key={k} sessionId={tab.sessionId} active={front} focused={focused} />;
-          if (!front) return null;
+          // a transcript stays mounted behind the front tab (like a terminal), so its scroll place and text are there when the tab comes back
           if (tab.kind === 'transcript')
             return (
-              <div key={k} className="absolute inset-0">
+              <div key={k} className={cn('absolute inset-0', !front && 'hidden')}>
                 <TranscriptView sessionId={tab.sessionId} agentId={tab.agentId} />
               </div>
             );
+          if (!front) return null;
           return (
             <div key={k} className="absolute inset-0">
               <FileTab tabKey={k} />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentStatus } from '@shared/types/agent-status';
 import type { SessionInfo } from '@shared/types/session';
-import { formatElapsed, agentRows, fiveState, spaceFive, spaceState, urgency, type AgentRow } from './priority';
+import { bySpace, formatElapsed, agentRows, fiveState, spaceFive, spaceState, urgency, type AgentRow } from './priority';
 
 const info = (id: string, over: Partial<SessionInfo> = {}) => ({ id, kind: 'agent', agentId: 'claude-code', state: 'running', ...over }) as SessionInfo;
 const st = (state: AgentStatus['state'], unread = false) => ({ state, unread }) as AgentStatus;
@@ -64,5 +64,13 @@ describe('formatElapsed', () => {
     expect(formatElapsed(92_000)).toBe('1:32');
     expect(formatElapsed(3_725_000)).toBe('1:02:05');
     expect(formatElapsed(-5)).toBe('0:00');
+  });
+});
+
+describe('bySpace', () => {
+  const row = (sessionId: string, spaceId: string | undefined): AgentRow => ({ sessionId, spaceId, n: 1, agent: 'claude', agentId: 'claude-code', since: 0, state: 'working', unread: false, rank: 0 });
+  it('puts the agents of a workspace together, keeps the order of the workspaces list, and the order of the rows inside one', () => {
+    const out = bySpace([row('a1', 'B'), row('b1', 'A'), row('a2', 'B'), row('x', undefined)], ['A', 'B']);
+    expect(out.map((g) => [g.spaceId, g.rows.map((r) => r.sessionId)])).toEqual([['A', ['b1']], ['B', ['a1', 'a2']], [undefined, ['x']]]);
   });
 });

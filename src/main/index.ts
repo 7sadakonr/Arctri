@@ -317,6 +317,7 @@ async function start(): Promise<void> {
       agentStatus.forget(id);
       spacesRef.mcp?.revoke(id);
       spacesRef.service?.sessionClosed(id);
+      lastAgentNotify.delete(id);
       fileWatcher.clear(id);
       attachedAt.delete(id);
       gitSyncRef.current?.detach(id);
@@ -513,6 +514,8 @@ async function start(): Promise<void> {
       busyIds: () => (daemon ? [] : sessions.busyIds())
     });
     win.on('closed', () => (win = undefined));
+    // a reloaded window starts with no rows: say the teams again
+    win.webContents.on('did-finish-load', () => teamRef.watcher?.resend());
     win.on('focus', () => gitSync.setFocused(true));
     win.on('blur', () => gitSync.setFocused(false));
     win.once('ready-to-show', () => mark('windowShown'));

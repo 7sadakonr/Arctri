@@ -34,6 +34,8 @@ describe('TeamWatcher', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(seen).toHaveBeenLastCalledWith('t1', [{ name: 'a', kind: '' }]);
     teams = new Map();
+    w.poll(); // one poll of grace (a config being rewritten)
+    expect(seen).toHaveBeenCalledTimes(1);
     w.poll();
     expect(seen).toHaveBeenLastCalledWith('t1', []);
   });
@@ -121,6 +123,8 @@ describe('agent team teammates', () => {
     expect(seen.at(-1)).toEqual([{ id: 'arich-ui-46af', name: 'rich-ui', kind: 'rich-ui' }]);
     team = new Map(); // Claude Code removed the team folder: the metas still say "not finished", and the row must go anyway
     w.poll();
+    expect(seen.at(-1)).toEqual([{ id: 'arich-ui-46af', name: 'rich-ui', kind: 'rich-ui' }]); // one poll of grace: a config being rewritten
+    w.poll();
     expect(seen.at(-1)).toEqual([]);
   });
 
@@ -147,5 +151,46 @@ describe('agent team teammates', () => {
     metas = [{ id: 'a1', agentType: 'Explore', description: 'x', finished: true, teammate: false }];
     w.poll();
     expect(seen.at(-1)).toEqual([]);
+  });
+});
+
+describe('TeamWatcher upkeep', () => {
+  it('says every tab again after the window was reloaded', () => {
+    const seen: Array<[string, TeamMember[]]> = [];
+    const w = new TeamWatcher({ tabs: () => [{ id: 't1', agentSessionId: 'L1' }], onChanged: (i, m) => seen.push([i, m]), read: () => new Map([['L1', [{ name: 'a', kind: '' }]]]), readSubagents: () => [], readMetas: () => [] });
+    w.poll();
+    w.poll();
+    expect(seen).toHaveLength(1);
+    w.resend();
+    expect(seen).toHaveLength(2);
+  });
+
+  it('forgets what the hooks said when the tab starts a new Claude Code session, and keeps it for a tab not seen yet', () => {
+    let sid = 'L1';
+    let tabs: Array<{ id: string; agentSessionId: string }> = [];
+    const seen: Array<TeamMember[]> = [];
+    const w = new TeamWatcher({ tabs: () => tabs, onChanged: (_i, m) => seen.push(m), read: () => new Map(), readSubagents: () => [], readMetas: () => [] });
+    w.noteSubagent('t1', { phase: 'start', id: 'a1', type: 'Explore' }); // the Start came before the tab's first status
+    tabs = [{ id: 't1', agentSessionId: sid }];
+    w.poll();
+    expect(seen.at(-1)).toEqual([{ id: 'a1', name: 'Explore', kind: 'Explore' }]);
+    sid = 'L2';
+    tabs = [{ id: 't1', agentSessionId: sid }]; // /clear: a new session, its Stop for a1 will never come
+    w.poll();
+    expect(seen.at(-1)).toEqual([]);
+  });
+
+  it('opens the transcript of the newest teammate when two metas carry the same name', () => {
+    const w = new TeamWatcher({
+      tabs: () => [{ id: 't1', agentSessionId: 'L1', transcript: '/x/L1.jsonl' }], onChanged: (_i, m) => seen.push(m),
+      read: () => new Map([['L1', [{ name: 'qa', kind: 'qa' }]]]), readSubagents: () => [],
+      readMetas: () => [
+        { id: 'aqa-1', agentType: 'qa', description: '', finished: false, teammate: true, name: 'qa' },
+        { id: 'aqa-2', agentType: 'qa', description: '', finished: false, teammate: true, name: 'qa' }
+      ]
+    });
+    const seen: Array<TeamMember[]> = [];
+    w.poll();
+    expect(seen.at(-1)).toEqual([{ id: 'aqa-2', name: 'qa', kind: 'qa' }]);
   });
 });
