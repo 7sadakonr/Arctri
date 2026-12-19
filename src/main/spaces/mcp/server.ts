@@ -11,7 +11,8 @@ const INSTRUCTIONS = [
   'To hand off work that only reads, reviews or researches: agent_spawn (a pane beside yours, same files), then agent_wait with the id it returns, then agent_read for the result. agent_send gives it more work; agent_close removes its pane when you are done.',
   'To hand off work that edits code, use space_create instead: the agent gets its own git worktree, so your files and its files cannot clash. Merge it back with space_merge when it is done.',
   'Several agents can run at once: spawn them all first, then wait for each. Do not poll with agent_read in a loop: agent_wait returns when the agent stops.',
-  'Agents you start cannot start agents of their own, and there is a limit on how many are open at once.'
+  'Agents you start cannot start agents of their own, and there is a limit on how many are open at once.',
+  'Say what you are doing with agent_report_status (working when a long task starts, blocked when you need the person, done when finished): Arctri shows it on your tab and notifies the person for blocked and done. notify is only for something else they must know. The arctri skill (.claude/skills/arctri) has the details.'
 ].join(' ');
 
 type Json = Record<string, unknown>;

@@ -102,7 +102,6 @@ export const MAX_REPORT_MESSAGE = 200;
 
 /** Cleans a free-text status line: single line, no control characters, bounded. */
 export function cleanReportMessage(raw: string): string | undefined {
-  // eslint-disable-next-line no-control-regex
   const t = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return t ? t.slice(0, MAX_REPORT_MESSAGE) : undefined;
 }
