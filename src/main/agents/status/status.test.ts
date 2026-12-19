@@ -95,6 +95,29 @@ describe('claude hook parsing', () => {
   });
 });
 
+describe('subagent hooks', () => {
+  const hook = (payload: object) => parseEnvelope(env('claude', payload), 'n1', b);
+  it('become roster events that carry the subagent and no state of the agent', () => {
+    expect(hook({ hook_event_name: 'SubagentStart', session_id: 'L1', agent_id: 'a768ba97ea0634779', agent_type: 'Explore' })?.subagent).toEqual({ phase: 'start', id: 'a768ba97ea0634779', type: 'Explore' });
+    expect(hook({ hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: '' })?.subagent).toEqual({ phase: 'stop', id: 'a1', type: '' });
+    expect(hook({ hook_event_name: 'SubagentStart', agent_type: 'Explore' })).toBeNull();
+    expect(hook({ hook_event_name: 'SubagentStart', agent_id: '../x', agent_type: 'Explore' })).toBeNull();
+  });
+  it('reach the roster without touching the state of the agent', () => {
+    const subs: unknown[] = [];
+    const svc = new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-sub-')), windowFocused: () => true, onChanged: () => {}, onSubagent: (id, s) => subs.push([id, s]) });
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash' })!, sessionId: 'a' });
+    const before = svc.list().find((x) => x.sessionId === 'a');
+    svc.apply({ ...hook({ hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' })!, sessionId: 'a' });
+    expect(subs).toEqual([['a', { phase: 'start', id: 'a1', type: 'Explore' }]]);
+    expect(svc.list().find((x) => x.sessionId === 'a')).toBe(before);
+  });
+  it('are in the settings Arctri hands to Claude Code', () => {
+    const hooks = (JSON.parse(claudeSettings('/x/hook.sh')) as { hooks: Record<string, unknown> }).hooks;
+    expect(Object.keys(hooks)).toEqual(expect.arrayContaining(['SubagentStart', 'SubagentStop']));
+  });
+});
+
 describe('codex notify parsing', () => {
   it('only a finished turn is reported, never an approval', () => {
     expect(parseCodexNotify({ type: 'agent-turn-complete', 'thread-id': 't1' }, b)).toMatchObject({ state: 'finished', agentSessionId: 't1', source: 'codex-notify' });

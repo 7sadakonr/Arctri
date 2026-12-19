@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 
 export interface TeamMember {
+  /** The id Claude Code gives a subagent (it names its `agent-<id>.meta.json`); teammates have none. */
+  id?: string;
   /** A teammate's name, or what a subagent was asked to do. */
   name: string;
   /** What the member is for (`general-purpose`, `researcher`, ...), as Claude Code names it. */
@@ -60,10 +62,11 @@ export function readSubagents(transcriptFile: string): TeamMember[] {
   const out: TeamMember[] = [];
   for (const f of files) {
     try {
+      const id = /^agent-(.+)\.meta\.json$/.exec(f)?.[1];
       const m = subagentMeta.safeParse(JSON.parse(readFileSync(join(dir, f), 'utf8')));
       if (!m.success || m.data.finished === true) continue;
       const kind = (m.data.agentType ?? '').slice(0, 60);
-      out.push({ name: (m.data.description || kind || 'agent').slice(0, 80), kind });
+      out.push({ ...(id ? { id } : {}), name: (m.data.description || kind || 'agent').slice(0, 80), kind });
     } catch {
       /* being written */
     }
@@ -84,6 +87,9 @@ export interface TeamWatcherDeps {
 export class TeamWatcher {
   private timer: ReturnType<typeof setInterval> | undefined;
   private last = new Map<string, string>();
+  /** What the SubagentStart / SubagentStop hooks said, by tab: the subagents running now are those started and not yet stopped. */
+  private started = new Map<string, Map<string, string>>();
+  private stopped = new Map<string, Set<string>>();
 
   constructor(private readonly deps: TeamWatcherDeps) {}
 
@@ -98,14 +104,40 @@ export class TeamWatcher {
     this.timer = undefined;
   }
 
+  /** A hook told that a subagent of the agent in a tab started or stopped: the list is brought up to date at once. */
+  noteSubagent(sessionId: string, s: { phase: 'start' | 'stop'; id: string; type: string }): void {
+    if (s.phase === 'start') {
+      const m = this.started.get(sessionId) ?? new Map<string, string>();
+      m.set(s.id, s.type);
+      this.started.set(sessionId, m);
+      this.stopped.get(sessionId)?.delete(s.id);
+    } else {
+      const st = this.stopped.get(sessionId) ?? new Set<string>();
+      st.add(s.id);
+      this.stopped.set(sessionId, st);
+      this.started.get(sessionId)?.delete(s.id);
+    }
+    this.poll();
+  }
+
+  /** The folder of Claude Code lists some subagents that a hook has already ended (or one never seen): the hooks win. */
+  private subagentsOf(tabId: string, transcript: string | undefined): TeamMember[] {
+    const stopped = this.stopped.get(tabId);
+    const fromFolder = (transcript ? (this.deps.readSubagents ?? readSubagents)(transcript) : []).filter((m) => !(m.id && stopped?.has(m.id)));
+    const seen = new Set(fromFolder.map((m) => m.id));
+    const fromHooks = [...(this.started.get(tabId) ?? [])].filter(([id]) => !seen.has(id)).map(([id, type]): TeamMember => ({ id, name: type || 'agent', kind: type }));
+    return [...fromFolder, ...fromHooks];
+  }
+
   poll(): void {
     const tabs = this.deps.tabs();
     const live = new Set(tabs.map((t) => t.id));
     for (const id of [...this.last.keys()]) if (!live.has(id)) this.last.delete(id);
+    for (const m of [this.started, this.stopped]) for (const id of [...m.keys()]) if (!live.has(id)) m.delete(id);
     if (tabs.length === 0) return;
     const teams = (this.deps.read ?? readTeams)();
     for (const t of tabs) {
-      const members = [...(teams.get(t.agentSessionId) ?? []), ...(t.transcript ? (this.deps.readSubagents ?? readSubagents)(t.transcript) : [])];
+      const members = [...(teams.get(t.agentSessionId) ?? []), ...this.subagentsOf(t.id, t.transcript)];
       const key = JSON.stringify(members);
       if ((this.last.get(t.id) ?? '[]') === key) continue;
       this.last.set(t.id, key);

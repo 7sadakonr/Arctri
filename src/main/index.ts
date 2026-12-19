@@ -223,7 +223,9 @@ async function start(): Promise<void> {
     if (!env) return null;
     return env.kind === 'wsl' ? `\\\\wsl.localhost\\${env.distro}${p.replace(/\//g, '\\')}` : env.kind === 'local' ? p : null;
   };
+  const teamRef: { watcher?: TeamWatcher } = {};
   const agentStatus = new AgentStatusService({
+    onSubagent: (id, sub) => teamRef.watcher?.noteSubagent(id, sub),
     root: join(app.getPath('userData'), 'agent-events'),
     log: (message, extra) => logger.info(message, extra),
     acceptsEvents: (id) => {
@@ -391,6 +393,7 @@ async function start(): Promise<void> {
     }),
     onChanged: (sessionId, members) => send('agent:team', { sessionId, members })
   });
+  teamRef.watcher = teamWatcher;
   teamWatcher.start();
   const lastAgentNotify = new Map<string, number>();
   const spacesMcp = new SpaceMcpServer({

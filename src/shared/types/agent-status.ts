@@ -23,6 +23,8 @@ export interface AgentStatusEvent {
   reason?: StatusReason;
   /** The model in use, as the agent's own session files say; absent until known. */
   model?: string;
+  /** A subagent that started or stopped: it names a member of the agent's roster and never changes the state of the agent itself. */
+  subagent?: { phase: 'start' | 'stop'; id: string; type: string };
   /** A free-text line the agent reported about itself (OSC 7501 `msg` / `agent_report_status`); shown as the row's subtitle. */
   message?: string;
   /** What the agent is doing now (a tool's description or file, or the subject of the prompt it thinks about): goes to the name of the tab, never kept in the status. */

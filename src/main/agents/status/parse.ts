@@ -21,7 +21,10 @@ const claudePayload = z.object({
   tool_input: z.unknown().optional(),
   /** SessionStart names the model: an id, or an object with `id` / `display_name`. */
   model: z.unknown().optional(),
-  transcript_path: z.string().max(1000).optional()
+  transcript_path: z.string().max(1000).optional(),
+  /** SubagentStart / SubagentStop: which subagent. */
+  agent_id: z.string().max(100).optional(),
+  agent_type: z.string().max(100).optional()
 });
 
 const codexPayload = z.object({
@@ -78,6 +81,16 @@ export function parseClaudeHook(payload: unknown, b: Base): AgentStatusEvent | n
   const p = claudePayload.safeParse(payload);
   if (!p.success) return null;
   const { hook_event_name: event, notification_type: nt, session_id, tool_name } = p.data;
+  if (event === 'SubagentStart' || event === 'SubagentStop') {
+    // only the roster changes; the state placeholder is never reduced (the status service returns before that)
+    const id = p.data.agent_id;
+    if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
+    return {
+      sessionId: b.sessionId, agentId: 'claude-code' as AgentId, state: 'working', timestamp: b.now, source: 'claude-hook', confidence: 'high',
+      ...(session_id ? { agentSessionId: session_id } : {}), detail: { event },
+      subagent: { phase: event === 'SubagentStart' ? 'start' : 'stop', id, type: (p.data.agent_type ?? '').replace(/[^A-Za-z0-9 _:.-]/g, '').slice(0, 60) }
+    };
+  }
   let state: AgentState | undefined;
   switch (event) {
     case 'SessionStart': state = 'ready'; break;

@@ -50,7 +50,7 @@ describe('readSubagents', () => {
     writeFileSync(join(dir, 'agent-3.meta.json'), JSON.stringify({ agentType: 'Plan' }));
     writeFileSync(join(dir, 'agent-4.meta.json'), '{ half');
     writeFileSync(join(dir, 'agent-1.jsonl'), 'not a meta file');
-    expect(readSubagents(transcript)).toEqual([{ name: 'UX review notification UI', kind: 'Explore' }, { name: 'Plan', kind: 'Plan' }]);
+    expect(readSubagents(transcript)).toEqual([{ id: '1', name: 'UX review notification UI', kind: 'Explore' }, { id: '3', name: 'Plan', kind: 'Plan' }]);
     expect(readSubagents(join(root, 'none.jsonl'))).toEqual([]);
   });
 
@@ -62,5 +62,35 @@ describe('readSubagents', () => {
     });
     w.poll();
     expect(seen).toHaveBeenCalledWith('t1', [{ name: 'Flow review', kind: 'Explore' }]);
+  });
+});
+
+describe('subagent hooks', () => {
+  it('show a subagent at once (named by the folder when it has the file), and drop it when its Stop arrives, even if the folder is late', () => {
+    let folder: TeamMember[] = [];
+    const seen: Array<TeamMember[]> = [];
+    const w = new TeamWatcher({
+      tabs: () => [{ id: 't1', agentSessionId: 'L1', transcript: '/x/L1.jsonl' }], onChanged: (_id, m) => seen.push(m),
+      read: () => new Map(), readSubagents: () => folder
+    });
+    w.noteSubagent('t1', { phase: 'start', id: 'a1', type: 'Explore' });
+    expect(seen.at(-1)).toEqual([{ id: 'a1', name: 'Explore', kind: 'Explore' }]); // the file is not written yet
+    folder = [{ id: 'a1', name: 'UX review', kind: 'Explore' }];
+    w.poll();
+    expect(seen.at(-1)).toEqual([{ id: 'a1', name: 'UX review', kind: 'Explore' }]); // named by what it was asked
+    w.noteSubagent('t1', { phase: 'stop', id: 'a1', type: 'Explore' });
+    expect(seen.at(-1)).toEqual([]); // the folder still says unfinished: the hook wins
+  });
+
+  it('forgets a tab that is gone', () => {
+    let tabs = [{ id: 't1', agentSessionId: 'L1' }];
+    const seen = vi.fn();
+    const w = new TeamWatcher({ tabs: () => tabs, onChanged: seen, read: () => new Map(), readSubagents: () => [] });
+    w.noteSubagent('t1', { phase: 'start', id: 'a1', type: 'Plan' });
+    tabs = [];
+    w.poll();
+    tabs = [{ id: 't1', agentSessionId: 'L1' }];
+    w.noteSubagent('t1', { phase: 'start', id: 'a2', type: 'Explore' });
+    expect(seen).toHaveBeenLastCalledWith('t1', [{ id: 'a2', name: 'Explore', kind: 'Explore' }]); // a1 was forgotten with the tab
   });
 });

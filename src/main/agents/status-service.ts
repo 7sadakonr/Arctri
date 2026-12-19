@@ -24,6 +24,8 @@ export interface StatusServiceDeps {
   onActivity?: (id: SessionId, activity: string | null) => void;
   /** Conversation title reported by the agent; null when cleared (e.g. /clear). */
   onTopic?: (id: SessionId, topic: string | null) => void;
+  /** A subagent of the agent in a tab started or stopped (its hooks); the agent's own state is not touched. */
+  onSubagent?: (id: SessionId, s: NonNullable<AgentStatusEvent['subagent']>) => void;
   /** Where to read a transcript the agent named (a path as the agent sees it); null when it cannot be reached from here. */
   transcriptFile?: (id: SessionId, agentPath: string) => string | null;
   onChanged: (status: AgentStatus | null, id: SessionId) => void;
@@ -117,9 +119,13 @@ export class AgentStatusService {
   }
 
   apply(raw: AgentStatusEvent, meta: EventMeta = {}): void {
-    const { activity, topic, transcriptPath, ...ev } = raw; // the activity, topic and transcript go elsewhere, not into the status
+    const { activity, topic, transcriptPath, subagent, ...ev } = raw; // the activity, topic, transcript and subagent go elsewhere, not into the status
     if (ev.source !== 'pty' && this.deps.acceptsEvents && !this.deps.acceptsEvents(ev.sessionId)) {
       this.deps.log?.('agent event ignored: no agent runs in this tab', { id: ev.sessionId, event: ev.detail?.event });
+      return;
+    }
+    if (subagent) {
+      this.deps.onSubagent?.(ev.sessionId, subagent);
       return;
     }
     // Claude sends a "needs permission" notification for an AskUserQuestion several seconds after the question is on screen;
