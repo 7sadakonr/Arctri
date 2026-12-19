@@ -8,8 +8,12 @@
 
 **Agent-made workspace**: A worktree workspace an agent opened. It branches from the opener's branch and is managed only by the agent that opened it. They share a ceiling per repository (default 8) with agent tabs opened with `isolate: false`.
 
-**Agents list**: The lower part of the left column: every running agent in every workspace, most urgent first (needs approval, waiting, finished and unread, working, ready).
+**Agents list**: The lower part of the left column: every running agent in every workspace, grouped by the folder it works in (a worktree with its repository), the most urgent folder first and, inside a folder, the most urgent agent first (needs approval, waiting, finished and unread, working, ready). A folder can be collapsed; it then shows the dot of its worst state.
 
 **Pane layout** (code: `Workspace.tsx`): how tabs and panes are arranged inside a workspace. Not a workspace itself.
 
 **Spawned agent**: An agent another agent started with `agent_spawn`. It runs in a pane beside the one that started it, in the same workspace and folder (no copy of the files). The agent that started it can wait for it, read its screen, send it more work and close it. It cannot start agents itself.
+
+**Agent report**: What an agent says about itself: `working`, `blocked`, `done` or `idle`, with an optional one-line message. It comes as OSC 7501 (`ESC ] 7501 ; nonce=<tab key> ; state=… ; msg=… BEL`, honoured only with the tab's own key) or through the `agent_report_status` tool, and goes through the same rules as a hook event. `blocked` shows as needs approval, `done` as finished.
+
+**Agent team**: A Claude Code lead with teammates (its experimental agent teams). Arctri reads the team's folder in `~/.claude/teams` and lists the teammates under the lead's row in the Agents list; they have no tab of their own when they run inside the lead's terminal.

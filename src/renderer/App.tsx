@@ -19,6 +19,7 @@ import { warnAgentStarted } from '@/features/launcher/preWork';
 import { QuitConfirmDialog } from '@/features/quit/QuitConfirmDialog';
 import { PreWorkCheckDialog } from '@/features/launcher/PreWorkCheckDialog';
 import { useAgentStatus } from '@/stores/agent-status';
+import { useAgentTeams } from '@/stores/agent-teams';
 import { forgetNotified, notifyFromAgent, notifyStatus } from '@/features/attention/notify';
 import { defaultProfile, openShell, rememberProject, wasClosedHere } from '@/features/launcher/actions';
 import { refreshAgents } from '@/features/launcher/NewTabMenu';
@@ -155,6 +156,7 @@ export function App() {
       if (status) notifyStatus(prev, status);
     });
     const offNotify = api.agentStatus.onNotifyRequest(notifyFromAgent);
+    const offTeam = api.agentStatus.onTeam(({ sessionId, members }) => useAgentTeams.getState().set(sessionId, members));
     // an agent reads another agent: the main process asks what that tab shows
     const offScreen = api.screen.onRequest(({ requestId, sessionId, lines }) => {
       if (!peekHost(sessionId)) return void api.screen.reply(requestId, null);
@@ -184,6 +186,7 @@ export function App() {
     return () => {
       offStatus();
       offNotify();
+      offTeam();
       offSpaces();
       offScreen();
       offUpdate();

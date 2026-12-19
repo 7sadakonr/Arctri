@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Agents.** An agent can tell Arctri what it is doing: the `agent_report_status` tool (working, blocked, done, with a one-line message shown under its name) and the same report as an escape sequence (OSC 7501) for CLIs that cannot use MCP. A `notify` tool raises a desktop notification when you are not looking at its tab.
+- **Agents.** Claude Code agents started in Arctri find an `arctri` skill in their project's `.claude/skills` (ignored by git) that explains these tools.
+- **Agents.** The Agents list is grouped by folder, a worktree with its repository; folders can be collapsed. Teammates of a Claude Code agent team show under their lead.
+
 ## 0.6.2-beta
 
 - **Workspaces.** Fixed: a workspace could stay blank while its agent was running. Clicking the agent in the list, or the workspace, now shows its tab.

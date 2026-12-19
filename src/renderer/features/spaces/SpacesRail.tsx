@@ -1,11 +1,12 @@
 import { ChevronDown, ChevronRight, Clock, Copy, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import { kbd } from '@/lib/platform';
 import { useAgentStatus } from '@/stores/agent-status';
+import { useAgentTeams } from '@/stores/agent-teams';
 import { useSessions } from '@/stores/sessions';
 import { spaceColors, spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
 import { useUi } from '@/stores/ui';
@@ -62,6 +63,7 @@ export function SpacesRail() {
   const infos = useSessions((s) => s.infos);
   const activeId = useSessions((s) => s.activeId);
   const status = useAgentStatus((s) => s.byId);
+  const teams = useAgentTeams((s) => s.byId);
   const width = useUi((s) => s.prefs.spacesRailWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const renaming = useSpaces((s) => s.renaming);
@@ -213,8 +215,8 @@ export function SpacesRail() {
             {!shut && g.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
               return (
+                <Fragment key={r.sessionId}>
                 <button
-                  key={r.sessionId}
                   type="button"
                   role="listitem"
                   data-testid="space-agent"
@@ -233,6 +235,21 @@ export function SpacesRail() {
                   <span className="shrink-0 text-[12px] text-fg-muted">{ago(r.since, now)}</span>
                   <Dot five={five} />
                 </button>
+                {(teams[r.sessionId] ?? []).map((m) => (
+                  <button
+                    key={`${r.sessionId}:${m.name}`}
+                    type="button"
+                    role="listitem"
+                    data-testid="agent-teammate"
+                    title={m.kind ? `${m.name} · ${m.kind}` : m.name}
+                    onClick={() => useSessions.getState().setActive(r.sessionId)}
+                    className="flex w-full items-center gap-2 rounded-lg py-1 pl-9 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                    {m.kind && <span className="shrink-0">{m.kind}</span>}
+                  </button>
+                ))}
+                </Fragment>
               );
             })}
           </div>

@@ -255,6 +255,8 @@ const api = {
     markRead: (sessionId: SessionId | 'all'): Promise<void> => ipcRenderer.invoke('agentStatus:markRead', { sessionId }),
     /** `null` status: the tab no longer has one. */
     onChanged: (cb: (v: { id: SessionId; status: AgentStatus | null }) => void): Unsub => subscribe('agentStatus:changed', cb),
+    /** The teammates of a Claude Code agent team led from this tab (empty when the team ended). */
+    onTeam: (cb: (v: { sessionId: SessionId; members: Array<{ name: string; kind: string }> }) => void): Unsub => subscribe('agent:team', cb),
     /** An agent asked for a notification with the `notify` tool. */
     onNotifyRequest: (cb: (v: { sessionId: SessionId; title: string; body: string }) => void): Unsub => subscribe('agent:notify', cb)
   },

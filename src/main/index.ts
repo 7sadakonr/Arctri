@@ -29,6 +29,7 @@ import { ProfileRegistry } from './shell/registry';
 import { WslManager } from './wsl/wsl-manager';
 import { AgentManager } from './agents/agent-manager';
 import { AgentStatusService } from './agents/status-service';
+import { TeamWatcher } from './agents/teams';
 import { buildShellStatusEnv } from './agents/status/shell-env';
 import { antigravityHooksStatus } from './agents/antigravity-hooks';
 import type { EnvironmentRef } from '@shared/types/env';
@@ -378,6 +379,12 @@ async function start(): Promise<void> {
     runGh,
     screenOf: async (id, lines) => (await screens.request(id, lines)) ?? sessions.recentText(id, lines)
   });
+  // the teammates of Claude Code agent teams, shown under their lead
+  const teamWatcher = new TeamWatcher({
+    tabs: () => agentStatus.list().flatMap((a) => (a.agentSessionId && a.agentId === 'claude-code' && a.state !== 'exited' ? [{ id: a.sessionId, agentSessionId: a.agentSessionId }] : [])),
+    onChanged: (sessionId, members) => send('agent:team', { sessionId, members })
+  });
+  teamWatcher.start();
   const lastAgentNotify = new Map<string, number>();
   const spacesMcp = new SpaceMcpServer({
     service: spaces,
@@ -532,6 +539,7 @@ async function start(): Promise<void> {
     void endSessions().finally(() => {
       update.dispose();
       spacesMcp.stop();
+      teamWatcher.stop();
       fileWatcher.dispose();
       gitSync.dispose();
       envQuery.dispose();
