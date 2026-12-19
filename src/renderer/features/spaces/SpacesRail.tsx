@@ -223,7 +223,6 @@ export function SpacesRail() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-fg">
                       {g.five ? r.agent : r.spaceId ? (names.get(r.spaceId) ?? '—') : '—'}
-                      {r.n > 1 && <span className="font-normal text-fg-muted"> · {r.n}</span>}
                     </span>
                     {r.message && <span data-testid="agent-message" className="block truncate text-[12px] text-fg-muted">{r.message}</span>}
                   </span>
