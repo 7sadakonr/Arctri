@@ -361,6 +361,18 @@ describe('state machine through the service', () => {
     expect(state(svc)).toBe('working');
   });
 
+  it('an agent report (OSC 7501 or the MCP tool) sets the state and a message, and a later hook event drops the message', () => {
+    const { svc } = make();
+    svc.report('a', 'claude-code', { state: 'working', message: 'running tests' }, 'osc-7501');
+    expect(state(svc)).toBe('working');
+    expect(svc.list().find((x) => x.sessionId === 'a')?.message).toBe('running tests');
+    svc.report('a', 'claude-code', { state: 'blocked', message: 'need a decision' }, 'mcp-report');
+    expect(state(svc)).toBe('needs-approval'); // a nonce-checked report may claim a blocked state
+    svc.report('a', 'claude-code', { state: 'done' }, 'osc-7501');
+    expect(state(svc)).toBe('finished');
+    expect(svc.list().find((x) => x.sessionId === 'a')?.message).toBeUndefined();
+  });
+
   it('events left by an ended agent are discarded, not applied to the next agent in the same tab', () => {
     const { svc } = make();
     const dir = svc.watch('a', 'n1');

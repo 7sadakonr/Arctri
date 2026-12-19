@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterUserInput, reduceStatus, type UserInputKind } from '@shared/agents/status-rules';
+import { REPORT_TO_STATE, type AgentReport } from '@shared/osc/protocol';
 import type { AgentId } from '@shared/types/agent';
 import type { AgentState, AgentStatus, AgentStatusEvent, StatusReason } from '@shared/types/agent-status';
 import type { SessionId } from '@shared/types/session';
@@ -183,6 +184,17 @@ export class AgentStatusService {
   /** BEL / OSC 9 / OSC 777 seen in a tab that runs an agent: a hint that something wants attention, nothing more. */
   terminalSignal(id: SessionId, agentId: AgentId): void {
     this.apply({ sessionId: id, agentId, state: 'unknown', timestamp: this.now(), source: 'terminal-signal', confidence: 'low', detail: { event: 'signal' }, reason: 'signal' });
+  }
+
+  /**
+   * An agent's own word about itself: OSC 7501 in its tab (the tab's nonce proves who wrote it) or the `agent_report_status` tool.
+   * It goes through the same reducer as a hook event, so it never overrides a newer one.
+   */
+  report(id: SessionId, agentId: AgentId, r: AgentReport, source: 'osc-7501' | 'mcp-report'): void {
+    this.apply({
+      sessionId: id, agentId, state: REPORT_TO_STATE[r.state], timestamp: this.now(), source, confidence: 'high',
+      detail: { event: `report:${r.state}` }, ...(r.message ? { message: r.message } : {})
+    });
   }
 
   /** The process ended; a non-zero `exitCode` (or none, for a failed start) is an abnormal end and counts as news. */

@@ -447,6 +447,8 @@ export const th: Record<MessageKey, string> = {
   'agent.source.antigravity-hook': 'hook ของ Antigravity',
   'agent.source.antigravity-title': 'Antigravity CLI',
   'agent.source.terminal-signal': 'สัญญาณจาก terminal',
+  'agent.source.osc-7501': 'agent รายงานเอง (OSC 7501)',
+  'agent.source.mcp-report': 'agent รายงานเอง (MCP)',
   'agent.source.pty': 'โปรเซส',
   'agent.confidence.high': 'ยืนยันแล้ว',
   'agent.confidence.medium': 'น่าจะใช่',

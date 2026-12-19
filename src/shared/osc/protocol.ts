@@ -12,6 +12,8 @@ import type { ShellKind } from '../types/env';
  */
 export const OSC_MARK = 133;
 export const OSC_ARCTRI = 6973;
+/** OSC 7501;nonce=<nonce>;state=working|blocked|done|idle[;msg=<percent-encoded text>]: an agent reports its own status. */
+export const OSC_AGENT_STATUS = 7501;
 
 export type ShellEvent =
   | { t: 'hello'; shell: ShellKind; version: string; blocks: boolean }
@@ -88,3 +90,47 @@ export function parseOsc(id: number, payload: string, nonce: string): ShellEvent
   }
   return null;
 }
+
+export type ReportedState = 'working' | 'blocked' | 'done' | 'idle';
+export interface AgentReport {
+  state: ReportedState;
+  message?: string;
+}
+
+export const REPORTED_STATES: readonly ReportedState[] = ['working', 'blocked', 'done', 'idle'];
+export const MAX_REPORT_MESSAGE = 200;
+
+/** Cleans a free-text status line: single line, no control characters, bounded. */
+export function cleanReportMessage(raw: string): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  const t = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, MAX_REPORT_MESSAGE) : undefined;
+}
+
+/** Parses the payload of OSC 7501. Without the tab's nonce (a `cat`-ed file, a web page's output) it is ignored. */
+export function parseAgentReport(payload: string, nonce: string): AgentReport | null {
+  if (!nonce) return null;
+  let sawNonce = false;
+  let state: ReportedState | undefined;
+  let message: string | undefined;
+  for (const part of payload.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    const k = part.slice(0, eq);
+    const v = part.slice(eq + 1);
+    if (k === 'nonce') sawNonce = v === nonce;
+    else if (k === 'state') state = REPORTED_STATES.find((x) => x === v);
+    else if (k === 'msg') {
+      try {
+        message = cleanReportMessage(decodeURIComponent(v));
+      } catch {
+        message = undefined;
+      }
+    }
+  }
+  if (!sawNonce || !state) return null;
+  return { state, ...(message ? { message } : {}) };
+}
+
+/** The status state an agent's own word maps to. */
+export const REPORT_TO_STATE = { working: 'working', blocked: 'needs-approval', done: 'finished', idle: 'ready' } as const;

@@ -445,6 +445,8 @@ export const en = {
   'agent.source.antigravity-hook': 'Antigravity hook',
   'agent.source.antigravity-title': 'Antigravity CLI',
   'agent.source.terminal-signal': 'terminal signal',
+  'agent.source.osc-7501': 'agent report (OSC 7501)',
+  'agent.source.mcp-report': 'agent report (MCP)',
   'agent.source.pty': 'process',
   'agent.confidence.high': 'confirmed',
   'agent.confidence.medium': 'likely',

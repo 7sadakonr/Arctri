@@ -9,7 +9,7 @@ describe('space MCP', () => {
   it('answers initialize and lists the tools', async () => {
     expect((await handleRpc(deps, 's', { jsonrpc: '2.0', id: 1, method: 'initialize' }))?.['result']).toMatchObject({ serverInfo: { name: 'arctri' } });
     const l = (await handleRpc(deps, 's', { jsonrpc: '2.0', id: 2, method: 'tools/list' }))?.['result'] as { tools: Array<{ name: string }> };
-    expect(l.tools.map((t) => t.name)).toEqual(['space_create', 'space_list', 'space_status', 'space_diff', 'space_send', 'space_merge', 'space_delete', 'agent_spawn', 'agent_list', 'agent_read', 'agent_wait', 'agent_send', 'agent_close']);
+    expect(l.tools.map((t) => t.name)).toEqual(['space_create', 'space_list', 'space_status', 'space_diff', 'space_send', 'space_merge', 'space_delete', 'agent_spawn', 'agent_list', 'agent_read', 'agent_wait', 'agent_send', 'agent_close', 'agent_report_status', 'notify']);
   });
   it('describes the inputs of the agent tools with the right types, and tells the agent how to use them', async () => {
     const l = (await handleRpc(deps, 's', { jsonrpc: '2.0', id: 2, method: 'tools/list' }))?.['result'] as { tools: Array<{ name: string; inputSchema: { properties: Record<string, { type: string; enum?: string[] }>; required: string[] } }> };
@@ -29,6 +29,18 @@ describe('space MCP', () => {
       const r = await handleRpc(deps, 's', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
       expect(r?.['result'], name).toMatchObject({ isError: true });
     }
+  });
+  it('lets an agent report its status and ask for a notification, with the text cleaned', async () => {
+    const seen: unknown[] = [];
+    const d = { ...deps, report: (id: string, r: unknown) => (seen.push([id, r]), id === 's'), notify: (id: string, t: string, b: string) => (seen.push([id, t, b]), true) } as unknown as ToolDeps;
+    const call = (name: string, args: unknown) => handleRpc(d, 's', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    expect((await call('agent_report_status', { state: 'blocked', message: 'need\nyour  OK' }))?.['result']).not.toMatchObject({ isError: true });
+    expect(seen[0]).toEqual(['s', { state: 'blocked', message: 'need your OK' }]);
+    expect((await call('agent_report_status', { state: 'thinking' }))?.['result']).toMatchObject({ isError: true });
+    expect((await call('notify', { title: 'Build done', body: '42 tests' }))?.['result']).not.toMatchObject({ isError: true });
+    expect(seen[1]).toEqual(['s', 'Build done', '42 tests']);
+    const other = await handleRpc(d, 'x', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'agent_report_status', arguments: { state: 'done' } } });
+    expect(other?.['result']).toMatchObject({ isError: true });
   });
   it('ignores notifications and rejects unknown methods', async () => {
     expect(await handleRpc(deps, 's', { jsonrpc: '2.0', method: 'notifications/initialized' })).toBeUndefined();
@@ -62,7 +74,7 @@ describe('space MCP over HTTP', () => {
       const token = srv.issue('session-1');
       const ok = await fetch(srv.url, { method: 'POST', body, headers: { Authorization: `Bearer ${token}` } });
       expect(ok.status).toBe(200);
-      expect(((await ok.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(13);
+      expect(((await ok.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(15);
       srv.revoke('session-1');
       expect((await fetch(srv.url, { method: 'POST', body, headers: { Authorization: `Bearer ${token}` } })).status).toBe(401);
     } finally {

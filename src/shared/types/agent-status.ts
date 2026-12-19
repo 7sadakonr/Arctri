@@ -2,7 +2,7 @@ import type { AgentId, SessionId } from './session';
 
 /** `unknown` is the honest answer whenever no trustworthy structured signal exists. */
 export type AgentState = 'unknown' | 'starting' | 'ready' | 'working' | 'waiting' | 'needs-approval' | 'finished' | 'exited';
-export type StatusSource = 'claude-hook' | 'codex-notify' | 'antigravity-hook' | 'antigravity-title' | 'terminal-signal' | 'pty';
+export type StatusSource = 'claude-hook' | 'codex-notify' | 'antigravity-hook' | 'antigravity-title' | 'terminal-signal' | 'osc-7501' | 'mcp-report' | 'pty';
 export type Confidence = 'high' | 'medium' | 'low';
 /** Why a state is `unknown` (or unconfirmed): shown in the tooltip, never guessed around. */
 export type StatusReason =
@@ -23,6 +23,8 @@ export interface AgentStatusEvent {
   reason?: StatusReason;
   /** The model in use, as the agent's own session files say; absent until known. */
   model?: string;
+  /** A free-text line the agent reported about itself (OSC 7501 `msg` / `agent_report_status`); shown as the row's subtitle. */
+  message?: string;
   /** What the agent is doing now (a tool's description or file, or the subject of the prompt it thinks about): goes to the name of the tab, never kept in the status. */
   activity?: string;
   /** Conversation title reported by the agent (null clears it, e.g. after /clear); goes to the tab title, never kept in the status. */

@@ -317,6 +317,7 @@ async function start(): Promise<void> {
       gitSyncRef.current?.detach(id);
       if (win && !win.isDestroyed()) win.webContents.send('session:closed', id);
     },
+    onAgentReport: (id, agentId, report) => agentStatus.report(id, agentId, report, 'osc-7501'),
     onCommand: (c) => {
       const p = registry.get(c.profileId);
       if (!p) return;
@@ -377,10 +378,25 @@ async function start(): Promise<void> {
     runGh,
     screenOf: async (id, lines) => (await screens.request(id, lines)) ?? sessions.recentText(id, lines)
   });
+  const lastAgentNotify = new Map<string, number>();
   const spacesMcp = new SpaceMcpServer({
     service: spaces,
     cwdOf: (id) => sessions.get(id)?.cwd,
-    statusOf: (id) => agentStatus.list().find((a) => a.sessionId === id)?.state
+    statusOf: (id) => agentStatus.list().find((a) => a.sessionId === id)?.state,
+    report: (id, report) => {
+      const info = sessions.get(id);
+      const agentId = info?.kind === 'agent' ? info.agentId : info?.runningAgent?.agentId;
+      if (!agentId) return false;
+      agentStatus.report(id, agentId, report, 'mcp-report');
+      return true;
+    },
+    notify: (id, title, body) => {
+      const now = Date.now();
+      if (now - (lastAgentNotify.get(id) ?? 0) < 5000) return false;
+      lastAgentNotify.set(id, now);
+      send('agent:notify', { sessionId: id, title, body });
+      return true;
+    }
   });
   spacesRef.service = spaces;
   spacesRef.mcp = spacesMcp;
