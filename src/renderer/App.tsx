@@ -144,6 +144,7 @@ export function App() {
     });
     const offClosed = api.sessions.onClosed((id) => {
       forgetNotified(id);
+      useAgentTeams.getState().set(id, []);
       useSessions.getState().remove(id);
       useGitSyncStore.getState().forget(id);
     });

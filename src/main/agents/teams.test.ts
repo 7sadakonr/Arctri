@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { readSubagents, readTeams, TeamWatcher, type TeamMember } from './teams';
+import { readSubagentMetas, readSubagents, readTeams, TeamWatcher, type TeamMember } from './teams';
 
 const team = (root: string, name: string, cfg: unknown) => {
   mkdirSync(join(root, name), { recursive: true });
@@ -92,5 +92,60 @@ describe('subagent hooks', () => {
     tabs = [{ id: 't1', agentSessionId: 'L1' }];
     w.noteSubagent('t1', { phase: 'start', id: 'a2', type: 'Explore' });
     expect(seen).toHaveBeenLastCalledWith('t1', [{ id: 'a2', name: 'Explore', kind: 'Explore' }]); // a1 was forgotten with the tab
+  });
+});
+
+describe('agent team teammates', () => {
+  // the shape Claude Code wrote for the teammates of a real team (taskKind in_process_teammate, no `finished` ever)
+  const teammate = { agentType: 'rich-ui', isBuiltIn: false, description: 'Rich answer UI + ask form', name: 'rich-ui', spawnDepth: 0, requestShape: 'background', taskKind: 'in_process_teammate', teamName: 'session-ea4fae4d' };
+
+  it('are never listed from the subagents folder (their life is the team\'s), but are read as metas', () => {
+    const root = mkdtempSync(join(tmpdir(), 'arctri-tm-'));
+    const dir = join(root, 'abc', 'subagents');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'agent-arich-ui-46af.meta.json'), JSON.stringify(teammate));
+    writeFileSync(join(dir, 'agent-b1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Flow review' }));
+    expect(readSubagents(join(root, 'abc.jsonl'))).toEqual([{ id: 'b1', name: 'Flow review', kind: 'Explore' }]);
+    expect(readSubagentMetas(join(root, 'abc.jsonl')).find((m) => m.teammate)).toMatchObject({ id: 'arich-ui-46af', name: 'rich-ui', finished: false });
+  });
+
+  it('show while the team folder lists them, with the id of their transcript, and go with the team', () => {
+    let team = new Map<string, TeamMember[]>([['L1', [{ name: 'rich-ui', kind: 'rich-ui' }]]]);
+    const seen: Array<TeamMember[]> = [];
+    const metas = [{ id: 'arich-ui-46af', agentType: 'rich-ui', description: 'x', finished: false, teammate: true, name: 'rich-ui' }];
+    const w = new TeamWatcher({
+      tabs: () => [{ id: 't1', agentSessionId: 'L1', transcript: '/x/L1.jsonl' }], onChanged: (_i, m) => seen.push(m),
+      read: () => team, readSubagents: () => [], readMetas: () => metas
+    });
+    w.poll();
+    expect(seen.at(-1)).toEqual([{ id: 'arich-ui-46af', name: 'rich-ui', kind: 'rich-ui' }]);
+    team = new Map(); // Claude Code removed the team folder: the metas still say "not finished", and the row must go anyway
+    w.poll();
+    expect(seen.at(-1)).toEqual([]);
+  });
+
+  it('clear the rows of a tab whose agent ended (a shell tab that ran claude), so a later claude there starts clean', () => {
+    let tabs = [{ id: 't1', agentSessionId: 'L1' }];
+    const seen: Array<TeamMember[]> = [];
+    const w = new TeamWatcher({ tabs: () => tabs, onChanged: (_i, m) => seen.push(m), read: () => new Map([['L1', [{ name: 'a', kind: '' }]]]), readSubagents: () => [], readMetas: () => [] });
+    w.poll();
+    expect(seen.at(-1)).toEqual([{ name: 'a', kind: '' }]);
+    tabs = [];
+    w.poll();
+    expect(seen.at(-1)).toEqual([]);
+  });
+
+  it('drop a hook-started subagent whose meta file says finished, although its Stop never came', () => {
+    const seen: Array<TeamMember[]> = [];
+    let metas = [] as Array<{ id: string; agentType: string; description: string; finished: boolean; teammate: boolean }>;
+    const w = new TeamWatcher({
+      tabs: () => [{ id: 't1', agentSessionId: 'L1', transcript: '/x/L1.jsonl' }], onChanged: (_i, m) => seen.push(m),
+      read: () => new Map(), readSubagents: () => [], readMetas: () => metas
+    });
+    w.noteSubagent('t1', { phase: 'start', id: 'a1', type: 'Explore' });
+    expect(seen.at(-1)).toEqual([{ id: 'a1', name: 'Explore', kind: 'Explore' }]);
+    metas = [{ id: 'a1', agentType: 'Explore', description: 'x', finished: true, teammate: false }];
+    w.poll();
+    expect(seen.at(-1)).toEqual([]);
   });
 });

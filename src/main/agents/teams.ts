@@ -45,13 +45,27 @@ export function readTeams(root = join(homedir(), '.claude', 'teams')): Map<strin
   return out;
 }
 
-const subagentMeta = z.object({ agentType: z.string().optional(), description: z.string().optional(), finished: z.boolean().optional() }).passthrough();
+const subagentMeta = z.object({
+  agentType: z.string().optional(), description: z.string().optional(), finished: z.boolean().optional(),
+  name: z.string().optional(), taskKind: z.string().optional(), teamName: z.string().optional()
+}).passthrough();
+
+export interface SubagentMeta {
+  id: string;
+  agentType: string;
+  description: string;
+  finished: boolean;
+  /** An in-process teammate of an agent team: it is never marked finished, its life is the team's. */
+  teammate: boolean;
+  name?: string;
+}
 
 /**
- * The subagents a Claude Code session is running (the "← 2 agents" of its own panel): it keeps one `agent-*.meta.json` per subagent
- * in `<session transcript without .jsonl>/subagents/`, with `finished: true` once it is done. Only running ones are listed.
+ * What Claude Code records about the subagents of a session: one `agent-<id>.meta.json` per subagent in
+ * `<session transcript without .jsonl>/subagents/`. `finished: true` marks a subagent that is done; a teammate of an agent team
+ * (`taskKind: in_process_teammate`) never gets it.
  */
-export function readSubagents(transcriptFile: string): TeamMember[] {
+export function readSubagentMetas(transcriptFile: string): SubagentMeta[] {
   const dir = join(transcriptFile.replace(/\.jsonl$/, ''), 'subagents');
   let files: string[] = [];
   try {
@@ -59,19 +73,28 @@ export function readSubagents(transcriptFile: string): TeamMember[] {
   } catch {
     return [];
   }
-  const out: TeamMember[] = [];
+  const out: SubagentMeta[] = [];
   for (const f of files) {
     try {
       const id = /^agent-(.+)\.meta\.json$/.exec(f)?.[1];
       const m = subagentMeta.safeParse(JSON.parse(readFileSync(join(dir, f), 'utf8')));
-      if (!m.success || m.data.finished === true) continue;
-      const kind = (m.data.agentType ?? '').slice(0, 60);
-      out.push({ ...(id ? { id } : {}), name: (m.data.description || kind || 'agent').slice(0, 80), kind });
+      if (!id || !m.success) continue;
+      out.push({
+        id, agentType: (m.data.agentType ?? '').slice(0, 60), description: (m.data.description ?? '').slice(0, 80), finished: m.data.finished === true,
+        teammate: m.data.taskKind === 'in_process_teammate', ...(m.data.name ? { name: m.data.name.slice(0, 60) } : {})
+      });
     } catch {
       /* being written */
     }
   }
   return out;
+}
+
+/** The subagents a session is running (the "<- 2 agents" of its own panel): not finished, and not teammates (the team folder lists those). */
+export function readSubagents(transcriptFile: string): TeamMember[] {
+  return readSubagentMetas(transcriptFile)
+    .filter((m) => !m.finished && !m.teammate)
+    .map((m) => ({ id: m.id, name: (m.description || m.agentType || 'agent').slice(0, 80), kind: m.agentType }));
 }
 
 export interface TeamWatcherDeps {
@@ -80,6 +103,8 @@ export interface TeamWatcherDeps {
   onChanged: (sessionId: string, members: TeamMember[]) => void;
   read?: () => Map<string, TeamMember[]>;
   readSubagents?: (transcript: string) => TeamMember[];
+  /** Every meta file of a session, finished or not (to tell which started subagents are over, and to name teammates). */
+  readMetas?: (transcript: string) => SubagentMeta[];
   intervalMs?: number;
 }
 
@@ -121,23 +146,40 @@ export class TeamWatcher {
   }
 
   /** The folder of Claude Code lists some subagents that a hook has already ended (or one never seen): the hooks win. */
-  private subagentsOf(tabId: string, transcript: string | undefined): TeamMember[] {
+  private subagentsOf(tabId: string, transcript: string | undefined, metas: SubagentMeta[]): TeamMember[] {
     const stopped = this.stopped.get(tabId);
+    const over = new Set(metas.filter((m) => m.finished).map((m) => m.id)); // finished, even if its Stop was never seen
     const fromFolder = (transcript ? (this.deps.readSubagents ?? readSubagents)(transcript) : []).filter((m) => !(m.id && stopped?.has(m.id)));
     const seen = new Set(fromFolder.map((m) => m.id));
-    const fromHooks = [...(this.started.get(tabId) ?? [])].filter(([id]) => !seen.has(id)).map(([id, type]): TeamMember => ({ id, name: type || 'agent', kind: type }));
+    const fromHooks = [...(this.started.get(tabId) ?? [])]
+      .filter(([id]) => !seen.has(id) && !over.has(id))
+      .map(([id, type]): TeamMember => ({ id, name: type || 'agent', kind: type }));
     return [...fromFolder, ...fromHooks];
+  }
+
+  /** Teammates come from the team folder (gone with the team); the meta file of the same name gives each its id, for its transcript. */
+  private teammatesOf(team: TeamMember[], metas: SubagentMeta[]): TeamMember[] {
+    return team.map((m) => {
+      const meta = metas.find((x) => x.teammate && x.name === m.name);
+      return meta ? { ...m, id: meta.id } : m;
+    });
   }
 
   poll(): void {
     const tabs = this.deps.tabs();
     const live = new Set(tabs.map((t) => t.id));
-    for (const id of [...this.last.keys()]) if (!live.has(id)) this.last.delete(id);
+    // a tab that is gone (its agent ended, the tab closed): its rows go too, and what the hooks said about it is forgotten
+    for (const [id, key] of [...this.last]) {
+      if (live.has(id)) continue;
+      this.last.delete(id);
+      if (key !== '[]') this.deps.onChanged(id, []);
+    }
     for (const m of [this.started, this.stopped]) for (const id of [...m.keys()]) if (!live.has(id)) m.delete(id);
     if (tabs.length === 0) return;
     const teams = (this.deps.read ?? readTeams)();
     for (const t of tabs) {
-      const members = [...(teams.get(t.agentSessionId) ?? []), ...this.subagentsOf(t.id, t.transcript)];
+      const metas = t.transcript ? (this.deps.readMetas ?? readSubagentMetas)(t.transcript) : [];
+      const members = [...this.teammatesOf(teams.get(t.agentSessionId) ?? [], metas), ...this.subagentsOf(t.id, t.transcript, metas)];
       const key = JSON.stringify(members);
       if ((this.last.get(t.id) ?? '[]') === key) continue;
       this.last.set(t.id, key);
