@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentStatus } from '@shared/types/agent-status';
 import type { SessionInfo } from '@shared/types/session';
-import { agentRows, fiveState, spaceFive, spaceState, urgency, type AgentRow } from './priority';
+import { agentFolders, agentRows, fiveState, spaceFive, spaceState, urgency, type AgentRow } from './priority';
 
 const info = (id: string, over: Partial<SessionInfo> = {}) => ({ id, kind: 'agent', agentId: 'claude-code', state: 'running', ...over }) as SessionInfo;
 const st = (state: AgentStatus['state'], unread = false) => ({ state, unread }) as AgentStatus;
@@ -56,3 +56,21 @@ describe('agent priority', () => {
   });
 });
 
+
+describe('agents grouped by folder', () => {
+  const row = (sessionId: string, spaceId: string | undefined, rank: number, state: AgentStatus['state'] = 'working'): AgentRow =>
+    ({ sessionId, spaceId, n: 1, agent: 'claude', agentId: 'claude-code', since: 0, state, unread: false, rank });
+  const spaces = [
+    { id: 'p', repoRoot: { path: '/work/api' } }, { id: 'w', repoRoot: { path: '/work/api' } }, { id: 'q', repoRoot: { path: 'C:\\work\\web' } }
+  ];
+
+  it('puts a worktree in the group of its repository and orders groups by their most urgent agent', () => {
+    const g = agentFolders([row('1', 'q', 1, 'needs-approval'), row('2', 'p', 2), row('3', 'w', 3, 'finished')], spaces);
+    expect(g.map((x) => [x.label, x.rows.map((r) => r.sessionId), x.five])).toEqual([['web', ['1'], 'blocked'], ['api', ['2', '3'], 'working']]);
+  });
+
+  it('gives an agent without a workspace its own group', () => {
+    const g = agentFolders([row('1', undefined, 1), row('2', 'p', 2)], spaces);
+    expect(g.map((x) => x.label)).toEqual(['—', 'api']);
+  });
+});

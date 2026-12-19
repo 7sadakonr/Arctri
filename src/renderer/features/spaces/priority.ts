@@ -26,6 +26,8 @@ export interface AgentRow {
   since: number;
   state: AgentState | undefined;
   unread: boolean;
+  /** The one line the agent said about itself (OSC 7501 / agent_report_status), while it is current. */
+  message?: string;
   rank: number;
 }
 
@@ -52,7 +54,7 @@ export function agentRows(input: {
     if (info.state === 'exited' || info.state === 'failed') return;
     const st = input.status[id];
     const aid = agentIdOf(info);
-    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
+    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, ...(st?.message ? { message: st.message } : {}), rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
   });
   return rows.sort((a, b) => a.rank - b.rank);
 }
@@ -83,4 +85,31 @@ const FIVE_ORDER: FiveState[] = ['blocked', 'done', 'working', 'idle', 'unknown'
 export function spaceFive(rows: AgentRow[], spaceId: string): FiveState | undefined {
   const own = rows.filter((r) => r.spaceId === spaceId).map((r) => fiveState(r.state, r.unread));
   return FIVE_ORDER.find((s) => own.includes(s));
+}
+
+export interface FolderGroup {
+  /** The repository folder; a worktree belongs to the group of its repository. */
+  key: string;
+  label: string;
+  rows: AgentRow[];
+  /** The most urgent state among its agents. */
+  five: FiveState;
+}
+
+const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+/**
+ * The agents grouped by the folder they work in: a worktree joins the group of its repository. Rows keep their urgency order inside a
+ * group; groups come in the order of their most urgent agent. An agent in no workspace gets a group of its own.
+ */
+export function agentFolders(rows: AgentRow[], spaces: Array<{ id: string; repoRoot: { path: string } }>): FolderGroup[] {
+  const rootOf = new Map(spaces.map((s) => [s.id, s.repoRoot.path]));
+  const groups = new Map<string, AgentRow[]>();
+  for (const r of rows) {
+    const key = (r.spaceId && rootOf.get(r.spaceId)) || '';
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups.entries()]
+    .map(([key, list]) => ({ key, label: key ? baseName(key) : '—', rows: list, five: FIVE_ORDER.find((f) => list.some((r) => fiveState(r.state, r.unread) === f)) ?? 'unknown' }))
+    .sort((a, b) => a.rows[0]!.rank - b.rows[0]!.rank);
 }
