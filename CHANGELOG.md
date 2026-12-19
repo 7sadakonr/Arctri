@@ -2,8 +2,10 @@
 
 ## 0.7.0-beta
 
+- **Terminal.** Only one block is open at a time: opening a block folds the one that was open.
+- **Agents list.** The "<1m" age is gone; a working agent shows how long it has been working, counted live.
 - **Agents.** An agent can tell Arctri what it is doing: the `agent_report_status` tool (working, blocked, done, with a one-line message shown under its name) and the same report as an escape sequence (OSC 7501) for CLIs that cannot use MCP. A `notify` tool raises a desktop notification when you are not looking at its tab.
-- **Agents.** Claude Code agents started in Arctri find an `arctri` skill in their project's `.claude/skills` (ignored by git) that explains these tools.
+- **Agents.** An `arctri` command is on the PATH of every tab (`arctri status`, `notify`, `agents`, `spawn`, `wait`, `read`, `whoami`; `arctri --help`). `arctri skill setup` installs a one-line skill for Claude Code (in `~/.claude` and in the current project, ignored by git) that tells the agent to run `arctri __internal skill`, so the guide always matches the installed app.
 - **Agents.** The Agents list is grouped by folder, a worktree with its repository; folders can be collapsed. Teammates of a Claude Code agent team show under their lead.
 
 ## 0.6.2-beta

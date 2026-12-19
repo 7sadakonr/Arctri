@@ -7,8 +7,7 @@ import type { ProfileRegistry } from '../shell/registry';
 import { wslExePath, type WslManager } from '../wsl/wsl-manager';
 import { statusLaunch, hooksSupported } from './status/launch';
 import { mcpLaunch } from '../spaces/mcp/launch';
-import { arctriSkillFile, hookScript } from '../paths';
-import { installArctriSkill } from './skill-install';
+import { hookScript, pathWithArctriBin } from '../paths';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ADAPTERS, adapterById, isSafeValue, isUnsafeArgs, type AgentAdapter } from './adapters';
@@ -223,14 +222,7 @@ export class AgentManager {
 
     let plan: LaunchPlan;
     if (env.kind === 'local') {
-      // Claude Code reads skills of the project it runs in: leave Arctri's there (never in the person's own ~/.claude)
-      if (a.id === 'claude-code' && ctx.mcp) {
-        try {
-          installArctriSkill(localCwd(spec.cwd), arctriSkillFile());
-        } catch {
-          /* a missing skill is never a reason to fail the launch */
-        }
-      }
+      baseEnv['PATH'] = pathWithArctriBin(baseEnv['PATH']); // the `arctri` command
       // through a login shell, so `node` and the rest of the user's PATH are there (an app started from Finder has a minimal one)
       plan = {
         file: userShell(),

@@ -1,0 +1,112 @@
+#!/bin/sh
+# arctri: the command line of Arctri for what runs inside one of its tabs (an agent, or you).
+# It talks to the app over the local server of the tab (ARCTRI_MCP_URL, ARCTRI_MCP_TOKEN): nothing here needs a login.
+# `arctri --help` lists the commands; `arctri __internal skill` prints the guide an agent follows.
+
+here=$(cd "$(dirname "$0")" && pwd)
+STUB_MARK='Installed by "arctri skill setup"'
+
+usage() {
+  cat <<'USAGE'
+usage: arctri COMMAND [ARGS]
+
+  whoami                          this tab: session, workspace, folder, state of its agent
+  status STATE [MESSAGE]          say what you are doing: working, blocked, done or idle
+  notify TITLE [BODY]             desktop notification (not shown while that tab is in front)
+  agents                          the agents of this workspace and their state
+  read ID [LINES]                 what the tab of an agent shows now
+  spawn PROMPT [--agent NAME]     start an agent in a pane beside this one (claude-code, codex, antigravity)
+  wait ID [--until stopped|blocked|done] [--timeout MS]
+  send ID MESSAGE                 more work for an agent you started
+  close ID                        close the pane of an agent you started
+  skill setup|status|remove       the arctri skill for Claude Code (this project and ~/.claude)
+  __internal skill                print the guide for agents
+USAGE
+}
+
+die() { printf 'arctri: %s\n' "$1" >&2; exit 1; }
+
+# post TOOL [KEY=VALUE]...: one form field per argument; the answer is printed, a refusal goes to stderr
+post() {
+  tool=$1; shift
+  [ -n "$ARCTRI_MCP_URL" ] && [ -n "$ARCTRI_MCP_TOKEN" ] || die "this is not an Arctri tab (ARCTRI_MCP_URL is not set)"
+  command -v curl >/dev/null 2>&1 || die "curl is needed"
+  base=${ARCTRI_MCP_URL%/mcp}
+  out=$(mktemp "${TMPDIR:-/tmp}/arctri.XXXXXX") || die "no temporary file"
+  trap 'rm -f "$out"' EXIT
+  # every KEY=VALUE becomes --data-urlencode KEY=VALUE (the values never pass through the shell a second time)
+  for kv in "$@"; do set -- "$@" --data-urlencode "$kv"; shift; done
+  code=$(curl -sS -o "$out" -w '%{http_code}' -H "Authorization: Bearer $ARCTRI_MCP_TOKEN" -X POST "$base/cli/$tool" "$@") \
+    || die "cannot reach Arctri (is the app still running?)"
+  if [ "$code" = 200 ]; then
+    cat "$out"
+  else
+    cat "$out" >&2
+    [ -s "$out" ] || printf 'arctri: failed (%s)\n' "$code" >&2
+    exit 1
+  fi
+}
+
+skill_dirs() {
+  printf '%s\n' "$HOME/.claude/skills/arctri" "$PWD/.claude/skills/arctri"
+}
+
+skill_cmd() {
+  src="$here/../skills/arctri/SKILL.md"
+  case "$1" in
+    setup)
+      [ -f "$src" ] || die "the skill file is missing from this installation"
+      skill_dirs | while IFS= read -r d; do
+        if [ -f "$d/SKILL.md" ] && ! grep -q "$STUB_MARK" "$d/SKILL.md"; then
+          printf 'skipped %s (a skill of that name is already there and is not ours)\n' "$d"
+          continue
+        fi
+        mkdir -p "$d" && cp "$src" "$d/SKILL.md" && printf '*\n' > "$d/.gitignore" && printf 'installed %s\n' "$d"
+      done ;;
+    status)
+      skill_dirs | while IFS= read -r d; do
+        if [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md"; then printf 'installed  %s\n' "$d"; else printf 'missing    %s\n' "$d"; fi
+      done ;;
+    remove)
+      skill_dirs | while IFS= read -r d; do
+        if [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md"; then rm -rf "$d" && printf 'removed %s\n' "$d"; fi
+      done ;;
+    *) die "usage: arctri skill setup|status|remove" ;;
+  esac
+}
+
+# the words after the first ones, joined with spaces
+rest() { shift "$1"; printf '%s' "$*"; }
+
+cmd=$1
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  ''|-h|--help|help) usage ;;
+  whoami) post whoami ;;
+  status) [ -n "$1" ] || die "usage: arctri status working|blocked|done|idle [MESSAGE]"
+          s=$1; shift
+          if [ $# -gt 0 ]; then post agent_report_status "state=$s" "message=$*"; else post agent_report_status "state=$s"; fi ;;
+  notify) [ -n "$1" ] || die "usage: arctri notify TITLE [BODY]"
+          t=$1; shift
+          if [ $# -gt 0 ]; then post notify "title=$t" "body=$*"; else post notify "title=$t"; fi ;;
+  agents) post agent_list ;;
+  read)   [ -n "$1" ] || die "usage: arctri read ID [LINES]"
+          if [ -n "$2" ]; then post agent_read "id=$1" "lines=$2"; else post agent_read "id=$1"; fi ;;
+  spawn)  [ -n "$1" ] || die "usage: arctri spawn PROMPT [--agent NAME]"
+          prompt=$1; shift; agent=
+          while [ $# -gt 0 ]; do case "$1" in --agent) agent=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
+          if [ -n "$agent" ]; then post agent_spawn "prompt=$prompt" "agent=$agent"; else post agent_spawn "prompt=$prompt"; fi ;;
+  wait)   [ -n "$1" ] || die "usage: arctri wait ID [--until stopped|blocked|done] [--timeout MS]"
+          id=$1; shift; until=; timeout=
+          while [ $# -gt 0 ]; do case "$1" in --until) until=$2; shift 2 ;; --timeout) timeout=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
+          set -- "id=$id"
+          [ -n "$until" ] && set -- "$@" "until=$until"
+          [ -n "$timeout" ] && set -- "$@" "timeoutMs=$timeout"
+          post agent_wait "$@" ;;
+  send)   [ -n "$1" ] && [ -n "$2" ] || die "usage: arctri send ID MESSAGE"
+          id=$1; shift; post agent_send "id=$id" "message=$*" ;;
+  close)  [ -n "$1" ] || die "usage: arctri close ID"; post agent_close "id=$1" ;;
+  skill)  skill_cmd "$1" ;;
+  __internal) [ "$1" = skill ] || die "unknown command"; cat "$here/guide.md" ;;
+  *) printf 'arctri: unknown command %s\n\n' "$cmd" >&2; usage >&2; exit 2 ;;
+esac

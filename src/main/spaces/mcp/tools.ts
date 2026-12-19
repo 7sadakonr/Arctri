@@ -194,3 +194,38 @@ export async function callTool(deps: ToolDeps, caller: string, name: string, raw
   }
   throw new ToolError(`Unknown tool ${name}`);
 }
+
+/**
+ * Arguments arriving as text (the `arctri` command sends a form) become what the schema of the tool wants: the input description
+ * of the tool says which ones are numbers and booleans.
+ */
+export function coerceCliArgs(name: string, params: Record<string, string>): Record<string, unknown> {
+  const def = TOOL_DEFS.find((d) => d.name === name);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params)) {
+    const type = (def?.input as Record<string, string> | undefined)?.[k] ?? '';
+    out[k] = type.startsWith('number') ? Number(v) : type.startsWith('boolean') ? v === 'true' || v === '1' : v;
+  }
+  return out;
+}
+
+/** Runs a tool for the `arctri` command and answers in text: a string as it is, anything else as indented JSON. */
+export async function callToolText(deps: ToolDeps, caller: string, name: string, params: Record<string, string>): Promise<string> {
+  if (name === 'whoami') return JSON.stringify(whoami(deps, caller), null, 2);
+  const out = await callTool(deps, caller, name, coerceCliArgs(name, params));
+  return typeof out === 'string' ? out : JSON.stringify(out, null, 2);
+}
+
+/** Who is calling: the tab, its workspace and folder, and the state of its agent. */
+export function whoami(deps: ToolDeps, caller: string): Record<string, unknown> {
+  const space = deps.service.spaceOfSession(caller);
+  const cwd = space?.path ?? deps.cwdOf(caller)?.path;
+  return {
+    session: caller,
+    ...(space ? { workspace: space.name, ...(space.branch ? { branch: space.branch } : {}) } : {}),
+    ...(cwd ? { cwd } : {}),
+    state: deps.statusOf(caller) ?? 'unknown'
+  };
+}
+
+export const TOOL_NAMES: readonly string[] = TOOL_DEFS.map((d) => d.name);

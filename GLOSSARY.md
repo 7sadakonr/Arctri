@@ -17,3 +17,5 @@
 **Agent report**: What an agent says about itself: `working`, `blocked`, `done` or `idle`, with an optional one-line message. It comes as OSC 7501 (`ESC ] 7501 ; nonce=<tab key> ; state=… ; msg=… BEL`, honoured only with the tab's own key) or through the `agent_report_status` tool, and goes through the same rules as a hook event. `blocked` shows as needs approval, `done` as finished.
 
 **Agent team**: A Claude Code lead with teammates (its experimental agent teams). Arctri reads the team's folder in `~/.claude/teams` and lists the teammates under the lead's row in the Agents list; they have no tab of their own when they run inside the lead's terminal.
+
+**arctri command**: The `arctri` program in `resources/bin`, on the PATH of every tab on this computer (a shell script that calls the local server of the tab with the tab's token). It does what the MCP tools do (`status`, `notify`, `agents`, `spawn`, `wait`, `read`, `send`, `close`, `whoami`), for agents and CLIs without MCP, and `arctri skill setup|status|remove` installs the stub skill that tells an agent to run `arctri __internal skill`.

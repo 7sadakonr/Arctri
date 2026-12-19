@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 
 let override: string | undefined;
 
@@ -25,8 +25,14 @@ export const integrationDir = (): string => join(resourcesDir(), 'shell-integrat
 /** The script agent CLIs run to report their status. */
 export const hookScript = (): string => join(resourcesDir(), 'agent-hooks', 'arctri-hook.sh');
 
-/** The skill file that teaches an agent what Arctri offers. */
-export const arctriSkillFile = (): string => join(resourcesDir(), 'skills', 'arctri', 'SKILL.md');
+/** The folder with the `arctri` command that agents and people run inside a tab. */
+export const binDir = (): string => join(resourcesDir(), 'bin');
+
+/** `PATH` with Arctri's `bin` first, so `arctri` works in every tab on this computer. */
+export function pathWithArctriBin(path: string | undefined): string {
+  const bin = binDir();
+  return [bin, ...(path ?? '').split(delimiter).filter((p) => p && p !== bin)].join(delimiter);
+}
 
 /** Read-only PDF.js CMap, standard font and wasm folders (packaged under resources/pdfjs, or in node_modules during dev). */
 export function pdfAssetDir(kind: 'cmap' | 'font' | 'wasm'): string | undefined {
