@@ -166,6 +166,16 @@ export class AgentStatusService {
   private transcripts = new Map<SessionId, TranscriptModelWatch>();
   private agentTranscripts = new Map<SessionId, string>();
 
+  /**
+   * The transcript of a subagent or teammate of the agent in a tab, read from where Claude Code keeps it next to the transcript of the
+   * session (never from a path the page gave): `<session transcript without .jsonl>/subagents/agent-<id>.jsonl`.
+   */
+  subagentTranscriptFile(id: SessionId, agentId: string): string | null {
+    const path = this.agentTranscripts.get(id);
+    if (!path || !/^[A-Za-z0-9_-]{1,100}$/.test(agentId)) return null;
+    return this.deps.transcriptFile?.(id, `${path.replace(/\.jsonl$/, '')}/subagents/agent-${agentId}.jsonl`) ?? null;
+  }
+
   /** The transcript path the agent of a tab last named, as the agent sees it. */
   transcriptPathOf(id: SessionId): string | undefined {
     return this.agentTranscripts.get(id);

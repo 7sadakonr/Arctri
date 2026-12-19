@@ -112,6 +112,14 @@ describe('subagent hooks', () => {
     expect(subs).toEqual([['a', { phase: 'start', id: 'a1', type: 'Explore' }]]);
     expect(svc.list().find((x) => x.sessionId === 'a')).toBe(before);
   });
+  it('have their transcript read from beside the session transcript, and only for a plain id', () => {
+    const svc = new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-sub-')), windowFocused: () => true, onChanged: () => {}, transcriptFile: (_id, p) => p });
+    expect(svc.subagentTranscriptFile('a', 'a1')).toBeNull(); // the session has named no transcript yet
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', transcript_path: '/h/.claude/projects/p/S1.jsonl' })!, sessionId: 'a' });
+    expect(svc.subagentTranscriptFile('a', 'a1')).toBe('/h/.claude/projects/p/S1/subagents/agent-a1.jsonl');
+    expect(svc.subagentTranscriptFile('a', '../../etc/passwd')).toBeNull();
+    expect(svc.subagentTranscriptFile('a', '')).toBeNull();
+  });
   it('are in the settings Arctri hands to Claude Code', () => {
     const hooks = (JSON.parse(claudeSettings('/x/hook.sh')) as { hooks: Record<string, unknown> }).hooks;
     expect(Object.keys(hooks)).toEqual(expect.arrayContaining(['SubagentStart', 'SubagentStop']));

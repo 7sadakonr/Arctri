@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 
 export interface TeamMemberView {
+  /** The id of its transcript file, when Claude Code has named one. */
+  id?: string;
   name: string;
   kind: string;
 }

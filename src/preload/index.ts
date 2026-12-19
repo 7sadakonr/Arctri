@@ -6,6 +6,7 @@ import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } fro
 import type { CompletionResponse } from '@shared/types/completion';
 import type { AgentEntry } from '@shared/types/agent';
 import type { Attachment } from '@shared/types/attachment';
+import type { TranscriptView } from '@shared/types/transcript';
 import type { AgentStatus } from '@shared/types/agent-status';
 import type { NativeMenuItem } from '@shared/ipc/contract';
 import type { GitSyncResult, PreWorkCheck, RepoChanged, RepoSyncSnapshot } from '@shared/git/sync';
@@ -256,9 +257,14 @@ const api = {
     /** `null` status: the tab no longer has one. */
     onChanged: (cb: (v: { id: SessionId; status: AgentStatus | null }) => void): Unsub => subscribe('agentStatus:changed', cb),
     /** The teammates of a Claude Code agent team led from this tab (empty when the team ended). */
-    onTeam: (cb: (v: { sessionId: SessionId; members: Array<{ name: string; kind: string }> }) => void): Unsub => subscribe('agent:team', cb),
+    onTeam: (cb: (v: { sessionId: SessionId; members: Array<{ id?: string; name: string; kind: string }> }) => void): Unsub => subscribe('agent:team', cb),
     /** An agent asked for a notification with the `notify` tool. */
     onNotifyRequest: (cb: (v: { sessionId: SessionId; title: string; body: string }) => void): Unsub => subscribe('agent:notify', cb)
+  },
+  agentTranscript: {
+    /** What a subagent or teammate of the agent in a tab has done; `since` is the `mtime` of the last answer. null: no such transcript. */
+    read: (sessionId: SessionId, agentId: string, since?: number): Promise<TranscriptView | null> =>
+      ipcRenderer.invoke('agentTranscript:read', { sessionId, agentId, ...(since !== undefined ? { since } : {}) })
   },
   update: {
     getStatus: (): Promise<UpdateStatus> => ipcRenderer.invoke('update:getStatus'),

@@ -25,6 +25,7 @@ import { isSafeExternalOpen, MAX_PDF_BYTES } from '../files/io';
 import { pdfAssetDir } from '../paths';
 import type { WslManager } from '../wsl/wsl-manager';
 import { mark } from '../timing';
+import { readTranscriptFile } from '../agents/transcript-view';
 import { logger, logTail } from '../logger';
 import { PortHub } from './port-hub';
 
@@ -518,6 +519,10 @@ export function registerIpc(s: Services, hub: PortHub): void {
   });
 
   r.handle('agentStatus:list', () => s.agentStatus.list());
+  r.handle('agentTranscript:read', async ({ sessionId, agentId, since }) => {
+    const file = s.agentStatus.subagentTranscriptFile(sessionId, agentId);
+    return file ? readTranscriptFile(file, since) : null;
+  });
   r.handle('agentStatus:markRead', ({ sessionId }) => s.agentStatus.markRead(sessionId));
   r.handle('agentStatus:active', ({ sessionId }) => s.agentStatus.setActive(sessionId));
   r.handle('agentStatus:input', ({ sessionId, kind }) => s.agentStatus.userInput(sessionId, kind));

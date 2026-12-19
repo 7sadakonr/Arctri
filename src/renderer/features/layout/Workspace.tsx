@@ -3,6 +3,7 @@ import { cn } from '@/lib/cn';
 import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
 import { SessionView } from '../terminal/SessionView';
+import { TranscriptView } from '../viewer/TranscriptView';
 import { FileTabView } from '../viewer/FileTabView';
 import { useDrag, useDragCleanup } from './dnd';
 import { DragLayer } from './DragLayer';
@@ -49,6 +50,12 @@ function PaneGroup({ id }: { id: string }) {
           const front = group.active === k;
           if (tab.kind === 'session') return <SessionTab key={k} sessionId={tab.sessionId} active={front} focused={focused} />;
           if (!front) return null;
+          if (tab.kind === 'transcript')
+            return (
+              <div key={k} className="absolute inset-0">
+                <TranscriptView sessionId={tab.sessionId} agentId={tab.agentId} />
+              </div>
+            );
           return (
             <div key={k} className="absolute inset-0">
               <FileTab tabKey={k} />

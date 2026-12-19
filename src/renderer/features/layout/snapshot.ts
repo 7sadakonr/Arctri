@@ -2,7 +2,7 @@ import { isAliasName } from '@shared/agents/detect-command';
 import { AGENT_META } from '@shared/agents/meta';
 import type { EnvPath } from '@shared/types/env';
 import type { AgentId, SessionInfo } from '@shared/types/session';
-import { closeTab, fileKey, sessionKey, type Group, type LayoutState, type TabRef } from './model';
+import { closeTab, fileKey, sessionKey, withoutTranscripts, type Group, type LayoutState, type TabRef } from './model';
 
 /** What it takes to open a tab again: the terminal itself cannot be saved, only where it was and what it ran. */
 export interface PaneSnapshot {
@@ -37,7 +37,10 @@ export interface AgentLaunchInfo {
   options: { model?: string };
 }
 
-const pickLayout = (l: LayoutState): LayoutState => ({ root: l.root, groups: l.groups, tabs: l.tabs, focused: l.focused, zoomed: l.zoomed });
+const pickLayout = (layout: LayoutState): LayoutState => {
+  const l = withoutTranscripts(layout);
+  return { root: l.root, groups: l.groups, tabs: l.tabs, focused: l.focused, zoomed: l.zoomed };
+};
 
 /**
  * How a saved terminal comes back: as an agent resuming its last conversation, or as a shell (with a command to run in it).
@@ -121,7 +124,7 @@ export function remapLayout(saved: LayoutState, idMap: Record<string, string | u
       lost.push(t.key);
       continue;
     }
-    const key = t.kind === 'session' ? sessionKey(to) : fileKey(to, t.rel);
+    const key = t.kind === 'session' ? sessionKey(to) : t.kind === 'file' ? fileKey(to, t.rel) : t.key;
     rename.set(t.key, key);
     tabs[key] = { ...t, key, sessionId: to };
   }

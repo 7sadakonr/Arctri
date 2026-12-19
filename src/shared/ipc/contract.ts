@@ -132,6 +132,7 @@ export const requestSchemas = {
   'agents:codexNotifications': z.object({ sessionId: id, action: z.enum(['status', 'enable']) }),
   'agents:antigravityHooks': z.object({ env: envRef, action: z.enum(['status', 'enable', 'disable']) }),
   'agentStatus:list': z.undefined().or(z.null()),
+  'agentTranscript:read': z.object({ sessionId: id, agentId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), since: z.number().optional() }),
   'agentStatus:signal': z.object({ sessionId: id }),
   'agentStatus:active': z.object({ sessionId: id.nullable() }),
   'agentStatus:input': z.object({ sessionId: id, kind: z.enum(['submit', 'interrupt']) }),

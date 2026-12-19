@@ -7,6 +7,7 @@ import { useT } from '@/lib/i18n';
 import { kbd } from '@/lib/platform';
 import { useAgentStatus } from '@/stores/agent-status';
 import { useAgentTeams } from '@/stores/agent-teams';
+import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
 import { spaceColors, spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
 import { useUi } from '@/stores/ui';
@@ -225,12 +226,12 @@ export function SpacesRail() {
                 </button>
                 {(teams[r.sessionId] ?? []).map((m) => (
                   <button
-                    key={`${r.sessionId}:${m.name}`}
+                    key={`${r.sessionId}:${m.id ?? m.name}`}
                     type="button"
                     role="listitem"
                     data-testid="agent-teammate"
                     title={m.kind ? `${m.name} · ${m.kind}` : m.name}
-                    onClick={() => useSessions.getState().setActive(r.sessionId)}
+                    onClick={() => (m.id ? useLayout.getState().openTranscript({ sessionId: r.sessionId, agentId: m.id, title: m.name }) : useSessions.getState().setActive(r.sessionId))}
                     className="flex w-full items-center gap-2 rounded-lg py-1 pl-9 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover"
                   >
                     <span className="min-w-0 flex-1 truncate">{m.name}</span>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionInfo } from '@shared/types/session';
-import { activeSessionOf, dropOnEdge, emptyLayout, fileKey, insertTab, openFile, sessionKey, type LayoutState, type TabRef } from './model';
+import { activeSessionOf, dropOnEdge, emptyLayout, fileKey, insertTab, openFile, openTranscript, sessionKey, transcriptKey, type LayoutState, type TabRef } from './model';
 import { groupIds } from './tree';
 import { buildSnapshot, parseSnapshot, remapLayout, restorePlan } from './snapshot';
 
@@ -100,5 +100,22 @@ describe('workspace snapshot', () => {
     expect(restorePlan(savedPane({ runningAgent: running('claude') }))).toEqual({ kind: 'agent' });
     expect(restorePlan(savedPane({ kind: 'agent', agentId: 'claude-code' }))).toEqual({ kind: 'agent' });
     expect(restorePlan(savedPane({}))).toEqual({ kind: 'shell' });
+  });
+});
+
+describe('transcript tabs', () => {
+  it('open beside the lead terminal, are reused for the same agent, and are not saved with the workspace', () => {
+    let s = insertTab(emptyLayout(), tab('a'));
+    s = openTranscript(s, { sessionId: 'a', agentId: 'x1', title: 'Explore' });
+    const key = transcriptKey('a', 'x1');
+    expect(s.tabs[key]).toMatchObject({ kind: 'transcript', agentId: 'x1', title: 'Explore' });
+    expect(groupIds(s.root)).toHaveLength(2);
+    const again = openTranscript(s, { sessionId: 'a', agentId: 'x1', title: 'Explore' });
+    expect(Object.keys(again.tabs)).toHaveLength(2);
+    const other = openTranscript(s, { sessionId: 'a', agentId: 'x2', title: 'Plan' }); // a second agent goes into the same group
+    expect(groupIds(other.root)).toHaveLength(2);
+    expect(Object.keys(other.tabs)).toHaveLength(3);
+    const snap = buildSnapshot(other, [info('a')], { now: 1 });
+    expect(Object.keys(snap.layout.tabs)).toEqual([sessionKey('a')]);
   });
 });
