@@ -113,3 +113,12 @@ export function agentFolders(rows: AgentRow[], spaces: Array<{ id: string; repoR
     .map(([key, list]) => ({ key, label: key ? baseName(key) : '—', rows: list, five: FIVE_ORDER.find((f) => list.some((r) => fiveState(r.state, r.unread) === f)) ?? 'unknown' }))
     .sort((a, b) => a.rows[0]!.rank - b.rows[0]!.rank);
 }
+
+/** How long an agent has been working, as it is read at a glance: `0:07`, `1:32`, `1:02:05`. */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = String(total % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}

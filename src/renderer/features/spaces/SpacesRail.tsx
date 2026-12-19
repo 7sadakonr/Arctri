@@ -15,7 +15,7 @@ import { useRecentFolders } from './useRecentFolders';
 import { AgentLogo } from '../agents/AgentLogo';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { closeSpaceOnly, discardSpace, duplicateSpace, mergeSpace, newSpace, openRecent, toggleRail, newWorktreeFrom, openWorktreeOf, railTree, selectSpace } from './actions';
-import { agentFolders, agentRows, fiveState, spaceFive, type FiveState } from './priority';
+import { agentFolders, agentRows, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
 
 /** The five states of an agent: filled while something waits for the user, a ring otherwise. */
 const ring = (five: FiveState | undefined): string => {
@@ -47,12 +47,6 @@ function Avatar({ name, active, color }: { name: string; active: boolean; color:
   );
 }
 
-/** "<1m", "5m", "3h", "2d": short, for a list that is scanned. */
-function ago(ms: number, now: number): string {
-  const s = Math.max(0, (now - ms) / 1000);
-  return s < 60 ? '<1m' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
-}
-
 /** The column at the left: the workspaces, one per folder, and below them the agents that are running. */
 export function SpacesRail() {
   const t = useT();
@@ -70,12 +64,16 @@ export function SpacesRail() {
   const setRenaming = useSpaces((s) => s.setRenaming);
   const [recent, setRecent] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
 
   const rows = useMemo(() => agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), [order, infos, status, sessionSpace]);
+  // the clock of a working agent ticks every second, and only while one works
+  const anyWorking = rows.some((r) => fiveState(r.state, r.unread) === 'working');
+  useEffect(() => {
+    if (!anyWorking) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [anyWorking]);
   const names = useSpaceNames();
   const colors = useMemo(() => spaceColors(spaces), [spaces]);
   const recentList = useRecentFolders(5);
@@ -232,7 +230,7 @@ export function SpacesRail() {
                     </span>
                     {r.message && <span data-testid="agent-message" className="block truncate text-[12px] text-fg-muted">{r.message}</span>}
                   </span>
-                  <span className="shrink-0 text-[12px] text-fg-muted">{ago(r.since, now)}</span>
+                  {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.since)}</span>}
                   <Dot five={five} />
                 </button>
                 {(teams[r.sessionId] ?? []).map((m) => (

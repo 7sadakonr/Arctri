@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentStatus } from '@shared/types/agent-status';
 import type { SessionInfo } from '@shared/types/session';
-import { agentFolders, agentRows, fiveState, spaceFive, spaceState, urgency, type AgentRow } from './priority';
+import { agentFolders, formatElapsed, agentRows, fiveState, spaceFive, spaceState, urgency, type AgentRow } from './priority';
 
 const info = (id: string, over: Partial<SessionInfo> = {}) => ({ id, kind: 'agent', agentId: 'claude-code', state: 'running', ...over }) as SessionInfo;
 const st = (state: AgentStatus['state'], unread = false) => ({ state, unread }) as AgentStatus;
@@ -72,5 +72,15 @@ describe('agents grouped by folder', () => {
   it('gives an agent without a workspace its own group', () => {
     const g = agentFolders([row('1', undefined, 1), row('2', 'p', 2)], spaces);
     expect(g.map((x) => x.label)).toEqual(['—', 'api']);
+  });
+});
+
+describe('formatElapsed', () => {
+  it('counts minutes and seconds, and hours past the first', () => {
+    expect(formatElapsed(0)).toBe('0:00');
+    expect(formatElapsed(7_400)).toBe('0:07');
+    expect(formatElapsed(92_000)).toBe('1:32');
+    expect(formatElapsed(3_725_000)).toBe('1:02:05');
+    expect(formatElapsed(-5)).toBe('0:00');
   });
 });
