@@ -217,6 +217,12 @@ async function start(): Promise<void> {
 
   const gitSyncRef: { current?: GitSyncService } = {};
   const spacesRef: { service?: SpaceService; mcp?: SpaceMcpServer } = {};
+  /** Where a transcript an agent named can be read from here (a path as the agent sees it); null when it cannot be reached. */
+  const transcriptFileOf = (id: string, p: string): string | null => {
+    const env = sessions.get(id)?.env;
+    if (!env) return null;
+    return env.kind === 'wsl' ? `\\\\wsl.localhost\\${env.distro}${p.replace(/\//g, '\\')}` : env.kind === 'local' ? p : null;
+  };
   const agentStatus = new AgentStatusService({
     root: join(app.getPath('userData'), 'agent-events'),
     log: (message, extra) => logger.info(message, extra),
@@ -227,11 +233,7 @@ async function start(): Promise<void> {
     windowFocused: () => !!win && !win.isDestroyed() && win.isFocused(),
     onActivity: (id, activity) => sessions.setActivity(id, activity),
     onTopic: (id, topic) => sessions.setTopic(id, topic),
-    transcriptFile: (id, p) => {
-      const env = sessions.get(id)?.env;
-      if (!env) return null;
-      return env.kind === 'wsl' ? `\\\\wsl.localhost\\${env.distro}${p.replace(/\//g, '\\')}` : env.kind === 'local' ? p : null;
-    },
+    transcriptFile: (id, p) => transcriptFileOf(id, p),
     onChanged: (status, id) => {
       if (win && !win.isDestroyed()) win.webContents.send('agentStatus:changed', { id, status });
       spacesRef.service?.onStatus(id);
@@ -381,7 +383,12 @@ async function start(): Promise<void> {
   });
   // the teammates of Claude Code agent teams, shown under their lead
   const teamWatcher = new TeamWatcher({
-    tabs: () => agentStatus.list().flatMap((a) => (a.agentSessionId && a.agentId === 'claude-code' && a.state !== 'exited' ? [{ id: a.sessionId, agentSessionId: a.agentSessionId }] : [])),
+    tabs: () => agentStatus.list().flatMap((a) => {
+      if (!a.agentSessionId || a.agentId !== 'claude-code' || a.state === 'exited') return [];
+      const agentPath = agentStatus.transcriptPathOf(a.sessionId);
+      const transcript = agentPath ? transcriptFileOf(a.sessionId, agentPath) : null;
+      return [{ id: a.sessionId, agentSessionId: a.agentSessionId, ...(transcript ? { transcript } : {}) }];
+    }),
     onChanged: (sessionId, members) => send('agent:team', { sessionId, members })
   });
   teamWatcher.start();

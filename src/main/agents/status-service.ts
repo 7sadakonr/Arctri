@@ -139,7 +139,10 @@ export class AgentStatusService {
       this.lastSentAt.set(ev.sessionId, meta.sentAt);
     }
     if (ev.source !== 'pty') this.cancelStartTimer(ev.sessionId);
-    if (transcriptPath) this.followTranscript(ev.sessionId, transcriptPath);
+    if (transcriptPath) {
+      this.agentTranscripts.set(ev.sessionId, transcriptPath);
+      this.followTranscript(ev.sessionId, transcriptPath);
+    }
     if (topic !== undefined) this.deps.onTopic?.(ev.sessionId, topic);
     if (ev.state === 'exited') this.stopTranscript(ev.sessionId);
     const next = reduceStatus(this.status.get(ev.sessionId), ev, this.watching(ev.sessionId));
@@ -155,6 +158,12 @@ export class AgentStatusService {
   }
 
   private transcripts = new Map<SessionId, TranscriptModelWatch>();
+  private agentTranscripts = new Map<SessionId, string>();
+
+  /** The transcript path the agent of a tab last named, as the agent sees it. */
+  transcriptPathOf(id: SessionId): string | undefined {
+    return this.agentTranscripts.get(id);
+  }
 
   /** `/model` writes to the transcript at once; following it keeps the model of the agent bar current between hook events. */
   private followTranscript(id: SessionId, agentPath: string): void {

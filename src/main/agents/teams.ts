@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 
 export interface TeamMember {
+  /** A teammate's name, or what a subagent was asked to do. */
   name: string;
   /** What the member is for (`general-purpose`, `researcher`, ...), as Claude Code names it. */
   kind: string;
@@ -42,11 +43,40 @@ export function readTeams(root = join(homedir(), '.claude', 'teams')): Map<strin
   return out;
 }
 
+const subagentMeta = z.object({ agentType: z.string().optional(), description: z.string().optional(), finished: z.boolean().optional() }).passthrough();
+
+/**
+ * The subagents a Claude Code session is running (the "← 2 agents" of its own panel): it keeps one `agent-*.meta.json` per subagent
+ * in `<session transcript without .jsonl>/subagents/`, with `finished: true` once it is done. Only running ones are listed.
+ */
+export function readSubagents(transcriptFile: string): TeamMember[] {
+  const dir = join(transcriptFile.replace(/\.jsonl$/, ''), 'subagents');
+  let files: string[] = [];
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith('.meta.json')).sort();
+  } catch {
+    return [];
+  }
+  const out: TeamMember[] = [];
+  for (const f of files) {
+    try {
+      const m = subagentMeta.safeParse(JSON.parse(readFileSync(join(dir, f), 'utf8')));
+      if (!m.success || m.data.finished === true) continue;
+      const kind = (m.data.agentType ?? '').slice(0, 60);
+      out.push({ name: (m.data.description || kind || 'agent').slice(0, 80), kind });
+    } catch {
+      /* being written */
+    }
+  }
+  return out;
+}
+
 export interface TeamWatcherDeps {
   /** The agent tabs that have reported the id of their Claude Code session. */
-  tabs: () => Array<{ id: string; agentSessionId: string }>;
+  tabs: () => Array<{ id: string; agentSessionId: string; /** The session's transcript file, where its subagents are recorded. */ transcript?: string }>;
   onChanged: (sessionId: string, members: TeamMember[]) => void;
   read?: () => Map<string, TeamMember[]>;
+  readSubagents?: (transcript: string) => TeamMember[];
   intervalMs?: number;
 }
 
@@ -75,7 +105,7 @@ export class TeamWatcher {
     if (tabs.length === 0) return;
     const teams = (this.deps.read ?? readTeams)();
     for (const t of tabs) {
-      const members = teams.get(t.agentSessionId) ?? [];
+      const members = [...(teams.get(t.agentSessionId) ?? []), ...(t.transcript ? (this.deps.readSubagents ?? readSubagents)(t.transcript) : [])];
       const key = JSON.stringify(members);
       if ((this.last.get(t.id) ?? '[]') === key) continue;
       this.last.set(t.id, key);
