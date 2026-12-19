@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Clock, Copy, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
+import { Clock, Copy, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
@@ -15,7 +15,7 @@ import { useRecentFolders } from './useRecentFolders';
 import { AgentLogo } from '../agents/AgentLogo';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { closeSpaceOnly, discardSpace, duplicateSpace, mergeSpace, newSpace, openRecent, toggleRail, newWorktreeFrom, openWorktreeOf, railTree, selectSpace } from './actions';
-import { agentFolders, agentRows, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
+import { agentRows, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
 
 /** The five states of an agent: filled while something waits for the user, a ring otherwise. */
 const ring = (five: FiveState | undefined): string => {
@@ -29,6 +29,8 @@ const ring = (five: FiveState | undefined): string => {
 };
 
 const Dot = ({ five }: { five: FiveState | undefined }) => <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px]', ring(five))} />;
+
+const GROUPS: FiveState[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
 
 /**
  * A small square with the first letter of the name, in the workspace's own colour: solid for the one in front, a faint wash for
@@ -82,12 +84,11 @@ export function SpacesRail() {
 
   const save = (patch: { spacesRailWidth?: number }) => void api.prefs.set(patch).then((p) => useUi.getState().setPrefs(p), () => undefined);
   const w = dragWidth ?? width;
-  // by folder (a worktree with its repository), the most urgent folder first; the clock button lists them by recency instead
+  // grouped by state, as the person scans them: blocked, done, working, idle; the clock button lists them by recency instead
+  const byFive = (f: FiveState) => rows.filter((r) => fiveState(r.state, r.unread) === f);
   const groups = recent
-    ? [{ key: '', label: '', five: undefined as FiveState | undefined, rows: [...rows].sort((a, b) => b.since - a.since) }]
-    : agentFolders(rows, spaces);
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const toggle = (key: string) => setCollapsed((c) => { const n = new Set(c); if (!n.delete(key)) n.add(key); return n; });
+    ? [{ five: undefined as FiveState | undefined, rows: [...rows].sort((a, b) => b.since - a.since) }]
+    : GROUPS.map((f) => ({ five: f as FiveState | undefined, rows: byFive(f) })).filter((g) => g.rows.length > 0);
 
   return (
     <aside data-testid="spaces-rail" style={{ width: w }} className="relative flex shrink-0 flex-col border-r border-border bg-bg text-[13px]">
@@ -192,25 +193,14 @@ export function SpacesRail() {
       </div>
       <div className="max-h-[45%] min-h-[48px] shrink-0 overflow-y-auto px-2 pb-2" role="list">
         {rows.length === 0 && <p className="px-2 py-1 text-[12px] text-fg-muted">{t('spaces.noAgents')}</p>}
-        {groups.map((g) => {
-          const shut = !!g.five && collapsed.has(g.key);
-          return (
-          <div key={g.key || 'recent'} className="mb-1" data-testid={g.five ? 'agent-folder' : undefined}>
+        {groups.map((g) => (
+          <div key={g.five ?? 'recent'} className="mb-1">
             {g.five && (
-              <button
-                type="button"
-                aria-expanded={!shut}
-                title={g.key || undefined}
-                onClick={() => toggle(g.key)}
-                className="flex w-full items-center gap-1.5 rounded px-2 pb-1 pt-2 text-left text-[13px] text-fg-muted outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-accent"
-              >
-                {shut ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                <span className="min-w-0 flex-1 truncate">{g.label}</span>
-                {shut && <Dot five={g.five} />}
-                <span className="shrink-0">{g.rows.length}</span>
-              </button>
+              <div className="px-2 pb-1 pt-2 text-[13px] text-fg-muted">
+                {t(`spaces.five.${g.five}` as 'spaces.five.idle')} <span className="ml-1">{g.rows.length}</span>
+              </div>
             )}
-            {!shut && g.rows.map((r) => {
+            {g.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
               return (
                 <Fragment key={r.sessionId}>
@@ -251,8 +241,7 @@ export function SpacesRail() {
               );
             })}
           </div>
-          );
-        })}
+        ))}
       </div>
       <button
         type="button"

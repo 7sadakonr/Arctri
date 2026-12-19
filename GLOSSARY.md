@@ -8,7 +8,7 @@
 
 **Agent-made workspace**: A worktree workspace an agent opened. It branches from the opener's branch and is managed only by the agent that opened it. They share a ceiling per repository (default 8) with agent tabs opened with `isolate: false`.
 
-**Agents list**: The lower part of the left column: every running agent in every workspace, grouped by the folder it works in (a worktree with its repository), the most urgent folder first and, inside a folder, the most urgent agent first (needs approval, waiting, finished and unread, working, ready). A folder can be collapsed; it then shows the dot of its worst state.
+**Agents list**: The lower part of the left column: every running agent in every workspace, grouped by state (blocked, done, working, idle, unknown); the clock button lists them by recency instead. A working agent shows how long it has been working; an agent's own one-line message and its teammates or subagents show under its row.
 
 **Pane layout** (code: `Workspace.tsx`): how tabs and panes are arranged inside a workspace. Not a workspace itself.
 

@@ -87,33 +87,6 @@ export function spaceFive(rows: AgentRow[], spaceId: string): FiveState | undefi
   return FIVE_ORDER.find((s) => own.includes(s));
 }
 
-export interface FolderGroup {
-  /** The repository folder; a worktree belongs to the group of its repository. */
-  key: string;
-  label: string;
-  rows: AgentRow[];
-  /** The most urgent state among its agents. */
-  five: FiveState;
-}
-
-const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-
-/**
- * The agents grouped by the folder they work in: a worktree joins the group of its repository. Rows keep their urgency order inside a
- * group; groups come in the order of their most urgent agent. An agent in no workspace gets a group of its own.
- */
-export function agentFolders(rows: AgentRow[], spaces: Array<{ id: string; repoRoot: { path: string } }>): FolderGroup[] {
-  const rootOf = new Map(spaces.map((s) => [s.id, s.repoRoot.path]));
-  const groups = new Map<string, AgentRow[]>();
-  for (const r of rows) {
-    const key = (r.spaceId && rootOf.get(r.spaceId)) || '';
-    groups.set(key, [...(groups.get(key) ?? []), r]);
-  }
-  return [...groups.entries()]
-    .map(([key, list]) => ({ key, label: key ? baseName(key) : '—', rows: list, five: FIVE_ORDER.find((f) => list.some((r) => fiveState(r.state, r.unread) === f)) ?? 'unknown' }))
-    .sort((a, b) => a.rows[0]!.rank - b.rows[0]!.rank);
-}
-
 /** How long an agent has been working, as it is read at a glance: `0:07`, `1:32`, `1:02:05`. */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
