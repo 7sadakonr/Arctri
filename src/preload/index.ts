@@ -118,6 +118,9 @@ const api = {
     detect: (refresh = false): Promise<AgentEntry[]> => ipcRenderer.invoke('agents:detect', { refresh }),
     codexNotifications: (sessionId: SessionId, action: 'status' | 'enable'): Promise<{ enabled: boolean; available: boolean; changed?: boolean }> =>
       ipcRenderer.invoke('agents:codexNotifications', { sessionId, action }),
+    /** The Arctri plugin (/arctri:... commands) in Claude Code: its state, and installing or removing it. */
+    claudePlugin: (action: 'status' | 'enable' | 'disable'): Promise<{ installed: boolean; outdated: boolean; available: boolean; changed?: boolean }> =>
+      ipcRenderer.invoke('agents:claudePlugin', { action }),
     antigravityHooks: (
       env: EnvironmentRef,
       action: 'status' | 'enable' | 'disable'

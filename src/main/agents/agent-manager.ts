@@ -42,7 +42,9 @@ export class AgentManager {
     private readonly registry: ProfileRegistry,
     private readonly overrides: () => Record<string, string>,
     private readonly keepMainScreen: () => boolean = () => false,
-    private readonly antigravityHooksInstalled: (env: EnvironmentRef) => Promise<boolean> = async () => false
+    private readonly antigravityHooksInstalled: (env: EnvironmentRef) => Promise<boolean> = async () => false,
+    /** The Arctri plugin is already in Claude Code (or the person turned it off): `claude` gets no `--plugin-dir`. */
+    private readonly pluginInstalled: () => boolean = () => false
   ) {}
 
   /** Key used in Settings > agent paths: `<adapter>:windows` or `<adapter>:wsl:<distro>`. */
@@ -217,7 +219,7 @@ export class AgentManager {
     const statusOwnsSettings = a.id === 'antigravity' && statusArgs.length > 0;
     const screenArgs = this.keepMainScreen() && !hasSettingsFlag && !statusOwnsSettings ? (a.normalBufferArgs?.(d.capabilities) ?? []) : [];
     // the /arctri:... commands: a plugin loaded for this run only, nothing written to the person's Claude folders (they need `arctri`: local only)
-    const pluginArgs = a.id === 'claude-code' && env.kind === 'local' ? [`--plugin-dir=${pluginDir()}`] : [];
+    const pluginArgs = a.id === 'claude-code' && env.kind === 'local' && !this.pluginInstalled() ? [`--plugin-dir=${pluginDir()}`] : [];
     const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs, ...pluginArgs];
     const summary = a.buildArgs(d.capabilities, o).join(' ');
     const unsafe = isUnsafeArgs(o.extraArgs);

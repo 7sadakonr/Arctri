@@ -36,7 +36,8 @@ import type { EnvironmentRef } from '@shared/types/env';
 import { CompletionEngine } from './completion/engine';
 import { EnvironmentQueryService } from './env-query/service';
 import { installAppMenu } from './app-menu';
-import { hookScript, pluginDir, setResourcesDir } from './paths';
+import { hookScript, pluginDir, pluginMarketplaceDir, setResourcesDir } from './paths';
+import { ClaudePluginService } from './agents/claude-plugin-service';
 import { logger } from './logger';
 import { createUpdateService } from './update/create';
 import { runUpdateSmoke } from './update/smoke';
@@ -210,7 +211,7 @@ async function start(): Promise<void> {
     const text = await envQuery.readAntigravityHooks(env);
     return text !== undefined && antigravityHooksStatus(text, script).enabled;
   };
-  const agents = new AgentManager(wsl, registry, () => prefs.get().agentPaths, () => prefs.get().agentNormalBuffer, antigravityHooksInstalled);
+  const agents = new AgentManager(wsl, registry, () => prefs.get().agentPaths, () => prefs.get().agentNormalBuffer, antigravityHooksInstalled, () => !claudePlugin.loadWithTab());
   const fileWatcher = new FileWatcher((id, dirs) => {
     if (win && !win.isDestroyed()) win.webContents.send('fs:changed', { id, dirs });
   });
@@ -243,6 +244,12 @@ async function start(): Promise<void> {
     }
   });
 
+  const claudePlugin = new ClaudePluginService({
+    marketplaceDir: pluginMarketplaceDir, version: app.getVersion(),
+    claudeOverride: () => prefs.get().agentPaths[AgentManager.overrideKey('claude-code', { kind: 'local' })],
+    prefs, log: (m, extra) => logger.info(m, extra)
+  });
+
   const warmed = new Set<string>();
   const attachedAt = new Map<string, string>();
   const sessions = new SessionManager({
@@ -264,7 +271,7 @@ async function start(): Promise<void> {
       const env = await buildShellStatusEnv({
         env: c.env, shell: c.shell, nonce: c.nonce, eventsDir, settingsPath: agentStatus.settingsPath(c.id),
         agySettingsPath: agentStatus.agySettingsPath(c.id), keepMainScreen: prefs.get().agentNormalBuffer,
-        script: hookScript(), pluginDir: pluginDir(), toPosix: (d, p) => wsl.toPosix(d, p),
+        script: hookScript(), ...(claudePlugin.loadWithTab() ? { pluginDir: pluginDir() } : {}), toPosix: (d, p) => wsl.toPosix(d, p),
         ...(spacesRef.mcp?.port ? { mcp: { url: spacesRef.mcp.url, token: spacesRef.mcp.issue(c.id), file: join(dirname(agentStatus.settingsPath(c.id)), `mcp-${c.id}.json`) } } : {})
       });
       if (env) agentStatus.expectHooks(c.id);
@@ -466,7 +473,7 @@ async function start(): Promise<void> {
 
   registerIpc(
     {
-      sessions, registry, prefs, history, completion, envQuery, fileWatcher, gitSync, wsl, agentStatus, update, spaces, screens, spaceSettings: spaceStore,
+      sessions, registry, prefs, history, completion, envQuery, fileWatcher, gitSync, wsl, agentStatus, claudePlugin, update, spaces, screens, spaceSettings: spaceStore,
       agents: { detect: (refresh) => agents.detect(refresh) },
       savedSessions: () => startupSaved,
       workspaces,
@@ -514,6 +521,8 @@ async function start(): Promise<void> {
       busyIds: () => (daemon ? [] : sessions.busyIds())
     });
     win.on('closed', () => (win = undefined));
+    // the plugin of the /arctri:... commands goes into Claude Code (once per version, never in the way of the window)
+    win.webContents.once('did-finish-load', () => setTimeout(() => void claudePlugin.auto().catch((e) => logger.warn('claude plugin auto failed', e)), 5000));
     // a reloaded window starts with no rows: say the teams again
     win.webContents.on('did-finish-load', () => teamRef.watcher?.resend());
     win.on('focus', () => gitSync.setFocused(true));

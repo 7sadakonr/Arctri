@@ -1,5 +1,8 @@
 {
   "name": "arctri",
   "description": "Commands for agents that run inside Arctri: hand work to another agent, in a git worktree or beside you, and merge it back.",
-  "author": { "name": "Arctri" }
+  "author": {
+    "name": "Arctri"
+  },
+  "version": "0.7.0-beta"
 }

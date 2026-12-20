@@ -38,12 +38,14 @@ export function SettingsDialog() {
   const agents = useUi((s) => s.agents);
   const update = useUpdate((s) => s.status);
   const [agentPaths, setAgentPaths] = useState<Record<string, string>>(prefs.agentPaths);
+  const [plugin, setPlugin] = useState<{ installed: boolean; outdated: boolean; available: boolean } | undefined>();
   const [agyHooks, setAgyHooks] = useState<Record<string, { enabled: boolean; outdated: boolean; available: boolean }>>({});
 
   useEffect(() => {
     if (!open) return;
     setAgentPaths(useUi.getState().prefs.agentPaths);
     const agyEnvs = useUi.getState().agents.find((a) => a.adapterId === 'antigravity')?.environments.filter((e) => !e.stopped && e.env.kind !== 'windows') ?? [];
+    void api.agents.claudePlugin('status').then(setPlugin, () => undefined);
     for (const e of agyEnvs) {
       const k = envSettingKey(e.env);
       void api.agents.antigravityHooks(e.env, 'status').then((r) => setAgyHooks((m) => ({ ...m, [k]: r })), () => undefined);
@@ -263,6 +265,31 @@ export function SettingsDialog() {
               </Row>
             );
           })}
+
+        {plugin?.available && (
+          <Row label={t('settings.claudePlugin')} hint={t('settings.claudePluginHint')}>
+            <div className="flex items-center gap-3">
+              <span data-testid="claude-plugin-state" className="text-[12px] text-fg-muted">
+                {plugin.installed ? (plugin.outdated ? t('settings.claudePluginOutdated') : t('settings.claudePluginInstalled')) : t('settings.claudePluginMissing')}
+              </span>
+              <Switch
+                checked={prefs.claudePluginAuto}
+                onCheckedChange={(v) =>
+                  void save({ claudePluginAuto: v }).then(async () => {
+                    const r = await api.agents.claudePlugin(v ? 'enable' : 'disable');
+                    setPlugin(r);
+                    if (r.changed === false) useUi.getState().toast(tNow('settings.claudePluginFailed'));
+                  })
+                }
+              />
+            </div>
+          </Row>
+        )}
+        {plugin && !plugin.available && (
+          <Row label={t('settings.claudePlugin')} hint={t('settings.claudePluginHint')}>
+            <span className="text-[12px] text-fg-muted">{t('settings.claudePluginNoClaude')}</span>
+          </Row>
+        )}
 
         <div className="pt-4">
           <Button

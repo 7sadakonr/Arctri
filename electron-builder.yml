@@ -33,9 +33,9 @@ extraResources:
   # the `arctri` command (on the PATH of every tab) and the guide it prints
   - from: resources/bin
     to: bin
-  # the Claude Code plugin (/arctri:spawn, ...) that Arctri loads into every `claude` it starts with --plugin-dir
-  - from: resources/plugin
-    to: plugin
+  # the Claude Code marketplace with the plugin (/arctri:spawn, ...): installed into Claude Code by the app, or loaded with --plugin-dir
+  - from: resources/plugin-marketplace
+    to: plugin-marketplace
   # shell integration scripts are read by PowerShell, bash and zsh from disk
   - from: resources/shell-integration
     to: shell-integration

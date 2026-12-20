@@ -1,0 +1,11 @@
+{
+  "name": "arctri",
+  "owner": { "name": "Arctri" },
+  "plugins": [
+    {
+      "name": "arctri",
+      "source": "./plugin",
+      "description": "Commands for agents that run inside Arctri: hand work to another agent, in a git worktree or beside you, and merge it back."
+    }
+  ]
+}

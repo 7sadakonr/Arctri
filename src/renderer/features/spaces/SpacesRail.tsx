@@ -206,7 +206,7 @@ export function SpacesRail() {
             {(g.five ? bySpace(g.rows, spaceIds) : [{ spaceId: undefined, rows: g.rows }]).map((c) => (
               <div key={c.spaceId ?? 'all'}>
                 {g.five && c.spaceId && (
-                  <div data-testid="agent-space" className="relative truncate px-2 pb-0.5 pt-2 text-[11px] text-fg-muted before:absolute before:-left-1 before:top-[17px] before:h-px before:w-1.5 before:bg-border">{names.get(c.spaceId) ?? '—'}</div>
+                  <div data-testid="agent-space" className="relative truncate px-2 pb-0.5 pt-1.5 text-[10.5px] text-fg-muted before:absolute before:-left-1 before:top-[14px] before:h-px before:w-1.5 before:bg-border">{names.get(c.spaceId) ?? '—'}</div>
                 )}
                 {c.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
@@ -216,16 +216,15 @@ export function SpacesRail() {
                   type="button"
                   role="listitem"
                   data-testid="space-agent"
-                  title={`${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
+                  title={`${r.title} · ${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
                   onClick={() => useSessions.getState().setActive(r.sessionId)}
-                  className={cn('flex w-full items-center gap-2.5 rounded-lg py-2 pr-2.5 text-left hover:bg-hover', g.five ? 'pl-2' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
+                  className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left hover:bg-hover', g.five ? 'pl-2' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
                 >
-                  <AgentLogo agent={r.agentId} size={16} />
+                  <AgentLogo agent={r.agentId} size={14} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-fg">
-                      {g.five ? r.agent : r.spaceId ? (names.get(r.spaceId) ?? '—') : '—'}
-                    </span>
-                    {r.message && <span data-testid="agent-message" className="block truncate text-[12px] text-fg-muted">{r.message}</span>}
+                    <span data-testid="agent-title" className="block truncate text-[13px] font-medium text-fg">{r.title}</span>
+                    {!g.five && r.spaceId && <span className="block truncate text-[11px] text-fg-muted">{names.get(r.spaceId) ?? '—'}</span>}
+                    {r.message && <span data-testid="agent-message" className="block truncate text-[11px] text-fg-muted">{r.message}</span>}
                   </span>
                   {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.since)}</span>}
                   <Dot five={five} />

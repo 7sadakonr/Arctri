@@ -28,8 +28,11 @@ export const hookScript = (): string => join(resourcesDir(), 'agent-hooks', 'arc
 /** The folder with the `arctri` command that agents and people run inside a tab. */
 export const binDir = (): string => join(resourcesDir(), 'bin');
 
-/** The Claude Code plugin (the /arctri:... commands) that `claude` is started with in Arctri's tabs. */
-export const pluginDir = (): string => join(resourcesDir(), 'plugin');
+/** The marketplace folder (one plugin, "arctri") that `claude plugin marketplace add` registers. */
+export const pluginMarketplaceDir = (): string => join(resourcesDir(), 'plugin-marketplace');
+
+/** The plugin itself (the /arctri:... commands): what `claude` is started with in Arctri's tabs while it is not installed in Claude Code. */
+export const pluginDir = (): string => join(pluginMarketplaceDir(), 'plugin');
 
 /** `PATH` with Arctri's `bin` first, so `arctri` works in every tab on this computer. */
 export function pathWithArctriBin(path: string | undefined): string {

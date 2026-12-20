@@ -24,6 +24,10 @@ const shape = {
   viewerWidth: z.number().int().min(280).max(1600),
   scrollback: z.number().int().min(1000).max(200000),
   agentNormalBuffer: z.boolean(),
+  /** Install the Arctri plugin (the /arctri:... commands) into Claude Code, and keep it at the version of this app. */
+  claudePluginAuto: z.boolean(),
+  /** The app version the plugin was last brought up to (so the automatic step runs once per version). */
+  claudePluginVersion: z.string().max(64),
   /** Terminals keep running in a background process when the window closes, and are found again when the app opens. */
   backgroundDaemon: z.boolean(),
   conptyMode: z.enum(['bundled', 'inbox']),
@@ -65,6 +69,8 @@ export const prefsSchema = z.object({
   viewerWidth: shape.viewerWidth.default(560),
   scrollback: shape.scrollback.default(10000),
   agentNormalBuffer: shape.agentNormalBuffer.default(false),
+  claudePluginAuto: shape.claudePluginAuto.default(true),
+  claudePluginVersion: shape.claudePluginVersion.default(''),
   backgroundDaemon: shape.backgroundDaemon.default(false),
   conptyMode: shape.conptyMode.default('bundled'),
   osc52: shape.osc52.default(false),

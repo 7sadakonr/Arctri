@@ -1,5 +1,6 @@
 import type { AgentState, AgentStatus } from '@shared/types/agent-status';
 import type { AgentId, SessionInfo } from '@shared/types/session';
+import { tabLabel } from '../attention/status-view';
 
 /** Lower comes first: what needs the user before what is merely running. */
 export function urgency(state: AgentState | undefined, unread: boolean): number {
@@ -22,6 +23,8 @@ export interface AgentRow {
   n: number;
   agent: string;
   agentId: AgentId;
+  /** The name of the session (its tab): what the person called it, else what the agent is doing, else the tab's title. */
+  title: string;
   /** When the state last changed (ms). */
   since: number;
   state: AgentState | undefined;
@@ -54,7 +57,7 @@ export function agentRows(input: {
     if (info.state === 'exited' || info.state === 'failed') return;
     const st = input.status[id];
     const aid = agentIdOf(info);
-    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, ...(st?.message ? { message: st.message } : {}), rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
+    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, title: (tabLabel(info) || '').trim() || agentName(info), since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, ...(st?.message ? { message: st.message } : {}), rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
   });
   return rows.sort((a, b) => a.rank - b.rank);
 }

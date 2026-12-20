@@ -68,9 +68,21 @@ describe('formatElapsed', () => {
 });
 
 describe('bySpace', () => {
-  const row = (sessionId: string, spaceId: string | undefined): AgentRow => ({ sessionId, spaceId, n: 1, agent: 'claude', agentId: 'claude-code', since: 0, state: 'working', unread: false, rank: 0 });
+  const row = (sessionId: string, spaceId: string | undefined): AgentRow => ({ sessionId, spaceId, n: 1, agent: 'claude', agentId: 'claude-code', title: 'claude', since: 0, state: 'working', unread: false, rank: 0 });
   it('puts the agents of a workspace together, keeps the order of the workspaces list, and the order of the rows inside one', () => {
     const out = bySpace([row('a1', 'B'), row('b1', 'A'), row('a2', 'B'), row('x', undefined)], ['A', 'B']);
     expect(out.map((g) => [g.spaceId, g.rows.map((r) => r.sessionId)])).toEqual([['A', ['b1']], ['B', ['a1', 'a2']], [undefined, ['x']]]);
+  });
+});
+
+describe('the session name of a row', () => {
+  const info = (extra: Partial<SessionInfo>): SessionInfo => ({ id: 'a', title: 'zsh', titleSource: 'auto', profileId: 'zsh', kind: 'agent', agentId: 'claude-code', state: 'running', createdAt: 1, ...extra }) as SessionInfo;
+  const title = (i: SessionInfo) => agentRows({ order: ['a'], infos: { a: i }, status: {}, spaceOf: () => 'S' })[0]!.title;
+  it('is the name the person gave the tab, else what the agent is doing or its topic, else the tab title, else the agent', () => {
+    expect(title(info({ title: 'Fix login', titleSource: 'user' }))).toBe('Fix login');
+    expect(title(info({ agentTopic: 'Refactor the rail' }))).toBe('Refactor the rail');
+    expect(title(info({ agentActivity: 'Running tests', agentTopic: 'Refactor the rail' }))).toBe('Running tests');
+    expect(title(info({ title: 'Price_list' }))).toBe('Price_list');
+    expect(title(info({ title: '  ' }))).toBe('claude');
   });
 });

@@ -48,6 +48,8 @@ export interface Services {
   completion?: { query(req: { requestId: number; sessionId: string; line: string; cursor: number }): Promise<CompletionResponse> };
   agents?: { detect(refresh: boolean): Promise<AgentEntry[]> };
   agentStatus: AgentStatusService;
+  /** The Arctri plugin in Claude Code (`available` is false when no `claude` is on this computer). */
+  claudePlugin: { status(): Promise<{ installed: boolean; outdated: boolean; available: boolean }>; enable(): Promise<boolean>; disable(): Promise<boolean> };
   savedSessions: () => SavedSession[];
   workspaces: import('../persistence/workspace-repo').WorkspaceRepo;
   /** Quits the app and ends the terminals the background process holds (after asking when work is running). */
@@ -498,6 +500,12 @@ export function registerIpc(s: Services, hub: PortHub): void {
     if (action === 'status' || enabled) return { enabled, available: true };
     const ok = await s.envQuery.writeCodexConfig(info.env, enableTuiNotifications(text ?? ''));
     return { enabled: ok, available: true, changed: ok };
+  });
+
+  r.handle('agents:claudePlugin', async ({ action }) => {
+    if (action === 'status') return s.claudePlugin.status();
+    const changed = action === 'enable' ? await s.claudePlugin.enable() : await s.claudePlugin.disable();
+    return { ...(await s.claudePlugin.status()), changed };
   });
 
   r.handle('agents:antigravityHooks', async ({ env, action }) => {
