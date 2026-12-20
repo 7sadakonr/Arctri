@@ -14,4 +14,4 @@ Tell them:
 
 **What you can ask an agent to do on its own:** say what it is doing (`arctri status working "running the tests"`, `blocked`, `done`), send a desktop notification (`arctri notify "Title" "detail"`), and hand work to other agents (`arctri spawn`, `arctri wait`, `arctri read`, `arctri merge`; the full list is `arctri --help`).
 
-The slash commands come with Arctri: they load in every `claude` you start in an Arctri tab, and need no installation. If they are not in the menu, `claude` was not started in an Arctri tab (or under an alias that skips Arctri's wrapper).
+The slash commands come with Arctri as a Claude Code plugin (arctri@arctri) that the app installs for you; see `/plugin`. Settings has a switch to remove it. If they are not in the menu, Claude Code was not found when Arctri started: open Arctri again once `claude` works in a terminal.

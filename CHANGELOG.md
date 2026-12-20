@@ -7,6 +7,7 @@
 - **Agents.** An agent can tell Arctri what it is doing: the `agent_report_status` tool (working, blocked, done, with a one-line message shown under its name) and the same report as an escape sequence (OSC 7501) for CLIs that cannot use MCP. A `notify` tool raises a desktop notification when you are not looking at its tab.
 - **Agents.** An `arctri` command is on the PATH of every tab (`arctri status`, `notify`, `agents`, `spawn`, `wait`, `read`, `whoami`; `arctri --help`). Claude Code gets the `/arctri:spawn`, `/arctri:worktree`, `/arctri:merge` and `/arctri:help` commands from a plugin that Arctri loads into every `claude` it starts in a tab (nothing is installed in `~/.claude`); `arctri spawn --worktree`, `merge`, `diff` and `discard` hand coding work to an agent in its own git worktree.
 - **Agents.** Teammates of a Claude Code agent team, and the subagents it is running, show under their lead in the Agents list.
+- **Agents.** The `/arctri:...` commands carry their instructions themselves, so Claude Code answers in one step instead of first running a command and waiting for approval.
 
 ## 0.6.2-beta
 
