@@ -86,15 +86,16 @@ describe('the arctri command', () => {
     const h = { HOME: home };
     const setup = await arctri(['skill', 'setup'], h, proj);
     expect(setup.code).toBe(0);
-    for (const d of [join(home, '.claude/skills/arctri'), join(proj, '.claude/skills/arctri'), join(home, '.claude/skills/arctri-spawn'), join(proj, '.claude/skills/arctri-worktree'), join(proj, '.claude/skills/arctri-merge')]) {
+    for (const d of [join(home, '.claude/skills/arctri'), join(proj, '.claude/skills/arctri'), join(home, '.claude/skills/arctri-spawn'), join(proj, '.claude/skills/arctri-worktree'), join(proj, '.claude/skills/arctri-merge'), join(home, '.claude/skills/arctri-help')]) {
       expect(readFileSync(join(d, 'SKILL.md'), 'utf8')).toContain('arctri __internal skill');
       expect(readFileSync(join(d, '.gitignore'), 'utf8')).toBe('*\n');
     }
-    expect((await arctri(['skill', 'status'], h, proj)).out.match(/^installed/gm)).toHaveLength(8); // four skills, for the person and for the project
+    expect((await arctri(['skill', 'status'], h, proj)).out.match(/^installed/gm)).toHaveLength(10); // five skills, for the person and for the project
     expect((await arctri(['skill', 'remove'], h, proj)).code).toBe(0);
     expect(existsSync(join(home, '.claude/skills/arctri'))).toBe(false);
     expect(existsSync(join(proj, '.claude/skills/arctri'))).toBe(false);
     expect(existsSync(join(proj, '.claude/skills/arctri-worktree'))).toBe(false);
+    expect(existsSync(join(home, '.claude/skills/arctri-help'))).toBe(false);
 
     const own = join(proj, '.claude/skills/arctri');
     mkdirSync(own, { recursive: true });
@@ -125,7 +126,7 @@ describe('the arctri command', () => {
   });
 
   it('prints the guide of each / command, and the main guide leads with the one question', async () => {
-    for (const n of ['spawn', 'worktree', 'merge']) expect((await arctri(['__internal', 'skill', n])).out).toContain(`/arctri-${n}`);
+    for (const n of ['spawn', 'worktree', 'merge', 'help']) expect((await arctri(['__internal', 'skill', n])).out).toContain(`/arctri-${n}`);
     expect((await arctri(['__internal', 'skill', 'nope'])).code).toBe(1);
     expect((await arctri(['__internal', 'skill'])).out).toContain('will it edit files?');
   });

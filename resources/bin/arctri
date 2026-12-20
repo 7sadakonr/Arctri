@@ -27,7 +27,7 @@ usage: arctri COMMAND [ARGS]
   merge [ID]                      merge a worktree back into its base branch and remove it (no ID: the one you work in)
   discard ID [--force]            delete a worktree and its branch
   skill setup|status|remove       the arctri skill for Claude Code (this project and ~/.claude)
-  __internal skill [NAME]         print the guide for agents (NAME: spawn, worktree or merge, for the / commands)
+  __internal skill [NAME]         print the guide for agents (NAME: help, spawn, worktree or merge, for the / commands)
 USAGE
 }
 
@@ -55,7 +55,7 @@ post() {
   fi
 }
 
-SKILL_NAMES="arctri arctri-spawn arctri-worktree arctri-merge"
+SKILL_NAMES="arctri arctri-help arctri-spawn arctri-worktree arctri-merge"
 
 # every place a skill can live (this person's and this project's), for every skill of ours
 skill_dirs() {
@@ -169,8 +169,8 @@ case "$cmd" in
   __internal) [ "$1" = skill ] || die "unknown command"
           case "$2" in
             '') cat "$here/guide.md" ;;
-            spawn|worktree|merge) cat "$here/guide-$2.md" ;;
-            *) die "no guide called $2 (spawn, worktree or merge)" ;;
+            spawn|worktree|merge|help) cat "$here/guide-$2.md" ;;
+            *) die "no guide called $2 (help, spawn, worktree or merge)" ;;
           esac ;;
   *) printf 'arctri: unknown command %s\n\n' "$cmd" >&2; usage >&2; exit 2 ;;
 esac

@@ -45,4 +45,4 @@ Then:
 
 Agents you start cannot start agents of their own, and only a limited number can be open. Without the `arctri` command (WSL, Windows) the same things are the MCP tools `agent_spawn`, `space_create`, `agent_wait`, `agent_read`, `agent_send`, `agent_close`, `space_status`, `space_diff`, `space_merge`, `space_delete`, `space_list`.
 
-The person can also ask for this with `/arctri-spawn TASK`, `/arctri-worktree TASK` and `/arctri-merge`.
+The person can also ask for this with `/arctri-spawn TASK`, `/arctri-worktree TASK` and `/arctri-merge`; `/arctri-help` lists everything.
