@@ -198,14 +198,15 @@ export function SpacesRail() {
         {groups.map((g) => (
           <div key={g.five ?? 'recent'} className="mb-1">
             {g.five && (
-              <div className="px-2 pb-1 pt-2 text-[13px] text-fg-muted">
+              <div className="px-2.5 pb-1 pt-2 text-[13px] text-fg-muted">
                 {t(`spaces.five.${g.five}` as 'spaces.five.idle')} <span className="ml-1">{g.rows.length}</span>
               </div>
             )}
+            <div className={cn(g.five && 'ml-[15px] border-l border-border pl-1')}>
             {(g.five ? bySpace(g.rows, spaceIds) : [{ spaceId: undefined, rows: g.rows }]).map((c) => (
               <div key={c.spaceId ?? 'all'}>
                 {g.five && c.spaceId && (
-                  <div data-testid="agent-space" className="truncate px-2.5 pb-0.5 pt-1.5 text-[11px] text-fg-muted">{names.get(c.spaceId) ?? '—'}</div>
+                  <div data-testid="agent-space" className="relative truncate px-2 pb-0.5 pt-2 text-[11px] text-fg-muted before:absolute before:-left-1 before:top-[17px] before:h-px before:w-1.5 before:bg-border">{names.get(c.spaceId) ?? '—'}</div>
                 )}
                 {c.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
@@ -217,7 +218,7 @@ export function SpacesRail() {
                   data-testid="space-agent"
                   title={`${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
                   onClick={() => useSessions.getState().setActive(r.sessionId)}
-                  className={cn('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover', r.sessionId === activeId && 'bg-hover')}
+                  className={cn('flex w-full items-center gap-2.5 rounded-lg py-2 pr-2.5 text-left hover:bg-hover', g.five ? 'pl-2' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
                 >
                   <AgentLogo agent={r.agentId} size={16} />
                   <span className="min-w-0 flex-1">
@@ -240,7 +241,7 @@ export function SpacesRail() {
                       useSessions.getState().setActive(r.sessionId); // brings its Space (and the lead's tab) to the front first
                       if (m.id) useLayout.getState().openTranscript({ sessionId: r.sessionId, agentId: m.id, title: m.name });
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg py-1 pl-9 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover"
+                    className="flex w-full items-center gap-2 rounded-lg py-1 pl-7 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover"
                   >
                     <span className="min-w-0 flex-1 truncate">{m.name}</span>
                     {m.kind && <span className="shrink-0">{m.kind}</span>}
@@ -251,6 +252,7 @@ export function SpacesRail() {
             })}
               </div>
             ))}
+            </div>
           </div>
         ))}
       </div>
