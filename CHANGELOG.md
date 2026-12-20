@@ -8,6 +8,7 @@
 - **Agents.** An `arctri` command is on the PATH of every tab (`arctri status`, `notify`, `agents`, `spawn`, `wait`, `read`, `whoami`; `arctri --help`). Claude Code gets the `/arctri:spawn`, `/arctri:worktree`, `/arctri:merge` and `/arctri:help` commands from a plugin that Arctri loads into every `claude` it starts in a tab (nothing is installed in `~/.claude`); `arctri spawn --worktree`, `merge`, `diff` and `discard` hand coding work to an agent in its own git worktree.
 - **Agents.** Teammates of a Claude Code agent team, and the subagents it is running, show under their lead in the Agents list.
 - **Agents.** The `/arctri:...` commands carry their instructions themselves, so Claude Code answers in one step instead of first running a command and waiting for approval.
+- **Agents.** Arctri's commands are installed globally in the agents found on the computer (a plugin for Claude Code, `arctri-…` skills for Codex and Antigravity) and installed again whenever a skill text changes, even at the same app version. Settings has one switch and shows each agent's state.
 
 ## 0.6.2-beta
 

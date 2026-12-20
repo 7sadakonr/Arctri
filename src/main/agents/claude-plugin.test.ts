@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { claudePluginStatus, installClaudePlugin, installSteps, removeClaudePlugin, removeSteps, type ClaudeCli } from './claude-plugin';
-import { ClaudePluginService } from './claude-plugin-service';
+
 
 const MK = '/Applications/Arctri.app/Contents/Resources/plugin-marketplace';
 
@@ -81,28 +81,17 @@ describe('the Arctri plugin in Claude Code', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('is installed automatically once per version, and not at all when the person turned it off', async () => {
-    const p = { claudePluginAuto: true, claudePluginVersion: '' };
-    const log: string[] = [];
-    const svc = new ClaudePluginService({ marketplaceDir: () => MK, version: '1.0.0', claudeOverride: () => '/nonexistent/claude', prefs: { get: () => p, set: (x) => Object.assign(p, x) }, log: (m) => log.push(m), home: home().h });
-    await svc.auto(); // no claude at that path: nothing happens, and the version is not marked as done
-    expect(p.claudePluginVersion).toBe('');
-    p.claudePluginAuto = false;
-    expect(svc.loadWithTab()).toBe(false); // off: no plugin at all, not even with the tab
-    p.claudePluginAuto = true;
-    expect(svc.loadWithTab()).toBe(true); // wanted, not installed yet: the tab loads it
-    p.claudePluginAuto = false;
-    p.claudePluginVersion = '';
-    await svc.auto();
-    expect(log).toEqual([]);
-  });
-
-  it('ships a plugin whose version is the app version, in a marketplace that names it', () => {
+  it('ships a plugin whose version is the app version plus a hash of its skills, in a marketplace that names it', async () => {
     const root = join(import.meta.dirname, '../../../resources/plugin-marketplace');
     const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'), 'utf8')) as { version: string };
     const plugin = JSON.parse(readFileSync(join(root, 'plugin/.claude-plugin/plugin.json'), 'utf8')) as { name: string; version: string };
     const market = JSON.parse(readFileSync(join(root, '.claude-plugin/marketplace.json'), 'utf8')) as { name: string; plugins: Array<{ name: string; source: string }> };
-    expect(plugin).toMatchObject({ name: 'arctri', version: pkg.version });
+    expect(plugin.name).toBe('arctri');
+    // `npm run sync:skills` writes it: any change to a skill text changes it, so Claude Code refreshes its copy
+    const script = join(import.meta.dirname, '../../../scripts/sync-plugin-skills.mjs');
+    const { bundleVersion } = (await import(/* @vite-ignore */ script)) as { bundleVersion: () => string };
+    expect(plugin.version).toBe(bundleVersion());
+    expect(plugin.version.startsWith(`${pkg.version}+`)).toBe(true);
     expect(market).toMatchObject({ name: 'arctri', plugins: [{ name: 'arctri', source: './plugin' }] });
   });
 });

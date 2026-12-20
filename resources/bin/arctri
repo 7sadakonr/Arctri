@@ -76,7 +76,12 @@ skill_cmd() {
       old_skill_dirs | while IFS= read -r d; do
         [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md" && printf 'older copy  %s\n' "$d"
       done
-      printf 'The commands load by themselves in Arctri tabs.\n' ;;
+      for d in "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
+        for f in "$d"/arctri-*/SKILL.md; do
+          [ -f "$f" ] && grep -q 'Installed by Arctri ' "$f" && printf 'installed   %s\n' "$(dirname "$f")"
+        done
+      done
+      printf 'Arctri installs the commands in the agents it finds (Settings); in its own tabs they also load by themselves.\n' ;;
     remove)
       old_skill_dirs | while IFS= read -r d; do
         if [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md"; then rm -rf "$d" && printf 'removed %s\n' "$d"; fi

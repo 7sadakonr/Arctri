@@ -48,8 +48,8 @@ export interface Services {
   completion?: { query(req: { requestId: number; sessionId: string; line: string; cursor: number }): Promise<CompletionResponse> };
   agents?: { detect(refresh: boolean): Promise<AgentEntry[]> };
   agentStatus: AgentStatusService;
-  /** The Arctri plugin in Claude Code (`available` is false when no `claude` is on this computer). */
-  claudePlugin: { status(): Promise<{ installed: boolean; outdated: boolean; available: boolean }>; enable(): Promise<boolean>; disable(): Promise<boolean> };
+  /** Arctri's commands in the agents on this computer (an agent that is not here reads `not-found`). */
+  agentSkills: { status(): Promise<{ claude: string; codex: string; antigravity: string }>; enable(): Promise<boolean>; disable(): Promise<boolean> };
   savedSessions: () => SavedSession[];
   workspaces: import('../persistence/workspace-repo').WorkspaceRepo;
   /** Quits the app and ends the terminals the background process holds (after asking when work is running). */
@@ -502,10 +502,10 @@ export function registerIpc(s: Services, hub: PortHub): void {
     return { enabled: ok, available: true, changed: ok };
   });
 
-  r.handle('agents:claudePlugin', async ({ action }) => {
-    if (action === 'status') return s.claudePlugin.status();
-    const changed = action === 'enable' ? await s.claudePlugin.enable() : await s.claudePlugin.disable();
-    return { ...(await s.claudePlugin.status()), changed };
+  r.handle('agents:agentSkills', async ({ action }) => {
+    if (action === 'status') return s.agentSkills.status();
+    const changed = action === 'enable' ? await s.agentSkills.enable() : await s.agentSkills.disable();
+    return { ...(await s.agentSkills.status()), changed };
   });
 
   r.handle('agents:antigravityHooks', async ({ env, action }) => {
