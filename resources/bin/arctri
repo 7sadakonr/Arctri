@@ -15,12 +15,19 @@ usage: arctri COMMAND [ARGS]
   notify TITLE [BODY]             desktop notification (not shown while that tab is in front)
   agents                          the agents of this workspace and their state
   read ID [LINES]                 what the tab of an agent shows now
-  spawn PROMPT [--agent NAME]     start an agent in a pane beside this one (claude-code, codex, antigravity)
+  spawn PROMPT [--agent NAME]     read, review, research: an agent in a pane beside this one, same files (claude-code, codex, antigravity)
+  spawn PROMPT --worktree [--name N] [--base BRANCH] [--agent NAME]
+                                  edit code: the agent gets its own git worktree and branch, so your files and its files cannot clash
   wait ID [--until stopped|blocked|done] [--timeout MS]
   send ID MESSAGE                 more work for an agent you started
   close ID                        close the pane of an agent you started
+  worktrees                       the separate worktrees of this repository and the state of their agents
+  worktree ID                     one worktree: its agent, commits ahead, uncommitted and changed files
+  diff ID [--full]                what a worktree changed against its base
+  merge [ID]                      merge a worktree back into its base branch and remove it (no ID: the one you work in)
+  discard ID [--force]            delete a worktree and its branch
   skill setup|status|remove       the arctri skill for Claude Code (this project and ~/.claude)
-  __internal skill                print the guide for agents
+  __internal skill [NAME]         print the guide for agents (NAME: spawn, worktree or merge, for the / commands)
 USAGE
 }
 
@@ -48,16 +55,19 @@ post() {
   fi
 }
 
+SKILL_NAMES="arctri arctri-spawn arctri-worktree arctri-merge"
+
+# every place a skill can live (this person's and this project's), for every skill of ours
 skill_dirs() {
-  printf '%s\n' "$HOME/.claude/skills/arctri" "$PWD/.claude/skills/arctri"
+  for n in $SKILL_NAMES; do printf '%s\n' "$HOME/.claude/skills/$n" "$PWD/.claude/skills/$n"; done
 }
 
 skill_cmd() {
-  src="$here/../skills/arctri/SKILL.md"
   case "$1" in
     setup)
-      [ -f "$src" ] || die "the skill file is missing from this installation"
       skill_dirs | while IFS= read -r d; do
+        src="$here/../skills/$(basename "$d")/SKILL.md"
+        [ -f "$src" ] || { printf 'missing from this installation: %s\n' "$(basename "$d")"; continue; }
         if [ -f "$d/SKILL.md" ] && ! grep -q "$STUB_MARK" "$d/SKILL.md"; then
           printf 'skipped %s (a skill of that name is already there and is not ours)\n' "$d"
           continue
@@ -93,16 +103,28 @@ case "$cmd" in
   agents) post agent_list ;;
   read)   [ -n "$1" ] || die "usage: arctri read ID [LINES]"
           if [ -n "$2" ]; then post agent_read "id=$1" "lines=$2"; else post agent_read "id=$1"; fi ;;
-  spawn)  prompt=; agent=
+  spawn)  prompt=; agent=; worktree=; name=; base=
           while [ $# -gt 0 ]; do
             case "$1" in
               --agent) [ $# -ge 2 ] || die "--agent needs a value"; agent=$2; shift 2 ;;
+              --name) [ $# -ge 2 ] || die "--name needs a value"; name=$2; shift 2 ;;
+              --base) [ $# -ge 2 ] || die "--base needs a value"; base=$2; shift 2 ;;
+              --worktree) worktree=1; shift ;;
               -*) die "unknown option $1" ;;
               *) [ -z "$prompt" ] || die "give the prompt as one argument (quote it)"; prompt=$1; shift ;;
             esac
           done
-          [ -n "$prompt" ] || die "usage: arctri spawn PROMPT [--agent NAME]"
-          if [ -n "$agent" ]; then post agent_spawn "prompt=$prompt" "agent=$agent"; else post agent_spawn "prompt=$prompt"; fi ;;
+          [ -n "$prompt" ] || die "usage: arctri spawn PROMPT [--worktree] [--name N] [--base BRANCH] [--agent NAME]"
+          if [ -n "$worktree" ]; then
+            set -- "prompt=$prompt"
+            [ -n "$agent" ] && set -- "$@" "agent=$agent"
+            [ -n "$name" ] && set -- "$@" "name=$name"
+            [ -n "$base" ] && set -- "$@" "base=$base"
+            post space_create "$@"
+          else
+            [ -z "$name$base" ] || die "--name and --base are for --worktree"
+            if [ -n "$agent" ]; then post agent_spawn "prompt=$prompt" "agent=$agent"; else post agent_spawn "prompt=$prompt"; fi
+          fi ;;
   wait)   id=; until=; timeout=
           while [ $# -gt 0 ]; do
             case "$1" in
@@ -120,7 +142,35 @@ case "$cmd" in
   send)   [ -n "$1" ] && [ -n "$2" ] || die "usage: arctri send ID MESSAGE"
           id=$1; shift; post agent_send "id=$id" "message=$*" ;;
   close)  [ -n "$1" ] || die "usage: arctri close ID"; post agent_close "id=$1" ;;
+  worktrees) post space_list ;;
+  worktree) [ -n "$1" ] || die "usage: arctri worktree ID"; post space_status "id=$1" ;;
+  diff)   id=; full=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --full) full=1; shift ;;
+              -*) die "unknown option $1" ;;
+              *) [ -z "$id" ] || die "usage: arctri diff ID [--full]"; id=$1; shift ;;
+            esac
+          done
+          [ -n "$id" ] || die "usage: arctri diff ID [--full]"
+          if [ -n "$full" ]; then post space_diff "id=$id" "full=true"; else post space_diff "id=$id"; fi ;;
+  merge)  if [ -n "$1" ]; then post space_merge "id=$1"; else post space_merge; fi ;;
+  discard) id=; force=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --force) force=1; shift ;;
+              -*) die "unknown option $1" ;;
+              *) [ -z "$id" ] || die "usage: arctri discard ID [--force]"; id=$1; shift ;;
+            esac
+          done
+          [ -n "$id" ] || die "usage: arctri discard ID [--force]"
+          if [ -n "$force" ]; then post space_delete "id=$id" "force=true"; else post space_delete "id=$id"; fi ;;
   skill)  skill_cmd "$1" ;;
-  __internal) [ "$1" = skill ] || die "unknown command"; cat "$here/guide.md" ;;
+  __internal) [ "$1" = skill ] || die "unknown command"
+          case "$2" in
+            '') cat "$here/guide.md" ;;
+            spawn|worktree|merge) cat "$here/guide-$2.md" ;;
+            *) die "no guide called $2 (spawn, worktree or merge)" ;;
+          esac ;;
   *) printf 'arctri: unknown command %s\n\n' "$cmd" >&2; usage >&2; exit 2 ;;
 esac
