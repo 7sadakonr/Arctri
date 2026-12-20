@@ -26,7 +26,7 @@ usage: arctri COMMAND [ARGS]
   diff ID [--full]                what a worktree changed against its base
   merge [ID]                      merge a worktree back into its base branch and remove it (no ID: the one you work in)
   discard ID [--force]            delete a worktree and its branch
-  skill setup|status|remove       the arctri skill for Claude Code (this project and ~/.claude)
+  skill status|remove             find and remove the skill copies older versions put in ~/.claude and the project
   __internal skill [NAME]         print the guide for agents (NAME: help, spawn, worktree or merge, for the / commands)
 USAGE
 }
@@ -55,34 +55,33 @@ post() {
   fi
 }
 
+# The commands (/arctri:spawn, ...) are a plugin that Arctri loads into every `claude` started in one of its tabs; nothing is installed.
+# Earlier versions copied stub skills into ~/.claude/skills and the project: `skill status` finds those copies, `skill remove` takes them away.
 SKILL_NAMES="arctri arctri-help arctri-spawn arctri-worktree arctri-merge"
 
-# every place a skill can live (this person's and this project's), for every skill of ours
-skill_dirs() {
+old_skill_dirs() {
   for n in $SKILL_NAMES; do printf '%s\n' "$HOME/.claude/skills/$n" "$PWD/.claude/skills/$n"; done
 }
 
 skill_cmd() {
   case "$1" in
     setup)
-      skill_dirs | while IFS= read -r d; do
-        src="$here/../skills/$(basename "$d")/SKILL.md"
-        [ -f "$src" ] || { printf 'missing from this installation: %s\n' "$(basename "$d")"; continue; }
-        if [ -f "$d/SKILL.md" ] && ! grep -q "$STUB_MARK" "$d/SKILL.md"; then
-          printf 'skipped %s (a skill of that name is already there and is not ours)\n' "$d"
-          continue
-        fi
-        mkdir -p "$d" && cp "$src" "$d/SKILL.md" && printf '*\n' > "$d/.gitignore" && printf 'installed %s\n' "$d"
-      done ;;
+      printf 'Nothing to install: the commands (/arctri:spawn, /arctri:worktree, /arctri:merge, /arctri:help) are loaded by Arctri into every claude you start in one of its tabs.\n'
+      old_skill_dirs | while IFS= read -r d; do
+        [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md" && printf 'An older copy is still there: %s (arctri skill remove takes it away)\n' "$d"
+      done
+      return 0 ;;
     status)
-      skill_dirs | while IFS= read -r d; do
-        if [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md"; then printf 'installed  %s\n' "$d"; else printf 'missing    %s\n' "$d"; fi
-      done ;;
+      found=
+      old_skill_dirs | while IFS= read -r d; do
+        [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md" && printf 'older copy  %s\n' "$d"
+      done
+      printf 'The commands load by themselves in Arctri tabs.\n' ;;
     remove)
-      skill_dirs | while IFS= read -r d; do
+      old_skill_dirs | while IFS= read -r d; do
         if [ -f "$d/SKILL.md" ] && grep -q "$STUB_MARK" "$d/SKILL.md"; then rm -rf "$d" && printf 'removed %s\n' "$d"; fi
       done ;;
-    *) die "usage: arctri skill setup|status|remove" ;;
+    *) die "usage: arctri skill status|remove" ;;
   esac
 }
 

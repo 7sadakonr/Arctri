@@ -33,9 +33,9 @@ extraResources:
   # the `arctri` command (on the PATH of every tab) and the guide it prints
   - from: resources/bin
     to: bin
-  # the stub skill that `arctri skill setup` installs; it points at the guide
-  - from: resources/skills
-    to: skills
+  # the Claude Code plugin (/arctri:spawn, ...) that Arctri loads into every `claude` it starts with --plugin-dir
+  - from: resources/plugin
+    to: plugin
   # shell integration scripts are read by PowerShell, bash and zsh from disk
   - from: resources/shell-integration
     to: shell-integration

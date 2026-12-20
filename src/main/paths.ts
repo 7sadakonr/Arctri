@@ -28,6 +28,9 @@ export const hookScript = (): string => join(resourcesDir(), 'agent-hooks', 'arc
 /** The folder with the `arctri` command that agents and people run inside a tab. */
 export const binDir = (): string => join(resourcesDir(), 'bin');
 
+/** The Claude Code plugin (the /arctri:... commands) that `claude` is started with in Arctri's tabs. */
+export const pluginDir = (): string => join(resourcesDir(), 'plugin');
+
 /** `PATH` with Arctri's `bin` first, so `arctri` works in every tab on this computer. */
 export function pathWithArctriBin(path: string | undefined): string {
   const bin = binDir();

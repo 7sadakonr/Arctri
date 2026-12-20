@@ -1,6 +1,6 @@
-# /arctri-merge: bring the work of a worktree agent back
+# /arctri:merge: bring the work of a worktree agent back
 
-The person typed `/arctri-merge`, perhaps followed by an id. Use that id; with none, take the worktree of the agent you started last (`arctri worktrees` lists them).
+The person typed `/arctri:merge`, perhaps followed by an id. Use that id; with none, take the worktree of the agent you started last (`arctri worktrees` lists them).
 
 1. `arctri worktree ID` and `arctri diff ID`: check it is finished and has no uncommitted work.
 2. `arctri merge ID`. It merges the worktree into the branch it started from (no fast-forward) and removes it. It refuses when there is uncommitted work and stops on conflicts.

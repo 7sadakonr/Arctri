@@ -79,31 +79,29 @@ describe('the arctri command', () => {
     expect((await arctri(['nope'])).code).toBe(2);
   });
 
-  it('prints the guide, and installs, reports and removes the stub skill without touching a skill that is not its own', async () => {
+  it('prints the guide, and only finds and removes the stub skills that older versions copied, never one that is not its own', async () => {
     expect((await arctri(['__internal', 'skill'])).out).toContain('arctri status');
     const home = mkdtempSync(join(tmpdir(), 'arctri-home-'));
     const proj = mkdtempSync(join(tmpdir(), 'arctri-proj-'));
     const h = { HOME: home };
     const setup = await arctri(['skill', 'setup'], h, proj);
     expect(setup.code).toBe(0);
-    for (const d of [join(home, '.claude/skills/arctri'), join(proj, '.claude/skills/arctri'), join(home, '.claude/skills/arctri-spawn'), join(proj, '.claude/skills/arctri-worktree'), join(proj, '.claude/skills/arctri-merge'), join(home, '.claude/skills/arctri-help')]) {
-      expect(readFileSync(join(d, 'SKILL.md'), 'utf8')).toContain('arctri __internal skill');
-      expect(readFileSync(join(d, '.gitignore'), 'utf8')).toBe('*\n');
-    }
-    expect((await arctri(['skill', 'status'], h, proj)).out.match(/^installed/gm)).toHaveLength(10); // five skills, for the person and for the project
-    expect((await arctri(['skill', 'remove'], h, proj)).code).toBe(0);
-    expect(existsSync(join(home, '.claude/skills/arctri'))).toBe(false);
-    expect(existsSync(join(proj, '.claude/skills/arctri'))).toBe(false);
-    expect(existsSync(join(proj, '.claude/skills/arctri-worktree'))).toBe(false);
-    expect(existsSync(join(home, '.claude/skills/arctri-help'))).toBe(false);
+    expect(setup.out).toContain('Nothing to install');
+    expect(existsSync(join(home, '.claude/skills'))).toBe(false); // nothing is written to the person's Claude folders
 
-    const own = join(proj, '.claude/skills/arctri');
+    const stub = '<!-- Installed by "arctri skill setup". Remove it with "arctri skill remove". -->';
+    for (const d of [join(home, '.claude/skills/arctri-spawn'), join(proj, '.claude/skills/arctri')]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'SKILL.md'), stub);
+    }
+    expect((await arctri(['skill', 'status'], h, proj)).out.match(/^older copy/gm)).toHaveLength(2);
+    const own = join(proj, '.claude/skills/arctri-merge');
     mkdirSync(own, { recursive: true });
-    writeFileSync(join(own, 'SKILL.md'), 'my own skill');
-    expect((await arctri(['skill', 'setup'], h, proj)).out).toMatch(/skipped/);
-    expect(readFileSync(join(own, 'SKILL.md'), 'utf8')).toBe('my own skill');
-    await arctri(['skill', 'remove'], h, proj);
-    expect(readFileSync(join(own, 'SKILL.md'), 'utf8')).toBe('my own skill');
+    writeFileSync(own + '/SKILL.md', 'my own skill');
+    expect((await arctri(['skill', 'remove'], h, proj)).code).toBe(0);
+    expect(existsSync(join(home, '.claude/skills/arctri-spawn'))).toBe(false);
+    expect(existsSync(join(proj, '.claude/skills/arctri'))).toBe(false);
+    expect(readFileSync(own + '/SKILL.md', 'utf8')).toBe('my own skill');
   });
 
   it('hands coding work to a separate worktree and brings it back, with the same commands as the MCP tools', async () => {
@@ -126,7 +124,7 @@ describe('the arctri command', () => {
   });
 
   it('prints the guide of each / command, and the main guide leads with the one question', async () => {
-    for (const n of ['spawn', 'worktree', 'merge', 'help']) expect((await arctri(['__internal', 'skill', n])).out).toContain(`/arctri-${n}`);
+    for (const n of ['spawn', 'worktree', 'merge', 'help']) expect((await arctri(['__internal', 'skill', n])).out).toContain(`/arctri:${n}`);
     expect((await arctri(['__internal', 'skill', 'nope'])).code).toBe(1);
     expect((await arctri(['__internal', 'skill'])).out).toContain('will it edit files?');
   });

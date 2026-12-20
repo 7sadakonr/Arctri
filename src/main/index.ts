@@ -36,7 +36,7 @@ import type { EnvironmentRef } from '@shared/types/env';
 import { CompletionEngine } from './completion/engine';
 import { EnvironmentQueryService } from './env-query/service';
 import { installAppMenu } from './app-menu';
-import { hookScript, setResourcesDir } from './paths';
+import { hookScript, pluginDir, setResourcesDir } from './paths';
 import { logger } from './logger';
 import { createUpdateService } from './update/create';
 import { runUpdateSmoke } from './update/smoke';
@@ -264,7 +264,7 @@ async function start(): Promise<void> {
       const env = await buildShellStatusEnv({
         env: c.env, shell: c.shell, nonce: c.nonce, eventsDir, settingsPath: agentStatus.settingsPath(c.id),
         agySettingsPath: agentStatus.agySettingsPath(c.id), keepMainScreen: prefs.get().agentNormalBuffer,
-        script: hookScript(), toPosix: (d, p) => wsl.toPosix(d, p),
+        script: hookScript(), pluginDir: pluginDir(), toPosix: (d, p) => wsl.toPosix(d, p),
         ...(spacesRef.mcp?.port ? { mcp: { url: spacesRef.mcp.url, token: spacesRef.mcp.issue(c.id), file: join(dirname(agentStatus.settingsPath(c.id)), `mcp-${c.id}.json`) } } : {})
       });
       if (env) agentStatus.expectHooks(c.id);

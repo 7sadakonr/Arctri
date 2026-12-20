@@ -44,11 +44,12 @@ if [[ -n "$ARCTRI_EVENTS_DIR" && -f "$ARCTRI_HOOK_SCRIPT" ]]; then
       *": function"|*": alias") ;;
       *) claude() {
          # `--mcp-config=PATH` (not two words): the option takes a list, and a path with spaces must stay one argument
-         if [[ -n "$ARCTRI_MCP_CONFIG" ]]; then
-           command claude --settings "$ARCTRI_CLAUDE_SETTINGS" --mcp-config="$ARCTRI_MCP_CONFIG" "$@"
-         else
-           command claude --settings "$ARCTRI_CLAUDE_SETTINGS" "$@"
-         fi
+         local -a __ad_c
+         __ad_c=(--settings "$ARCTRI_CLAUDE_SETTINGS")
+         [[ -n "$ARCTRI_MCP_CONFIG" ]] && __ad_c+=(--mcp-config="$ARCTRI_MCP_CONFIG")
+         # the /arctri:... commands (a plugin shipped with Arctri)
+         [[ -n "$ARCTRI_PLUGIN_DIR" ]] && __ad_c+=(--plugin-dir="$ARCTRI_PLUGIN_DIR")
+         command claude "${__ad_c[@]}" "$@"
        } ;;
     esac
   fi

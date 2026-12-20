@@ -7,7 +7,7 @@ import type { ProfileRegistry } from '../shell/registry';
 import { wslExePath, type WslManager } from '../wsl/wsl-manager';
 import { statusLaunch, hooksSupported } from './status/launch';
 import { mcpLaunch } from '../spaces/mcp/launch';
-import { hookScript, pathWithArctriBin } from '../paths';
+import { hookScript, pathWithArctriBin, pluginDir } from '../paths';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ADAPTERS, adapterById, isSafeValue, isUnsafeArgs, type AgentAdapter } from './adapters';
@@ -216,7 +216,9 @@ export class AgentManager {
     // Antigravity's status `--settings` file already includes `altScreenMode: "never"` when keepMainScreen() is on; never pass `--settings` twice.
     const statusOwnsSettings = a.id === 'antigravity' && statusArgs.length > 0;
     const screenArgs = this.keepMainScreen() && !hasSettingsFlag && !statusOwnsSettings ? (a.normalBufferArgs?.(d.capabilities) ?? []) : [];
-    const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs];
+    // the /arctri:... commands: a plugin loaded for this run only, nothing written to the person's Claude folders (they need `arctri`: local only)
+    const pluginArgs = a.id === 'claude-code' && env.kind === 'local' ? [`--plugin-dir=${pluginDir()}`] : [];
+    const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs, ...pluginArgs];
     const summary = a.buildArgs(d.capabilities, o).join(' ');
     const unsafe = isUnsafeArgs(o.extraArgs);
 

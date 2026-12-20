@@ -19,11 +19,11 @@ describe.skipIf(process.platform === 'win32')('claude wrapper of the shell integ
         encoding: 'utf8',
         env: {
           PATH: `${dir}:/usr/bin:/bin`, HOME: dir, ARCTRI_NONCE: 'n', ARCTRI_EVENTS_DIR: dir, ARCTRI_HOOK_SCRIPT: join(dir, 'hook.sh'),
-          ARCTRI_CLAUDE_SETTINGS: join(dir, 's.json'), ARCTRI_MCP_CONFIG: join(dir, 'm x.json')
+          ARCTRI_CLAUDE_SETTINGS: join(dir, 's.json'), ARCTRI_MCP_CONFIG: join(dir, 'm x.json'), ARCTRI_PLUGIN_DIR: join(dir, 'plug in')
         }
       });
       expect(out.split('\n').filter(Boolean)).toEqual([
-        'ARG[--settings]', `ARG[${join(dir, 's.json')}]`, `ARG[--mcp-config=${join(dir, 'm x.json')}]`, 'ARG[hello]', 'ARG[world]'
+        'ARG[--settings]', `ARG[${join(dir, 's.json')}]`, `ARG[--mcp-config=${join(dir, 'm x.json')}]`, `ARG[--plugin-dir=${join(dir, 'plug in')}]`, 'ARG[hello]', 'ARG[world]'
       ]);
     });
   }
