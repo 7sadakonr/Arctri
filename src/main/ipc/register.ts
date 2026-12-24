@@ -98,7 +98,11 @@ export function registerIpc(s: Services, hub: PortHub): void {
   r.handle('session:submit', ({ id, command }) => s.sessions.submitCommand(id, command));
   r.handle('session:list', () => {
     const list = s.sessions.list();
-    for (const i of list) hub.attach(i.id); // the page may have been reloaded
+    for (const i of list) {
+      // The page may have been reloaded.
+      s.sessions.resetFlow(i.id);
+      hub.attach(i.id);
+    }
     return list;
   });
   r.handle('session:saved', () => s.savedSessions());
@@ -563,7 +567,7 @@ export function registerIpc(s: Services, hub: PortHub): void {
     n.show();
   });
 
-  r.handle('app:quitPromptReady', () => setQuitPromptReady(true));
+  r.handle('app:quitPromptReady', (v) => setQuitPromptReady(v !== false));
   r.handle('app:quitAll', () => s.quitAll());
   r.handle('app:quitConfirmed', () => {
     approveQuit();
