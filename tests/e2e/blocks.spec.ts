@@ -1,26 +1,34 @@
+import { expectBlockText } from './fixtures';
 import { activeBlocks, activeEditor, expect, expectNewTabSelected, runCommand, settled, test, waitForEditor } from './fixtures';
 import { activeId, waitScreen } from './helpers';
 
 const blocks = activeBlocks;
 const run = runCommand;
+const win = process.platform === 'win32';
+const exit3 = win ? 'cmd /c exit 3' : "sh -c 'exit 3'";
+const twoLines = win ? 'Write-Output "line one"; Write-Output "line two"' : 'echo "line one"; echo "line two"';
+const fifteenRows = win ? '1..15 | ForEach-Object { "row $_" }' : 'for i in {1..15}; do echo "row $i"; done';
+const thaiText = win ? 'Write-Output "สวัสดี น้ำ ผู้ใหญ่"' : 'echo "สวัสดี น้ำ ผู้ใหญ่"';
+const bigOutput = win ? '1..20000 | % { "row $_" }' : 'for i in {1..20000}; do echo "row $i"; done';
+const sleep60 = win ? 'Start-Sleep 60' : 'sleep 60';
 
-test.describe('command blocks (PowerShell 7)', () => {
+test.describe(win ? 'command blocks (PowerShell 7)' : 'command blocks (default shell)', () => {
   test('exit codes, status, collapse, copy and rerun', async ({ ad }) => {
     const { page, app } = ad;
     await waitForEditor(page);
-    await run(page, 'cmd /c exit 3');
+    await run(page, exit3);
     await settled(page, 1);
     await expect(blocks(page).first()).toContainText('exit 3');
 
-    await run(page, 'Write-Output "line one"; Write-Output "line two"');
+    await run(page, twoLines);
     await settled(page, 2);
     const second = blocks(page).nth(1);
-    await expect(second).toContainText('line two');
+    await expectBlockText(second, 'line two');
 
     // copy command and copy output
     await second.hover();
     await second.getByRole('button', { name: /copy command/i }).click();
-    expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('Write-Output "line one"; Write-Output "line two"');
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(twoLines);
     await second.getByRole('button', { name: /copy output/i }).click();
     // the Windows clipboard stores line breaks as CRLF
     await expect
@@ -31,13 +39,16 @@ test.describe('command blocks (PowerShell 7)', () => {
     await second.hover();
     await second.getByRole('button', { name: /run again/i }).click();
     await settled(page, 3);
-    await expect(blocks(page).nth(2).locator('.block-output').last()).toContainText('line two');
+    await expectBlockText(blocks(page).nth(2), 'line two');
 
     // output can be folded away and shown again
-    await run(page, '1..15 | ForEach-Object { "row $_" }');
+    await run(page, fifteenRows);
     await settled(page, 4);
     const long = blocks(page).nth(3);
-    await expect(long).toContainText('row 15');
+    // the completion popup can stay open after submitting (the command ends in "done") and cover the block
+    await activeEditor(page).press('Escape');
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await expectBlockText(long, 'row 15');
     await long.getByRole('button', { name: /collapse/i }).click();
     await expect(long).not.toContainText('row 15');
     await long.getByRole('button', { name: /expand/i }).click();
@@ -49,7 +60,8 @@ test.describe('command blocks (PowerShell 7)', () => {
     await waitForEditor(page);
     for (const [i, c] of ['echo a1', 'echo b2', 'echo c3'].entries()) {
       await run(page, c);
-      await settled(page, i + 1);
+      // leave the blocks folded: clicking one open also selects it, and navigation must start with no selection
+      await settled(page, i + 1, undefined, { expand: false });
     }
     await page.keyboard.press('Control+ArrowUp');
     await page.keyboard.press('Control+ArrowUp');
@@ -62,14 +74,14 @@ test.describe('command blocks (PowerShell 7)', () => {
     const { page } = ad;
     await waitForEditor(page);
     const editor = activeEditor(page);
-    await editor.fill('Write-Output "สวัสดี น้ำ ผู้ใหญ่"');
+    await editor.fill(thaiText);
     await editor.press('Enter');
     await settled(page, 1);
     await expect(blocks(page).first()).toContainText('สวัสดี น้ำ ผู้ใหญ่');
 
-    await run(page, '1..20000 | % { "row $_" }');
+    await run(page, bigOutput);
     await settled(page, 2, 60_000);
-    await expect(blocks(page).nth(1)).toContainText('row 1');
+    await expectBlockText(blocks(page).nth(1), 'row 1');
     // the UI stays responsive: a new command still runs promptly afterwards
     const t0 = Date.now();
     await run(page, 'echo after-big');
@@ -81,7 +93,7 @@ test.describe('command blocks (PowerShell 7)', () => {
   test('interrupting a long-running command with Stop', async ({ ad }) => {
     const { page } = ad;
     await waitForEditor(page);
-    await run(page, 'Start-Sleep 60');
+    await run(page, sleep60);
     await expect(page.getByRole('button', { name: /stop/i })).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: /stop/i }).click();
     await settled(page, 1, 20_000);
@@ -89,6 +101,8 @@ test.describe('command blocks (PowerShell 7)', () => {
 });
 
 test.describe('command blocks (WSL bash)', () => {
+  test.skip(!win, 'WSL is only on Windows');
+
   test('opens from the menu, runs commands and shows a full-screen program', async ({ ad }) => {
     const { page } = ad;
     await page.getByRole('button', { name: /new tab/i }).nth(1).click();
