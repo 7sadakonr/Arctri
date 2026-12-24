@@ -321,6 +321,8 @@ node node_modules/electron/install.js   # only if Electron's binary is missing
 npm run dev
 ~~~
 
+On macOS, node-pty's prebuilt `spawn-helper` is installed without its execute bit, so shells cannot start. The `dev`, `preview`, `test:e2e` and `test:integration` scripts fix this themselves. If you run a tool directly (for example `npx playwright test`) and see `posix_spawnp failed`, run `node scripts/fix-spawn-helper.mjs` once.
+
 Useful scripts:
 
 | Command | Purpose |
