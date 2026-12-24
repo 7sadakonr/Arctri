@@ -85,6 +85,16 @@ describe('SessionManager', () => {
     expect(second.nonce).not.toBe(info.nonce);
   });
 
+  it('resumes a PTY left paused by a page that will never acknowledge', async () => {
+    const { m, pty } = setup();
+    const { id } = await m.create(spec);
+    pty.emit('x'.repeat(3 * 1024 * 1024));
+    expect(pty.paused).toBe(true);
+    m.resetFlow(id);
+    expect(pty.paused).toBe(false);
+    expect(() => m.resetFlow('nope')).not.toThrow();
+  });
+
   it('follows the shell through hello, prompt, command, finish, and records history', async () => {
     const { m, pty, last, cmds } = setup();
     const { nonce: n } = await m.create(spec);
