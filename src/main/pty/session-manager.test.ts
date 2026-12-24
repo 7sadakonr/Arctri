@@ -6,7 +6,7 @@ import { encodeB64 } from '@shared/osc/protocol';
 import type { ShellProfile } from '@shared/types/env';
 import { FOLDER_MISSING, type SessionInfo, type SessionSpec } from '@shared/types/session';
 import type { PtyBackend, PtyProcess, PtySpawnOptions } from './pty-backend';
-import { SessionManager, type FinishedCommand } from './session-manager';
+import { SessionManager, type FinishedCommand, type SessionManagerDeps } from './session-manager';
 
 class FakePty implements PtyProcess {
   pid = 4242;
@@ -35,7 +35,7 @@ const profile: ShellProfile = {
   executable: 'C:\\wsl.exe', integration: 'blocks'
 };
 
-function setup(opts: { helloTimeoutMs?: number; profile?: ShellProfile } = {}) {
+function setup(opts: { helloTimeoutMs?: number; profile?: ShellProfile; onAgentReport?: SessionManagerDeps['onAgentReport'] } = {}) {
   const pty = new FakePty();
   const infos: SessionInfo[] = [];
   const out: string[] = [];
@@ -53,6 +53,7 @@ function setup(opts: { helloTimeoutMs?: number; profile?: ShellProfile } = {}) {
     onData: (_id, c) => out.push(c),
     onInfo: (i) => infos.push(i),
     onCommand: (c) => cmds.push(c),
+    ...(opts.onAgentReport ? { onAgentReport: opts.onAgentReport } : {}),
     killTree: async (pid) => void killed.push(pid),
     killTreeSync: (pid) => void killedSync.push(pid),
     snapshotTrees: async () => new Map(), // the real one asks PowerShell on Windows, seconds per call
@@ -202,6 +203,21 @@ describe('SessionManager', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('hands an OSC 7501 report to the status service only from a tab that runs an agent and carries its nonce', async () => {
+    const reports: unknown[] = [];
+    const { m, pty } = setup({ onAgentReport: (id, agent, r) => void reports.push([agent, r]) });
+    const { nonce: n } = await m.create(spec);
+    const report = (nonce: string, state: string, extra = '') => `\x1b]7501;nonce=${nonce};state=${state}${extra}\x07`;
+    pty.emit(hello(n) + mark(n, 'A') + mark(n, 'B'));
+    pty.emit(report(n, 'working')); // a plain shell: ordinary output, not an agent
+    expect(reports).toEqual([]);
+    pty.emit(cmd(n, 1, 'claude') + mark(n, 'C'));
+    pty.emit(report('forged', 'blocked'));
+    expect(reports).toEqual([]);
+    pty.emit(report(n, 'blocked', ';msg=need%20OK'));
+    expect(reports).toEqual([['claude-code', { state: 'blocked', message: 'need OK' }]]);
   });
 
   it('marks the tab while an agent CLI typed in the shell is running, and clears it afterwards', async () => {

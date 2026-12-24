@@ -13,13 +13,15 @@ import { refreshChanges } from '@/features/agents/useChanges';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { useSessions } from '@/stores/sessions';
+import { useStili } from '@/stores/stili';
 import { useUi } from '@/stores/ui';
 import { tNow } from '@/lib/i18n';
 import { warnAgentStarted } from '@/features/launcher/preWork';
 import { QuitConfirmDialog } from '@/features/quit/QuitConfirmDialog';
 import { PreWorkCheckDialog } from '@/features/launcher/PreWorkCheckDialog';
 import { useAgentStatus } from '@/stores/agent-status';
-import { forgetNotified, notifyStatus } from '@/features/attention/notify';
+import { useAgentTeams } from '@/stores/agent-teams';
+import { forgetNotified, notifyFromAgent, notifyStatus } from '@/features/attention/notify';
 import { defaultProfile, openShell, rememberProject, wasClosedHere } from '@/features/launcher/actions';
 import { refreshAgents } from '@/features/launcher/NewTabMenu';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
@@ -143,6 +145,7 @@ export function App() {
     });
     const offClosed = api.sessions.onClosed((id) => {
       forgetNotified(id);
+      useAgentTeams.getState().set(id, []);
       useSessions.getState().remove(id);
       useGitSyncStore.getState().forget(id);
     });
@@ -154,6 +157,8 @@ export function App() {
       useAgentStatus.getState().set(id, status);
       if (status) notifyStatus(prev, status);
     });
+    const offNotify = api.agentStatus.onNotifyRequest(notifyFromAgent);
+    const offTeam = api.agentStatus.onTeam(({ sessionId, members }) => useAgentTeams.getState().set(sessionId, members));
     // an agent reads another agent: the main process asks what that tab shows
     const offScreen = api.screen.onRequest(({ requestId, sessionId, lines }) => {
       if (!peekHost(sessionId)) return void api.screen.reply(requestId, null);
@@ -163,6 +168,8 @@ export function App() {
     });
     const offSpaces = api.spaces.onChanged((list) => useSpaces.getState().set(list));
     void api.spaces.list().then((l) => useSpaces.getState().set(l), () => undefined);
+    const offStili = api.stili.onChanged((s) => useStili.getState().set(s));
+    void api.stili.get().then((s) => useStili.getState().set(s), () => undefined);
     const offUpdate = api.update.onStatus((s) => useUpdate.getState().setStatus(s));
     void api.update.getStatus().then((s) => useUpdate.getState().setStatus(s), () => undefined);
     const offSync = api.gitSync.onChanged(({ sessionIds, snapshot }) => useGitSyncStore.getState().set(sessionIds, snapshot));
@@ -182,7 +189,10 @@ export function App() {
     void bootstrap().finally(() => useSessions.getState().setBooted());
     return () => {
       offStatus();
+      offNotify();
+      offTeam();
       offSpaces();
+      offStili();
       offScreen();
       offUpdate();
       offSync();

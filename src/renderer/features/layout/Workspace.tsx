@@ -3,6 +3,7 @@ import { cn } from '@/lib/cn';
 import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
 import { SessionView } from '../terminal/SessionView';
+import { TranscriptView } from '../viewer/TranscriptView';
 import { FileTabView } from '../viewer/FileTabView';
 import { useDrag, useDragCleanup } from './dnd';
 import { DragLayer } from './DragLayer';
@@ -28,6 +29,7 @@ function PaneGroup({ id }: { id: string }) {
   const group = useLayout((s) => s.groups[id]);
   const focused = useLayout((s) => s.focused === id);
   const tabs = useLayout((s) => s.tabs);
+  const multi = useLayout((s) => Object.keys(s.groups).length > 1);
   const goingAway = useDrag((s) => !!s.info?.sourceAlone && s.info.sourceGroup === id);
   const isNew = useRef(seenGroups.size > 0 && !seenGroups.has(id));
   seenGroups.add(id);
@@ -48,6 +50,13 @@ function PaneGroup({ id }: { id: string }) {
           if (!tab) return null;
           const front = group.active === k;
           if (tab.kind === 'session') return <SessionTab key={k} sessionId={tab.sessionId} active={front} focused={focused} />;
+          // a transcript stays mounted behind the front tab (like a terminal), so its scroll place and text are there when the tab comes back
+          if (tab.kind === 'transcript')
+            return (
+              <div key={k} className={cn('absolute inset-0', !front && 'hidden')}>
+                <TranscriptView sessionId={tab.sessionId} agentId={tab.agentId} />
+              </div>
+            );
           if (!front) return null;
           return (
             <div key={k} className="absolute inset-0">
@@ -56,6 +65,9 @@ function PaneGroup({ id }: { id: string }) {
           );
         })}
       </div>
+      {multi && focused && (
+        <div aria-hidden data-testid="focus-frame" className="pointer-events-none absolute inset-0 z-20 border border-[var(--ad-focus-ring)]" />
+      )}
     </div>
   );
 }

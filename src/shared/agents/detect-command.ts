@@ -53,13 +53,26 @@ function segments(text: string): Array<{ text: string; piped: boolean }> {
 const programName = (word: string): string =>
   word.replace(/^.*[\\/]/, '').toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, '');
 
-function detectSegment(seg: string, shell: ShellKind): AgentId | undefined {
+interface Found {
+  agentId: AgentId;
+  stili?: true;
+}
+
+function detectSegment(seg: string, shell: ShellKind): Found | undefined {
   const words = tokenize(seg, seg.length, shell).tokens.map((t) => t.value);
   let i = 0;
   while (i < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!) || WRAPPERS.has(programName(words[i]!)))) i++;
   const first = words[i];
   if (!first) return undefined;
   const rest = words.slice(i + 1);
+
+  // `stili work` opens Claude Code in the same tab; its other subcommands are not an agent
+  if (programName(first) === 'stili') {
+    if (rest[0] !== 'work') return undefined;
+    const passed = rest.slice(1);
+    if (passed.some((a) => INFO_FLAGS.has(a) || a === '-p' || a === '--print')) return undefined;
+    return { agentId: 'claude-code', stili: true };
+  }
 
   let agent: AgentId | undefined = PROGRAMS[programName(first)];
   let args = rest;
@@ -84,14 +97,11 @@ function detectSegment(seg: string, shell: ShellKind): AgentId | undefined {
   if (firstPositional && ONE_SHOT[agent].has(firstPositional) && args.indexOf(firstPositional) === args.findIndex((a) => !a.startsWith('-'))) {
     return undefined;
   }
-  return agent;
+  return { agentId: agent };
 }
 
-/**
- * Which interactive agent CLI a typed command starts, if any. Based on the command text the shell integration
- * reports, never on what is drawn on screen. One-shot uses (`claude -p`, `codex exec`, `--version`) do not count.
- */
-export function detectAgentCommand(text: string, shell: ShellKind): AgentId | undefined {
+/** The last segment of the line that starts an agent. */
+function detectLine(text: string, shell: ShellKind): Found | undefined {
   const segs = segments(text);
   for (let i = segs.length - 1; i >= 0; i--) {
     const seg = segs[i]!;
@@ -102,6 +112,14 @@ export function detectAgentCommand(text: string, shell: ShellKind): AgentId | un
   return undefined;
 }
 
+/**
+ * Which interactive agent CLI a typed command starts, if any. Based on the command text the shell integration
+ * reports, never on what is drawn on screen. One-shot uses (`claude -p`, `codex exec`, `--version`) do not count.
+ */
+export function detectAgentCommand(text: string, shell: ShellKind): AgentId | undefined {
+  return detectLine(text, shell)?.agentId;
+}
+
 /** A word that can be typed back into a shell as it is. */
 export const isAliasName = (word: string): boolean => /^[A-Za-z0-9_.-]+$/.test(word);
 
@@ -109,6 +127,8 @@ export interface AgentRun {
   agentId: AgentId;
   /** Set when the agent was reached through a shell alias. `name` is there when typing it again starts the same thing. */
   viaAlias?: { name?: string };
+  /** A stili worker tab: it was opened with `stili work`. */
+  stili?: true;
 }
 
 /**
@@ -116,12 +136,12 @@ export interface AgentRun {
  * filled in. An alias may point at another account or API, so a caller must not take it for the plain agent.
  */
 export function detectAgentRun(typed: string, expanded: string | undefined, shell: ShellKind): AgentRun | undefined {
-  const own = detectAgentCommand(typed, shell);
-  if (own) return { agentId: own };
-  const agentId = expanded ? detectAgentCommand(expanded, shell) : undefined;
-  if (!agentId) return undefined;
+  const own = detectLine(typed, shell);
+  if (own) return own;
+  const found = expanded ? detectLine(expanded, shell) : undefined;
+  if (!found) return undefined;
   const word = typed.trim().split(/\s+/)[0]!;
   // the first word is the alias only if it is the one command of the line and the shell replaced it
   const named = segments(typed).length === 1 && isAliasName(word) && expanded!.trim().split(/\s+/)[0] !== word;
-  return { agentId, viaAlias: named ? { name: word } : {} };
+  return { ...found, viaAlias: named ? { name: word } : {} };
 }

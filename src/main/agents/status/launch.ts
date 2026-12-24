@@ -8,7 +8,7 @@ export const isSafeHookPath = (p: string): boolean => SAFE_PATH.test(p) && !p.in
 
 const CLAUDE_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest',
-  'Elicitation', 'ElicitationResult', 'Notification', 'Stop', 'SessionEnd'
+  'Elicitation', 'ElicitationResult', 'Notification', 'Stop', 'SessionEnd', 'SubagentStart', 'SubagentStop'
 ] as const;
 
 /** A settings file for `claude --settings`: it adds to the user's own settings and never replaces them. */

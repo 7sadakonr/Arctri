@@ -25,6 +25,7 @@ import { isSafeExternalOpen, MAX_PDF_BYTES } from '../files/io';
 import { pdfAssetDir } from '../paths';
 import type { WslManager } from '../wsl/wsl-manager';
 import { mark } from '../timing';
+import { readTranscriptFile } from '../agents/transcript-view';
 import { logger, logTail } from '../logger';
 import { PortHub } from './port-hub';
 
@@ -38,6 +39,7 @@ import type { EnvironmentRef, EnvPath } from '@shared/types/env';
 import type { RepoSpaceSettings } from '@shared/types/space';
 import type { SpaceService } from '../spaces/space-service';
 import type { ScreenReader } from '../spaces/screen-reader';
+import type { StiliService } from '../stili/stili-service';
 
 export interface Services {
   sessions: SessionManager;
@@ -47,6 +49,8 @@ export interface Services {
   completion?: { query(req: { requestId: number; sessionId: string; line: string; cursor: number }): Promise<CompletionResponse> };
   agents?: { detect(refresh: boolean): Promise<AgentEntry[]> };
   agentStatus: AgentStatusService;
+  /** Arctri's commands in the agents on this computer (an agent that is not here reads `not-found`). */
+  agentSkills: { status(): Promise<{ claude: string; codex: string; antigravity: string }>; enable(): Promise<boolean>; disable(): Promise<boolean> };
   savedSessions: () => SavedSession[];
   workspaces: import('../persistence/workspace-repo').WorkspaceRepo;
   /** Quits the app and ends the terminals the background process holds (after asking when work is running). */
@@ -62,6 +66,7 @@ export interface Services {
   update: UpdateService;
   spaces: SpaceService;
   screens: ScreenReader;
+  stili: StiliService;
   spaceSettings: { get(repo: EnvPath): RepoSpaceSettings; set(repo: EnvPath, v: RepoSpaceSettings): void };
   getWindow: () => BrowserWindow | undefined;
   origins: () => string[];
@@ -153,7 +158,7 @@ export function registerIpc(s: Services, hub: PortHub): void {
   r.handle('spaces:list', () => s.spaces.list());
   r.handle('spaces:create', ({ fromSpaceId, branch }) => s.spaces.create({ fromSpaceId, open: 'shell', ...(branch ? { branch } : {}) }));
   r.handle('spaces:checkouts', ({ id }) => s.spaces.listCheckouts(id));
-  r.handle('spaces:openCheckout', ({ id, path }) => s.spaces.openCheckout(id, path));
+  r.handle('spaces:openCheckout', ({ id, path, name }) => s.spaces.openCheckout(id, path, name));
   r.handle('spaces:ensureProject', ({ cwd }) => s.spaces.ensureProject(cwd as EnvPath));
   r.handle('spaces:addWorkspace', ({ cwd }) => s.spaces.addWorkspace(cwd as EnvPath));
   r.handle('spaces:duplicate', ({ id }) => s.spaces.duplicate(id));
@@ -178,6 +183,10 @@ export function registerIpc(s: Services, hub: PortHub): void {
     s.spaceSettings.set(repo, settings);
     return { ok: true as const };
   });
+
+  // The stili board, read-only. The snapshot carries no token; opening the board happens in the main process.
+  r.handle('stili:get', () => s.stili.get());
+  r.handle('stili:openBoard', () => s.stili.openBoard());
 
   r.handle('git:changes', async ({ sessionId }) => {
     const info = s.sessions.get(sessionId);
@@ -503,6 +512,12 @@ export function registerIpc(s: Services, hub: PortHub): void {
     return { enabled: ok, available: true, changed: ok };
   });
 
+  r.handle('agents:agentSkills', async ({ action }) => {
+    if (action === 'status') return s.agentSkills.status();
+    const changed = action === 'enable' ? await s.agentSkills.enable() : await s.agentSkills.disable();
+    return { ...(await s.agentSkills.status()), changed };
+  });
+
   r.handle('agents:antigravityHooks', async ({ env, action }) => {
     if (env.kind === 'windows') return { enabled: false, outdated: false, available: false };
     const script = env.kind === 'wsl' ? await s.wsl.toPosix(env.distro, hookScript()) : hookScript();
@@ -522,6 +537,10 @@ export function registerIpc(s: Services, hub: PortHub): void {
   });
 
   r.handle('agentStatus:list', () => s.agentStatus.list());
+  r.handle('agentTranscript:read', async ({ sessionId, agentId, since }) => {
+    const file = s.agentStatus.subagentTranscriptFile(sessionId, agentId);
+    return file ? readTranscriptFile(file, since) : null;
+  });
   r.handle('agentStatus:markRead', ({ sessionId }) => s.agentStatus.markRead(sessionId));
   r.handle('agentStatus:active', ({ sessionId }) => s.agentStatus.setActive(sessionId));
   r.handle('agentStatus:input', ({ sessionId, kind }) => s.agentStatus.userInput(sessionId, kind));

@@ -95,6 +95,91 @@ describe('claude hook parsing', () => {
   });
 });
 
+describe('subagent hooks', () => {
+  const hook = (payload: object) => parseEnvelope(env('claude', payload), 'n1', b);
+  it('become roster events that carry the subagent and no state of the agent', () => {
+    expect(hook({ hook_event_name: 'SubagentStart', session_id: 'L1', agent_id: 'a768ba97ea0634779', agent_type: 'Explore' })?.subagent).toEqual({ phase: 'start', id: 'a768ba97ea0634779', type: 'Explore' });
+    expect(hook({ hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: '' })?.subagent).toEqual({ phase: 'stop', id: 'a1', type: '' });
+    expect(hook({ hook_event_name: 'SubagentStart', agent_type: 'Explore' })).toBeNull();
+    expect(hook({ hook_event_name: 'SubagentStart', agent_id: '../x', agent_type: 'Explore' })).toBeNull();
+  });
+  it('reach the roster without touching the state of the agent', () => {
+    const subs: unknown[] = [];
+    const svc = new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-sub-')), windowFocused: () => true, onChanged: () => {}, onSubagent: (id, s) => subs.push([id, s]) });
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash' })!, sessionId: 'a' });
+    const before = svc.list().find((x) => x.sessionId === 'a');
+    svc.apply({ ...hook({ hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' })!, sessionId: 'a' });
+    expect(subs).toEqual([['a', { phase: 'start', id: 'a1', type: 'Explore' }]]);
+    expect(svc.list().find((x) => x.sessionId === 'a')).toBe(before);
+  });
+  it('have their transcript read from beside the session transcript, and only for a plain id', () => {
+    const svc = new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-sub-')), windowFocused: () => true, onChanged: () => {}, transcriptFile: (_id, p) => p });
+    expect(svc.subagentTranscriptFile('a', 'a1')).toBeNull(); // the session has named no transcript yet
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', transcript_path: '/h/.claude/projects/p/S1.jsonl' })!, sessionId: 'a' });
+    expect(svc.subagentTranscriptFile('a', 'a1')).toBe('/h/.claude/projects/p/S1/subagents/agent-a1.jsonl');
+    expect(svc.subagentTranscriptFile('a', '../../etc/passwd')).toBeNull();
+    expect(svc.subagentTranscriptFile('a', '')).toBeNull();
+  });
+  it('are in the settings Arctri hands to Claude Code', () => {
+    const hooks = (JSON.parse(claudeSettings('/x/hook.sh')) as { hooks: Record<string, unknown> }).hooks;
+    expect(Object.keys(hooks)).toEqual(expect.arrayContaining(['SubagentStart', 'SubagentStop']));
+  });
+});
+
+describe('what an agent says about itself', () => {
+  const hook = (payload: object) => parseEnvelope(env('claude', payload), 'n1', b);
+  const mk = () => new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-rep-')), windowFocused: () => true, onChanged: () => {} });
+
+  it('keeps the id of its Claude Code session (the team rows and pasted images follow it)', () => {
+    const svc = mk();
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: 'S1' })!, sessionId: 'a' });
+    expect(svc.list()[0]!.agentSessionId).toBe('S1');
+    svc.report('a', 'claude-code', { state: 'working' }, 'mcp-report');
+    expect(svc.list()[0]!.agentSessionId).toBe('S1');
+  });
+
+  it('is not undone by the PostToolUse of the call that made it, but is by the next real event', () => {
+    const svc = mk();
+    const t0 = Date.now();
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'mcp__arctri__agent_report_status' })!, sessionId: 'a', timestamp: t0 });
+    svc.report('a', 'claude-code', { state: 'blocked', message: 'need a decision' }, 'mcp-report');
+    const at = svc.list()[0]!.timestamp;
+    svc.apply({ ...hook({ hook_event_name: 'PostToolUse', tool_name: 'mcp__arctri__agent_report_status' })!, sessionId: 'a', timestamp: at + 20 });
+    expect(svc.list()[0]!.state).toBe('needs-approval');
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash' })!, sessionId: 'a', timestamp: at + 4000 });
+    expect(svc.list()[0]!.state).toBe('working');
+  });
+
+  it('does not keep the transcript of an agent that ended for the next one in the tab', () => {
+    const svc = new AgentStatusService({ root: mkdtempSync(join(tmpdir(), 'arctri-rep-')), windowFocused: () => true, onChanged: () => {}, transcriptFile: (_i, p) => p });
+    svc.apply({ ...hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', transcript_path: '/h/p/S1.jsonl' })!, sessionId: 'a' });
+    expect(svc.subagentTranscriptFile('a', 'x1')).not.toBeNull();
+    svc.clear('a');
+    expect(svc.subagentTranscriptFile('a', 'x1')).toBeNull();
+  });
+});
+
+describe('claude Stop with background tasks', () => {
+  const stop = (background_tasks: unknown) => parseClaudeHook({ hook_event_name: 'Stop', background_tasks }, b)?.state;
+
+  it('is still working while a subagent runs', () => {
+    expect(stop([{ type: 'shell', status: 'running' }, { type: 'subagent', status: 'running', id: 'x' }])).toBe('working');
+  });
+
+  it('is finished when no subagent runs, whatever else does', () => {
+    expect(stop(undefined)).toBe('finished');
+    expect(stop([])).toBe('finished');
+    expect(stop([{ type: 'shell', status: 'running' }])).toBe('finished');
+    expect(stop([{ type: 'subagent', status: 'completed' }])).toBe('finished');
+  });
+
+  it('keeps the event when the list has an unexpected shape', () => {
+    expect(stop('none')).toBe('finished');
+    expect(stop([null])).toBe('finished');
+    expect(stop([{ type: 1 }])).toBe('finished');
+  });
+});
+
 describe('codex notify parsing', () => {
   it('only a finished turn is reported, never an approval', () => {
     expect(parseCodexNotify({ type: 'agent-turn-complete', 'thread-id': 't1' }, b)).toMatchObject({ state: 'finished', agentSessionId: 't1', source: 'codex-notify' });
@@ -359,6 +444,18 @@ describe('state machine through the service', () => {
     svc.apply(hook({ state: 'working' }));
     svc.terminalSignal('a', 'claude-code');
     expect(state(svc)).toBe('working');
+  });
+
+  it('an agent report (OSC 7501 or the MCP tool) sets the state and a message, and a later hook event drops the message', () => {
+    const { svc } = make();
+    svc.report('a', 'claude-code', { state: 'working', message: 'running tests' }, 'osc-7501');
+    expect(state(svc)).toBe('working');
+    expect(svc.list().find((x) => x.sessionId === 'a')?.message).toBe('running tests');
+    svc.report('a', 'claude-code', { state: 'blocked', message: 'need a decision' }, 'mcp-report');
+    expect(state(svc)).toBe('needs-approval'); // a nonce-checked report may claim a blocked state
+    svc.report('a', 'claude-code', { state: 'done' }, 'osc-7501');
+    expect(state(svc)).toBe('finished');
+    expect(svc.list().find((x) => x.sessionId === 'a')?.message).toBeUndefined();
   });
 
   it('events left by an ended agent are discarded, not applied to the next agent in the same tab', () => {

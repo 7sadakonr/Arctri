@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import {
   activeSessionOf, applyDrop, closeSessionTabs, closeTab, dropOnEdge, dropOnRoot, emptyLayout, focusGroup, focusStep, groupOf,
-  insertBeside, insertTab, moveTab, openEmptyGroup, openFile, pinFirst, pruneEmpty, reveal, sessionKey, toggleZoom, updateFile, type DropTarget, type LayoutState, type OpenFile
+  insertBeside, insertTab, moveTab, openEmptyGroup, openFile, openTranscript, pinFirst, pruneEmpty, reveal, sessionKey, toggleZoom, updateFile, type DropTarget, type LayoutState, type OpenFile
 } from '@/features/layout/model';
 import { setSizes as setTreeSizes, type Edge } from '@/features/layout/tree';
 import { useEditors, parkedText } from './editors';
@@ -16,6 +16,7 @@ interface LayoutActions {
   activate(key: string): void;
   focus(groupId: string): void;
   openFile(f: OpenFile): void;
+  openTranscript(t: { sessionId: string; agentId: string; title: string }): void;
   pinFile(key: string): void;
   setMode(key: string, mode: 'file' | 'diff'): void;
   close(key: string): void;
@@ -46,6 +47,7 @@ export const useLayout = create<LayoutState & LayoutActions>()((set) => {
     activate: (key) => apply((s) => reveal(s, key)),
     focus: (id) => apply((s) => focusGroup(s, id)),
     openFile: (f) => apply((s) => openFile(s, f)),
+    openTranscript: (t) => apply((s) => openTranscript(s, t)),
     pinFile: (key) => apply((s) => updateFile(s, key, { preview: false })),
     setMode: (key, mode) => apply((s) => updateFile(s, key, { mode })),
     close: (key) => {
@@ -124,9 +126,10 @@ useSessions.subscribe((s, prev) => {
     const key = sessionKey(s.activeId);
     if (groupOf(useLayout.getState(), key)) useLayout.getState().apply((l) => reveal(l, key));
     else {
-      // activated from elsewhere (a notification, the agents list): its Space comes to the front
+      // activated from elsewhere (a notification, the agents list): its Space comes to the front, and a session of the Space already
+      // in front that has no tab yet gets one (the switch adopts it), instead of leaving that Space blank
       const spaceId = useSpaces.getState().sessionSpace[s.activeId];
-      if (spaceId && spaceId !== useSpaces.getState().activeSpaceId) useSpaces.getState().requestSwitch?.(spaceId, s.activeId);
+      if (spaceId) useSpaces.getState().requestSwitch?.(spaceId, s.activeId);
     }
   }
 });

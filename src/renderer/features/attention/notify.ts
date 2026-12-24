@@ -40,3 +40,19 @@ export function notifyStatus(_prev: AgentStatus | undefined, next: AgentStatus):
   const body = info?.cwd?.path.split(/[\\/]/).filter(Boolean).pop() ?? '';
   void api.app.notify(next.sessionId, title, body);
 }
+
+/**
+ * An agent asked, with the `notify` tool, to tell the person something. It is dropped while they are looking at that very tab
+ * (the window in front and the tab active); otherwise it follows the same preferences as a status notification.
+ */
+export function notifyFromAgent(req: { sessionId: string; title: string; body: string }): void {
+  const looking = document.hasFocus() && useSessions.getState().activeId === req.sessionId;
+  if (looking) return;
+  const prefs = useUi.getState().prefs;
+  if (prefs.agentSoundAttention) playAlert('attention', false, req.sessionId);
+  if (prefs.agentToast) {
+    useUi.getState().toast(req.body ? `${req.title}\n${req.body}` : req.title, 'attention', { onClick: () => useSessions.getState().setActive(req.sessionId) });
+  }
+  if (!prefs.agentNotifications) return;
+  void api.app.notify(req.sessionId, req.title, req.body);
+}

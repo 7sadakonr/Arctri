@@ -41,6 +41,7 @@ function SessionIcon({ id }: { id: string }) {
 
 function TabIcon({ tab }: { tab: TabRef }) {
   if (tab.kind === 'session') return <SessionIcon id={tab.sessionId} />;
+  if (tab.kind === 'transcript') return <SessionIcon id={tab.sessionId} />;
   return <img src={iconUrl(baseName(tab.path ?? tab.rel), false)} alt="" width={14} height={14} draggable={false} className="shrink-0" />;
 }
 

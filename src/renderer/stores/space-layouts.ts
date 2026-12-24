@@ -2,7 +2,7 @@ import type { EnvPath } from '@shared/types/env';
 import type { SessionInfo } from '@shared/types/session';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
-import { activeSessionOf, emptyLayout, sessionKey, type LayoutState } from '@/features/layout/model';
+import { activeSessionOf, emptyLayout, insertTab, sessionKey, type LayoutState } from '@/features/layout/model';
 import { useLayout } from './layout';
 import { useSessions } from './sessions';
 import { spaceById, spaceForCwd, useSpaces } from './spaces';
@@ -22,10 +22,24 @@ export function switchSpace(spaceId: string, sessionId?: string): void {
     useSpaces.getState().setActive(spaceId);
     useLayout.setState({ ...next });
   }
+  adoptOrphans(spaceId);
   if (sessionId && useLayout.getState().tabs[sessionKey(sessionId)]) useLayout.getState().activate(sessionKey(sessionId));
   else {
     useLayout.getState().apply((l) => l);
     if (!activeSessionOf(useLayout.getState())) useSessions.setState({ activeId: undefined });
+  }
+}
+
+/**
+ * A running session of the Space in front that no tab shows (its tab was left on another Space's grid, or never made) gets one,
+ * so the Space is never blank while its agent is alive. Tabs are added beside the others without taking the focus.
+ */
+function adoptOrphans(spaceId: string): void {
+  const { sessionSpace } = useSpaces.getState();
+  const { infos, order } = useSessions.getState();
+  for (const id of order) {
+    if (!infos[id] || sessionSpace[id] !== spaceId || useLayout.getState().tabs[sessionKey(id)]) continue;
+    useLayout.getState().apply((l) => insertTab(l, { kind: 'session', key: sessionKey(id), sessionId: id }, { activate: false }));
   }
 }
 

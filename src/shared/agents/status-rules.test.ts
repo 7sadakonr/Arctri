@@ -7,6 +7,17 @@ const ev = (o: Partial<AgentStatusEvent>): AgentStatusEvent => ({
 });
 
 describe('status rules', () => {
+  it('keeps the start of the turn through an approval, and starts a new one after the turn ends', () => {
+    const w = reduceStatus(undefined, ev({ state: 'working', timestamp: 100 }), true);
+    const ask = reduceStatus(w, ev({ state: 'needs-approval', timestamp: 150 }), true);
+    const back = reduceStatus(ask, ev({ state: 'working', timestamp: 170 }), true);
+    expect(back.since).toBe(170);
+    expect(back.turnSince).toBe(100);
+    const done = reduceStatus(back, ev({ state: 'finished', timestamp: 200 }), true);
+    const next = reduceStatus(done, ev({ state: 'working', timestamp: 300 }), true);
+    expect(next.turnSince).toBe(300);
+  });
+
   it('only a high-confidence structured source may claim needs-approval', () => {
     expect(clampEvent(ev({ state: 'needs-approval' })).state).toBe('needs-approval');
     expect(clampEvent(ev({ state: 'needs-approval', confidence: 'medium' })).state).toBe('unknown');
