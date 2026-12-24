@@ -21,6 +21,8 @@ const shape = {
   filePanelWidth: z.number().int().min(200).max(600),
   spacesRailOpen: z.boolean(),
   spacesRailWidth: z.number().int().min(160).max(400),
+  /** The most of the left column, in percent, that the Agents list takes from the workspaces. */
+  spacesRailAgents: z.number().int().min(15).max(75),
   viewerWidth: z.number().int().min(280).max(1600),
   scrollback: z.number().int().min(1000).max(200000),
   agentNormalBuffer: z.boolean(),
@@ -68,6 +70,7 @@ export const prefsSchema = z.object({
   filePanelWidth: shape.filePanelWidth.default(280),
   spacesRailOpen: shape.spacesRailOpen.default(true),
   spacesRailWidth: shape.spacesRailWidth.default(220),
+  spacesRailAgents: shape.spacesRailAgents.default(40),
   viewerWidth: shape.viewerWidth.default(560),
   scrollback: shape.scrollback.default(10000),
   agentNormalBuffer: shape.agentNormalBuffer.default(false),

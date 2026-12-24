@@ -192,3 +192,41 @@ test('a `stili work` tab gets the agent bar and comes back with `stili work`, no
     await stili.close();
   }
 });
+
+test('many agents leave the workspaces in view; the line between them is dragged and the list folds', async () => {
+  const h = home();
+  const { dir, worktree } = repo();
+  const many = board(dir, worktree);
+  many.tasks = Array.from({ length: 30 }, (_, i) => ({ ...many.tasks[0]!, id: `c${i}`, key: `ARC-${i + 100}`, title: `Running card ${i}` }));
+  const stili = await fakeStili(h.stiliHome, many);
+  try {
+    const f = await launch(h.env);
+    try {
+      const { page } = f;
+      await waitForEditor(page);
+      await addProject(page, dir);
+      await expect(page.locator('[data-testid="space-agent"][data-card]')).toHaveCount(30, { timeout: 30_000 });
+
+      const list = page.getByTestId('agents-list');
+      const height = async () => (await list.boundingBox())!.height;
+      for (const row of await page.getByTestId('space-row').all()) await expect(row).toBeInViewport();
+      const before = await height();
+
+      const line = (await page.getByTestId('agents-resize').boundingBox())!;
+      await page.mouse.move(line.x + 40, line.y);
+      await page.mouse.down();
+      await page.mouse.move(line.x + 40, line.y + 150, { steps: 5 });
+      await page.mouse.up();
+      await expect.poll(height).toBeLessThan(before - 100);
+      if (process.env['STILI_SHOT']) await page.screenshot({ path: process.env['STILI_SHOT'] });
+
+      await page.getByTestId('agents-fold').click();
+      await expect(list).toBeHidden();
+      await expect(page.getByTestId('agents-fold')).toContainText('30');
+    } finally {
+      await f.app.close().catch(() => undefined);
+    }
+  } finally {
+    await stili.close();
+  }
+});

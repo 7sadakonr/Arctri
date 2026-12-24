@@ -241,6 +241,7 @@ export const th: Record<MessageKey, string> = {
   'spaces.menu.remove': 'เอาออกจากรายการ',
   'spaces.priority': 'priority',
   'spaces.agents': 'Agents',
+  'spaces.resizeAgents': 'ความสูงของรายการ Agents',
   'spaces.folder.collapse': 'พับ',
   'spaces.folder.expand': 'กาง',
   'spaces.noAgents': 'ยังไม่มี agent ทำงานอยู่',

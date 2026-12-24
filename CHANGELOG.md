@@ -2,6 +2,7 @@
 
 ## 0.7.0-beta
 
+- **Left column.** Drag the line between Workspaces and Agents to share the height (double-click puts it back), or click the Agents heading to fold the list. The workspaces always keep some room.
 - **stili (macOS, Linux).** A card of the local stili board that is working or waiting for you is one row of the Agents list, marked with its key; steps and subagents are read on the board or on hover. Start a worker from a workspace's menu or the command palette. Arctri does not merge or delete stili's own worktrees.
 - **Worktrees.** Merge in a worktree's menu now merges and removes it at once, without an agent; the agent is asked only when there is a conflict. Uncommitted changes on the branch being merged into stop the merge.
 - **Worktrees.** A worktree that an agent opened is merged and removed by itself when its agent finishes. This is on by default and can be switched off in Settings.

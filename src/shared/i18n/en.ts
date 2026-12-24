@@ -239,6 +239,7 @@ export const en = {
   'spaces.menu.remove': 'Remove from the list',
   'spaces.priority': 'priority',
   'spaces.agents': 'Agents',
+  'spaces.resizeAgents': 'Height of the Agents list',
   'spaces.folder.collapse': 'Collapse',
   'spaces.folder.expand': 'Expand',
   'spaces.noAgents': 'No agents running',
