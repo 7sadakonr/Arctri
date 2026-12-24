@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.1-beta
+
+- **stili (macOS, Linux).** The left column shows the cards, steps and agents of the local stili board for the projects open as workspaces; a card opens its worker tab or worktree. Start a worker from a workspace's menu or the command palette. Arctri does not merge or delete stili's own worktrees.
+- **Worktrees.** Merge in a worktree's menu now merges and removes it at once, without an agent; the agent is asked only when there is a conflict. Uncommitted changes on the branch being merged into stop the merge.
+- **Worktrees.** A worktree that an agent opened is merged and removed by itself when its agent finishes. This is on by default and can be switched off in Settings.
+- **Agents list.** Agents are grouped by state, then by workspace, with a worktree under the workspace it was made from. A folded folder stays folded when its agent changes state. Agent rows are named after the session.
+- **Agents list.** The working clock counts the whole turn; an approval or a question no longer restarts it.
+- **Agents.** Click a teammate or subagent row to read its transcript live.
+- **Agents.** Fixed: Claude Code no longer shows as finished while a background subagent is still running. Teammate and subagent rows are cleared when the team or the agent is gone.
+- **Split panes.** The focused pane has a frame.
+- **Terminal.** Fixed: after a split, or with a long prompt, the terminal could stay very narrow and wrap the output of every command there. Commands now use the full width of the pane.
+- **Files.** Fixed: Mermaid diagrams in Markdown no longer blink back to loading when the viewer redraws.
+- **macOS.** Install Arctri also adds Arctri's commands to Claude Code, Codex and Antigravity where it finds them, and shows which ones got them.
+- **macOS.** Install Arctri always shows its own version, never an old one, if its details file cannot be read.
+- **Installers.** The app is packaged with only its built files, not the whole project folder.
+
 ## 0.7.0-beta
 
 - **Terminal.** Only one block is open at a time: opening a block folds the one that was open.
