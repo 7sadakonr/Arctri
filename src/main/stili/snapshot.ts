@@ -30,13 +30,15 @@ const taskSchema = z.object({
   reason: maybe,
   prUrl: maybe,
   session: maybe,
+  adopted: z.boolean().optional().catch(undefined),
+  startedAt: z.number().int().positive().optional().catch(undefined),
   ws: wsSchema,
   steps: optionalList,
   team: z.object({ members: optionalList }).optional().catch(undefined)
 });
 const stepSchema = z.object({ id: text, title: text, status: z.enum(['todo', 'doing', 'done', 'failed']), ws: wsSchema });
 const memberSchema = z.object({ id: text, name: text });
-const runningSchema = z.object({ agents: z.record(text, z.unknown()).optional().catch(undefined), questions: optionalList });
+const runningSchema = z.object({ agents: z.record(text, z.unknown()).optional().catch(undefined), questions: optionalList, now: maybe });
 const runningState = z.enum(['busy', 'waiting', 'paused', 'idle']);
 const sessionSchema = z.object({ sessionId: text, projectId: maybe, worker: z.boolean().catch(false), agents: optionalList });
 const terminalAgentSchema = z.object({ id: text, type: maybe, title: maybe, status: z.enum(['doing', 'done']), activity: maybe, parent: maybe });
@@ -105,6 +107,7 @@ export function toSnapshot(raw: unknown, folderExists: (p: string) => boolean): 
 
     const reason = t.reason ? firstLine(t.reason, 300) : '';
     const worktree = worktreeOf(t.ws);
+    const doing = run.success && run.data.now ? firstLine(run.data.now, 120) : '';
     return {
       id: t.id,
       projectId: t.projectId,
@@ -116,6 +119,9 @@ export function toSnapshot(raw: unknown, folderExists: (p: string) => boolean): 
       ...(t.session ? { sessionId: t.session } : {}),
       ...(worktree ? { worktree } : {}),
       ...(t.ws?.branch ? { branch: t.ws.branch } : {}),
+      ...(t.adopted ? { terminal: true as const } : {}),
+      ...(t.startedAt ? { startedAt: t.startedAt } : {}),
+      ...(doing ? { now: doing } : {}),
       steps,
       agents,
       asks: ((run.success && run.data.questions?.length) || 0) + questions.filter((q) => session && q.sessionId === session).length

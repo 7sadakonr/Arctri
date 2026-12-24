@@ -3,7 +3,8 @@ import type { AgentStatus } from '@shared/types/agent-status';
 import type { SessionInfo } from '@shared/types/session';
 import type { Space } from '@shared/types/space';
 import type { StiliCard, StiliSnapshot } from '@shared/types/stili';
-import { cardFive, cardName, cardsFor, stepName, tabOfCard } from './model';
+import type { AgentRow } from '../spaces/priority';
+import { cardDetails, cardFive, cardName, cardsFor, tabOfCard, withCards } from './model';
 
 const card = (patch: Partial<StiliCard> = {}): StiliCard => ({
   id: 'c1', projectId: 'p1', key: 'ARC-1', title: 'Fix the login page', status: 'running', steps: [], agents: [], asks: 0, ...patch
@@ -16,28 +17,55 @@ const space = (id: string, patch: Partial<Space> = {}): Space => ({
 const snapshot = (cards: StiliCard[], path = '/w/proj/'): StiliSnapshot => ({ state: 'on', projects: [{ id: 'p1', name: 'proj', path, workers: 0 }], cards });
 
 describe('cardsFor', () => {
-  it('matches a project to the oldest project workspace of the repository', () => {
-    const spaces = [space('wt', { kind: 'worktree', createdAt: 0 }), space('new', { createdAt: 5 }), space('old', { createdAt: 2 })];
-    expect(cardsFor(snapshot([card()]), spaces).rows.map((r) => r.spaceId)).toEqual(['old']);
+  const ids = (cards: StiliCard[], spaces: Space[] = [space('a')]) => cardsFor(snapshot(cards), spaces).map((r) => r.card.id);
+
+  it('lists only the cards that work or wait for the person', () => {
+    const all = (['running', 'escalated', 'queued', 'pr', 'done', 'stopped', 'backlog', 'closed'] as const).map((status) => card({ id: status, status }));
+    expect(ids(all)).toEqual(['running', 'escalated']);
+    expect(ids([card({ id: 'asks', status: 'queued', asks: 1 })])).toEqual(['asks']);
   });
 
-  it('falls back to the first workspace of the repository', () => {
-    const spaces = [space('a', { kind: 'worktree' }), space('b', { kind: 'worktree' })];
-    expect(cardsFor(snapshot([card()]), spaces).rows[0]?.spaceId).toBe('a');
+  it('leaves out a card typed in a terminal: its tab is the agent', () => {
+    expect(ids([card({ terminal: true })])).toEqual([]);
   });
 
-  it('matches nothing for another folder or a workspace that is not local', () => {
+  it('puts a card under the open workspace of its worktree, else the oldest workspace of the project', () => {
+    const tree = { env: 'local', path: '/w/proj/.stili/worktrees/c1' } as Space['path'];
+    const spaces = [space('new', { createdAt: 5 }), space('old', { createdAt: 2 }), space('wt', { kind: 'worktree', path: tree })];
+    const at = (c: StiliCard) => cardsFor(snapshot([c]), spaces)[0]?.spaceId;
+    expect(at(card())).toBe('old');
+    expect(at(card({ worktree: tree.path }))).toBe('wt');
+  });
+
+  it('matches nothing for another folder, a workspace that is not local, or a server that is off', () => {
     const there = { env: 'wsl', distro: 'u', path: '/w/proj' } as Space['path'];
-    const wsl = space('w', { path: there, repoRoot: there });
-    expect(cardsFor(snapshot([card()], '/w/other'), [space('a')])).toEqual({ rows: [], backlog: 0, matched: false });
-    expect(cardsFor(snapshot([card()]), [wsl]).matched).toBe(false);
+    expect(cardsFor(snapshot([card()], '/w/other'), [space('a')])).toEqual([]);
+    expect(cardsFor(snapshot([card()]), [space('w', { path: there, repoRoot: there })])).toEqual([]);
+    expect(cardsFor({ ...snapshot([card()]), state: 'off' }, [space('a')])).toEqual([]);
+  });
+});
+
+describe('withCards', () => {
+  const tabRow: AgentRow = { sessionId: 'tab', spaceId: 'a', n: 1, agent: 'claude', agentId: 'claude-code', title: 'worker', since: 1, turnSince: 1, state: 'working', unread: false, rank: 20_000 };
+  const statusById = { tab: { agentSessionId: 's1' } as AgentStatus };
+  const infos = { tab: { state: 'running' } as SessionInfo };
+  const add = (...cards: StiliCard[]) => withCards([tabRow], cards.map((c) => ({ card: c, spaceId: 'a' })), statusById, infos);
+
+  it('puts a card on the row of its worker tab, not on a second row', () => {
+    const rows = add(card({ sessionId: 's1' }));
+    expect(rows.map((r) => [r.sessionId, r.card?.key])).toEqual([['tab', 'ARC-1']]);
+    expect(tabRow.card).toBeUndefined();
   });
 
-  it('counts backlog cards apart and leaves closed ones out', () => {
-    const all = (['running', 'escalated', 'queued', 'pr', 'done', 'stopped', 'backlog', 'backlog', 'closed'] as const).map((status, i) => card({ id: `${i}`, status }));
-    const r = cardsFor(snapshot(all), [space('a')]);
-    expect(r.rows.map((x) => x.card.status)).toEqual(['running', 'escalated', 'queued', 'pr', 'done', 'stopped']);
-    expect(r.backlog).toBe(2);
+  it('adds a row for a card with no tab, and moves a waiting one first', () => {
+    const rows = add(card({ id: 'x', status: 'escalated' }));
+    expect(rows.map((r) => [r.sessionId, r.state])).toEqual([['stili:p1:x', 'needs-approval'], ['tab', 'working']]);
+    expect(add(card({ sessionId: 's1', asks: 1 }))[0]?.state).toBe('needs-approval');
+  });
+
+  it('tells the rest of the card on hover', () => {
+    const c = card({ steps: [{ id: '1', title: 'a', status: 'done' }, { id: '2', title: 'b', status: 'doing' }], agents: [{ id: 'g', title: 'Reviewer', state: 'working' }] });
+    expect(cardDetails(c, 'running')).toBe('ARC-1 Fix the login page \u00b7 running \u00b7 1/2 \u00b7 Reviewer');
   });
 });
 
@@ -71,7 +99,6 @@ describe('card state and names', () => {
 
   it('names a card and a step, cut to 60 characters', () => {
     expect(cardName(card())).toBe('ARC-1 Fix the login page');
-    expect(stepName(card(), { id: 's2', title: 'Test', status: 'todo' })).toBe('ARC-1 s2 Test');
     expect(cardName(card({ title: 'x'.repeat(100) }))).toHaveLength(60);
   });
 });

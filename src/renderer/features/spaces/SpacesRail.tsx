@@ -13,8 +13,9 @@ import { useSessions } from '@/stores/sessions';
 import { spaceColors, spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
 import { useStili } from '@/stores/stili';
 import { useUi } from '@/stores/ui';
-import { openBoard, startWorker } from '../stili/actions';
-import { StiliSection, useStiliCards } from '../stili/StiliSection';
+import { openBoard, openCard, startWorker } from '../stili/actions';
+import { CardMenu } from '../stili/CardMenu';
+import { cardDetails, cardsFor, withCards } from '../stili/model';
 import { Dot } from './Dot';
 import { NewWorkspaceMenu } from './NewWorkspaceMenu';
 import { useRecentFolders } from './useRecentFolders';
@@ -63,7 +64,11 @@ export function SpacesRail() {
   const toggleFold = (key: string) => setFolded((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [now, setNow] = useState(() => Date.now());
 
-  const rows = useMemo(() => agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), [order, infos, status, sessionSpace]);
+  const snapshot = useStili((s) => s.snapshot);
+  const rows = useMemo(
+    () => withCards(agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), cardsFor(snapshot, spaces), status, infos),
+    [order, infos, status, sessionSpace, snapshot, spaces]
+  );
   // the clock of a working agent ticks every second, and only while one works
   const anyWorking = rows.some((r) => fiveState(r.state, r.unread) === 'working');
   useEffect(() => {
@@ -76,7 +81,6 @@ export function SpacesRail() {
   const colors = useMemo(() => spaceColors(spaces), [spaces]);
   const recentList = useRecentFolders(5);
   const listRef = useRef<HTMLDivElement>(null);
-  const stili = useStiliCards();
   const list = useMemo(() => railTree(spaces), [spaces]);
   const treeIds = useMemo(() => list.map((x) => ({ id: x.space.id, depth: x.depth })), [list]);
 
@@ -117,7 +121,7 @@ export function SpacesRail() {
         <ContextMenuTrigger asChild>
           <div
             ref={listRef}
-            className={cn('flex-1 overflow-y-auto px-2', stili ? 'min-h-[72px]' : 'min-h-0')}
+            className="min-h-0 flex-1 overflow-y-auto px-2"
             role="list"
             data-testid="space-list"
             onKeyDown={(e) => {
@@ -175,7 +179,6 @@ export function SpacesRail() {
           <ContextMenuItem onSelect={() => setTimeout(() => useUi.getState().openSettings(true), 0)}><Settings size={14} className="text-fg-muted" /> {t('spaces.menu.settings')}</ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      {stili && <StiliSection cards={stili} />}
       <div className="mx-0 h-px shrink-0 bg-border" />
       <div className="flex shrink-0 items-center justify-between px-4 pb-1 pt-4 text-fg-muted">
         <span className="text-[14px]">{t('spaces.agents')}</span>
@@ -232,14 +235,16 @@ export function SpacesRail() {
                 )}
                 {!(g.five && c.spaceId && folded.has(spaceFoldKey(c.spaceId))) && c.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
-              return (
-                <Fragment key={r.sessionId}>
+              const card = r.card;
+              const ownRow = r.sessionId.startsWith('stili:');
+              const row = (
                 <button
                   type="button"
                   role="listitem"
                   data-testid="space-agent"
-                  title={`${r.title} · ${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
-                  onClick={() => useSessions.getState().setActive(r.sessionId)}
+                  title={card ? cardDetails(card, t(`stili.status.${card.status}` as 'stili.status.running')) : `${r.title} · ${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
+                  data-card={card?.key}
+                  onClick={() => (ownRow ? void openCard(card!, r.spaceId!) : useSessions.getState().setActive(r.sessionId))}
                   className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left hover:bg-hover', g.five ? 'pl-[26px]' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
                 >
                   <AgentLogo agent={r.agentId} size={14} />
@@ -248,13 +253,17 @@ export function SpacesRail() {
                     {!g.five && r.spaceId && <span className="block truncate text-[11px] text-fg-muted">{names.get(r.spaceId) ?? '—'}</span>}
                     {r.message && <span data-testid="agent-message" className="block truncate text-[11px] text-fg-muted">{r.message}</span>}
                   </span>
-                  {infos[r.sessionId]?.runningAgent?.stili && (
-                    <span className="shrink-0 rounded border border-border px-1 text-[11px] text-fg-muted">stili</span>
+                  {(card || infos[r.sessionId]?.runningAgent?.stili) && (
+                    <span className="shrink-0 rounded border border-border px-1 text-[11px] text-fg-muted">{card?.key ?? 'stili'}</span>
                   )}
-                  {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.turnSince)}</span>}
+                  {five === 'working' && r.turnSince > 0 && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.turnSince)}</span>}
                   <Dot five={five} />
                 </button>
-                {(teams[r.sessionId] ?? []).map((m) => (
+              );
+              return (
+                <Fragment key={r.sessionId}>
+                {card ? <CardMenu card={card} spaceId={r.spaceId!}>{row}</CardMenu> : row}
+                {(card ? [] : (teams[r.sessionId] ?? [])).map((m) => (
                   <button
                     key={`${r.sessionId}:${m.id ?? m.name}`}
                     type="button"

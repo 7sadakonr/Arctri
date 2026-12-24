@@ -85,7 +85,11 @@ const board = (dir: string, worktree: string) => ({
       ws: { dir: worktree, branch: 'stili/card1' },
       steps: [{ id: 'w1', title: 'Write the tokenizer', status: 'doing' }],
       team: { members: [{ id: 'm1', name: 'Reviewer of the parser' }] }
-    }
+    },
+    { id: 'card2', projectId: 'p1', key: 'ARC-8', title: 'Choose the database', status: 'escalated' },
+    { id: 'card3', projectId: 'p1', key: 'ARC-9', title: 'A queued card', status: 'queued' },
+    { id: 'card4', projectId: 'p1', key: 'ARC-10', title: 'A finished card', status: 'done' },
+    { id: 'card5', projectId: 'p1', key: 'ARC-11', title: 'Typed in a terminal', status: 'running', adopted: true }
   ],
   running: { card1: { agents: { m1: 'busy' } } },
   terminals: { sessions: [], questions: [] }
@@ -99,7 +103,7 @@ async function addProject(page: Page, path: string): Promise<void> {
 
 const snapshot = (page: Page) => page.evaluate(() => (window as unknown as { arctri: { stili: { get(): Promise<{ state: string }> } } }).arctri.stili.get());
 
-test('the stili section: cards, steps and agents, opening a worktree, and no merge or delete for it', async () => {
+test('stili cards are rows of the Agents list: opening a worktree, and no merge or delete for it', async () => {
   const h = home();
   const { dir, worktree } = repo();
   const stili = await fakeStili(h.stiliHome, board(dir, worktree));
@@ -110,12 +114,14 @@ test('the stili section: cards, steps and agents, opening a worktree, and no mer
       await waitForEditor(page);
       await addProject(page, dir);
 
-      const card = page.getByTestId('stili-card');
-      await expect(card).toHaveCount(1, { timeout: 30_000 });
-      await expect(card).toHaveAttribute('data-key', 'ARC-7');
-      await expect(card).toContainText('Teach the parser');
-      await expect(page.getByTestId('stili-step')).toContainText('Write the tokenizer');
-      await expect(page.getByTestId('stili-agent')).toContainText('Reviewer of the parser');
+      const card = page.locator('[data-testid="space-agent"][data-card]');
+      await expect(card).toHaveCount(2, { timeout: 30_000 }); // the running and the waiting one; not the queued, finished or terminal ones
+      await expect(page.locator('[data-card="ARC-7"]')).toContainText('Teach the parser');
+      await expect(page.locator('[data-card="ARC-8"]')).toContainText('Choose the database');
+      await expect(page.getByTestId('stili-section')).toHaveCount(0);
+      await expect(page.getByText('Write the tokenizer')).toHaveCount(0);
+      await expect(page.getByText('Reviewer of the parser')).toHaveCount(0);
+      if (process.env['STILI_SHOT']) await page.screenshot({ path: process.env['STILI_SHOT'] });
 
       // the server only answered because Arctri sent the token; it refuses anyone else
       expect(stili.seen.ok).toBeGreaterThan(0);
@@ -126,7 +132,7 @@ test('the stili section: cards, steps and agents, opening a worktree, and no mer
       expect(JSON.stringify(got)).not.toContain(TOKEN);
 
       // a click on the card opens its worktree as a workspace of its own
-      await card.getByRole('button', { name: /Teach the parser/ }).click();
+      await page.locator('[data-card="ARC-7"]').click();
       const row = page.getByTestId('space-row').filter({ hasText: 'ARC-7' });
       await expect(row).toHaveCount(1, { timeout: 20_000 });
       await expect(row).toHaveAttribute('data-active', 'true');
@@ -144,9 +150,9 @@ test('the stili section: cards, steps and agents, opening a worktree, and no mer
       await expect(page.getByRole('menuitem', { name: 'Start a stili worker' })).toHaveCount(0);
       await page.keyboard.press('Escape');
 
-      // the server goes away, and so does the section
+      // the server goes away, and so do the cards
       await stili.close();
-      await expect(page.getByTestId('stili-section')).toHaveCount(0, { timeout: 20_000 });
+      await expect(card).toHaveCount(0, { timeout: 20_000 });
       expect((await snapshot(page)).state).toBe('off');
     } finally {
       await f.app.close().catch(() => undefined);

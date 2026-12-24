@@ -1,5 +1,5 @@
 import type { Space } from '@shared/types/space';
-import type { StiliCard, StiliStep } from '@shared/types/stili';
+import type { StiliCard } from '@shared/types/stili';
 import { api } from '@/lib/api';
 import { tNow } from '@/lib/i18n';
 import { useAgentStatus } from '@/stores/agent-status';
@@ -9,7 +9,7 @@ import { useUi } from '@/stores/ui';
 import { openShell, profileForFolder, submitWhenReady } from '../launcher/actions';
 // one way only: spaces/actions must not import this file
 import { openCheckout } from '../spaces/actions';
-import { cardName, stepName, tabOfCard } from './model';
+import { cardFive, cardName, tabOfCard } from './model';
 
 const fail = (error: string) => useUi.getState().toast(tNow('spaces.failed', { error }), 'error');
 
@@ -18,20 +18,16 @@ async function openWorktree(spaceId: string, path: string, name: string): Promis
   if (error) fail(error);
 }
 
-/** The worker's tab when there is one, else the card's worktree as a workspace, else the board. */
+/** The worker's tab when there is one; a card that waits for the person goes to the board, where it is answered; else its worktree. */
 export async function openCard(card: StiliCard, spaceId: string): Promise<void> {
   const tab = tabOfCard(card, useAgentStatus.getState().byId, useSessions.getState().infos);
   if (tab) useSessions.getState().setActive(tab);
-  else if (card.worktree) await openCardWorktree(card, spaceId);
+  else if (cardFive(card) !== 'blocked' && card.worktree) await openCardWorktree(card, spaceId);
   else await openBoard(spaceById(spaceId));
 }
 
 export async function openCardWorktree(card: StiliCard, spaceId: string): Promise<void> {
   if (card.worktree) await openWorktree(spaceId, card.worktree, cardName(card));
-}
-
-export async function openStepWorktree(card: StiliCard, step: StiliStep, spaceId: string): Promise<void> {
-  if (step.worktree) await openWorktree(spaceId, step.worktree, stepName(card, step));
 }
 
 /** A new terminal in the workspace's folder with `command` typed into it. */

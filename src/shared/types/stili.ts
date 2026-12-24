@@ -34,6 +34,12 @@ export interface StiliCard {
   agents: StiliAgent[];
   /** Questions waiting for the person. */
   asks: number;
+  /** A card stili made from a prompt typed in a terminal (`adopted`): that terminal's tab already stands for it. */
+  terminal?: true;
+  /** When the card began to run (ms); stili sends it from 1.0. */
+  startedAt?: number;
+  /** One line on what the run is doing now. */
+  now?: string;
 }
 
 export interface StiliProject {

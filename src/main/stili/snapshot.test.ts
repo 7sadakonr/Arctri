@@ -38,6 +38,13 @@ describe('toSnapshot', () => {
     expect(s?.cards[0]).toEqual({ id: 't1', projectId: 'p1', key: 'ARC-1', title: 'A card', status: 'running', branch: 'b', steps: [], agents: [], asks: 0 });
   });
 
+  it('marks a card typed in a terminal, and keeps when it began and what it does now', () => {
+    const s = read(state({ tasks: [task({ adopted: true, startedAt: 1000 }), task({ id: 't2', adopted: false, startedAt: 'x' })], running: { t1: { now: 'Reading\nmore' } } }));
+    expect(s?.cards[0]).toMatchObject({ terminal: true, startedAt: 1000, now: 'Reading' });
+    expect(s?.cards[1]).not.toHaveProperty('terminal');
+    expect(s?.cards[1]).not.toHaveProperty('startedAt');
+  });
+
   it('cuts long text, keeps only https PR addresses and existing stili worktrees', () => {
     const s = read(
       state({

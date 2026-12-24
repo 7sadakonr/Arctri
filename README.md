@@ -190,8 +190,8 @@ When detected, Arctri changes the lower toolbar to agent controls. Use **Ctrl+G*
 If you run a stili task board on the same machine, Arctri can show it beside your workspaces. This works on **macOS and Linux only**, and needs the `stili` command in your shell's PATH.
 
 - **Start a worker:** right-click a git workspace and choose **Start a stili worker** (or use the command palette). Arctri opens a terminal and runs `stili work`, which you can also type yourself. The tab gets the agent toolbar, and a restored worker tab runs `stili work` again.
-- **The stili section:** it appears in the left column while stili's server is running and one of its projects is open as a workspace. It lists that project's cards with their steps and agents; backlog cards are only counted.
-- **Open a card:** clicking it goes to the worker's tab if there is one, otherwise opens the card's worktree as a workspace, otherwise opens the board. A step with its own worktree can be clicked too.
+- **Cards in the Agents list:** while stili's server is running, each card that is working or waiting for you in an open project is one row, marked with its key. Point at it for the steps and subagents; everything else is on the board.
+- **Open a card:** clicking its row goes to the worker's tab if there is one. Otherwise a waiting card opens the board and a working one opens its worktree. Right-click for the worktree, the pull request and the board.
 - **stili's worktrees** (`.stili/worktrees/`) can be opened and browsed, but Arctri does not merge or delete them. Do that on the board.
 - **Read-only:** Arctri reads the board from stili's local server at `127.0.0.1` only and sends none of it anywhere. Approve requests and move cards on the board (**Open stili board**) or with the stili CLI.
 
