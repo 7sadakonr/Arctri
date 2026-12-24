@@ -21,7 +21,9 @@ const claudePayload = z.object({
   tool_input: z.unknown().optional(),
   /** SessionStart names the model: an id, or an object with `id` / `display_name`. */
   model: z.unknown().optional(),
-  transcript_path: z.string().max(1000).optional()
+  transcript_path: z.string().max(1000).optional(),
+  /** Stop lists what still runs in the background; an unexpected shape is ignored, not a reason to drop the event. */
+  background_tasks: z.array(z.object({ type: z.string().optional(), status: z.string().optional() })).optional().catch(undefined)
 });
 
 const codexPayload = z.object({
@@ -94,7 +96,8 @@ export function parseClaudeHook(payload: unknown, b: Base): AgentStatusEvent | n
       // idle_prompt: Claude has finished and simply sits at its prompt, which is the normal ready state; only a question or a dialog is waiting
       state = nt === 'permission_prompt' ? 'needs-approval' : nt === 'elicitation_dialog' ? 'waiting' : nt === 'idle_prompt' ? 'ready' : undefined;
       break;
-    case 'Stop': state = 'finished'; break;
+    // with a subagent still running Claude will answer again, and send another Stop when it is done
+    case 'Stop': state = p.data.background_tasks?.some((t) => t.type === 'subagent' && t.status === 'running') ? 'working' : 'finished'; break;
     // SessionEnd is not used: it also comes with /clear and resume while the process lives on; the process end is known from the PTY
   }
   if (!state) return null;

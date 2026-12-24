@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { isStiliWorktree } from '@shared/stili';
 import type { AgentState } from '@shared/types/agent-status';
 import type { EnvPath, EnvironmentRef } from '@shared/types/env';
 import type { AgentId, SessionInfo, SessionSpec } from '@shared/types/session';
@@ -89,6 +90,9 @@ const WAIT_STATES: Record<WaitUntil, ReadonlySet<string>> = {
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 const err = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
+/** stili commits, merges and removes its own worktrees; Arctri only opens them. */
+const STILI_OWNED = 'This worktree belongs to stili. Merge or close its card on the stili board.';
+
 export class SpaceService {
   private spaces = new Map<string, Space>();
   private queue = new Map<string, string[]>();
@@ -160,7 +164,7 @@ export class SpaceService {
     return env;
   }
 
-  /** The Space a folder belongs to: the one whose folder contains it (the deepest, as worktrees sit beside their project, never inside). */
+  /** The Space a folder belongs to: the one whose folder contains it (the deepest: Arctri's worktrees sit beside their project, stili's inside it). */
   spaceForCwd(cwd: EnvPath): Space | undefined {
     const sep = (p: string) => (p.includes('\\') && !p.includes('/') ? '\\' : '/');
     let best: Space | undefined;
@@ -317,7 +321,8 @@ export class SpaceService {
       this.deps.onSession?.(info);
       const ready: Space = { ...space, sessionIds: [...space.sessionIds, info.id], state: 'ready' };
       this.put(ready);
-      const cmd = this.setupCommandFor(ready);
+      // no setup in a stili worktree: stili's agent may be working in that folder, and stili has a setup of its own
+      const cmd = isStiliWorktree(ready.path.path) ? undefined : this.setupCommandFor(ready);
       if (cmd) setTimeout(() => this.deps.sessions.write(info.id, `${cmd}\r`), 1500);
       return { ok: true, value: ready };
     } catch (e) {
@@ -545,6 +550,7 @@ export class SpaceService {
   async requestMerge(id: string): Promise<Result<{ opened: boolean; queued: boolean }>> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return err('No such Space.');
+    if (isStiliWorktree(s.path.path)) return err(STILI_OWNED);
     const prompt = mergePrompt(s);
     const sid = this.agentSession(id);
     if (sid) return { ok: true, value: { opened: false, queued: this.sendToSession(sid, prompt).queued } };
@@ -602,7 +608,7 @@ export class SpaceService {
   }
 
   /** Makes a checkout that already exists a workspace (nothing is created in git); one that already is one is returned as it is. */
-  async openCheckout(spaceId: string, path: string): Promise<Result<Space>> {
+  async openCheckout(spaceId: string, path: string, name?: string): Promise<Result<Space>> {
     const s = this.spaces.get(spaceId);
     if (!s) return err('No such workspace.');
     const env = envRefOf(s.repoRoot);
@@ -615,9 +621,12 @@ export class SpaceService {
     if (c.isMain) return this.ensureProject(there);
     const project = this.list(s.repoRoot).find((x) => x.kind === 'project');
     const base = project ? ((await wt.currentBranch(env, project.path.path)) ?? project.branch) : (await wt.currentBranch(env, s.repoRoot.path)) ?? '';
-    const name = uniqueName(c.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop(), new Set(this.list(s.repoRoot).map((x) => x.name)));
+    const taken = new Set(this.list(s.repoRoot).map((x) => x.name));
+    const given = name?.trim().slice(0, 60);
+    // a name the caller gives (a card's title) is shown as written; a folder name is made safe
+    const label = given ? dupName(given, taken) : uniqueName(c.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop(), taken);
     const space: Space = {
-      id: randomUUID(), kind: 'worktree', repoRoot: s.repoRoot, name, slot: this.freeSlot(s.repoRoot), branch: c.branch ?? '', baseBranch: base, path: there,
+      id: randomUUID(), kind: 'worktree', repoRoot: s.repoRoot, name: label, slot: this.freeSlot(s.repoRoot), branch: c.branch ?? '', baseBranch: base, path: there,
       ...(project ? { parentId: project.id } : {}), createdBy: 'user', agentId: this.deps.lastAgent(), sessionIds: [], state: 'creating', createdAt: Date.now()
     };
     this.put(space);
@@ -628,6 +637,7 @@ export class SpaceService {
   async openPr(id: string): Promise<Result<string>> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return err('No such Space.');
+    if (isStiliWorktree(s.path.path)) return err(STILI_OWNED);
     const env = envRefOf(s.path);
     const risk = await this.risk(id);
     if (risk.ok && risk.value.dirty) return err('The Space has uncommitted changes. Commit them first.');
@@ -653,6 +663,7 @@ export class SpaceService {
   async merge(id: string, caller?: { sessionId: string }, cleanup = true): Promise<SpaceMergeResult> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return { ok: false, reason: 'git', message: 'No such Space.' };
+    if (isStiliWorktree(s.path.path)) return { ok: false, reason: 'git', message: STILI_OWNED };
     const itself = !!caller && this.spaceOfSession(caller.sessionId)?.id === s.id; // the agent working in a Space may merge its own work
     if (!itself && !this.canManage(s, caller)) return { ok: false, reason: 'git', message: 'Only the agent that created a Space can merge it.' };
     const env = envRefOf(s.path);
@@ -680,6 +691,7 @@ export class SpaceService {
   async remove(id: string, force: boolean, caller?: { sessionId: string }): Promise<Result<void>> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return err('No such Space.');
+    if (isStiliWorktree(s.path.path)) return err(STILI_OWNED);
     if (!this.canManage(s, caller)) return err('Only the agent that created a Space can delete it.');
     if (this.list().some((x) => x.parentId === id)) return err('This Space has child Spaces. Delete those first.');
     const env = envRefOf(s.path);

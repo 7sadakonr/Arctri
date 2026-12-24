@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
 import { writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Store from 'electron-store';
 import { envKeyOf, sameEnv } from '@shared/types/env';
@@ -45,6 +46,7 @@ import { SpaceService, repoKey } from './spaces/space-service';
 import { SpaceMcpServer } from './spaces/mcp/server';
 import { runGh } from './spaces/gh';
 import { ScreenReader } from './spaces/screen-reader';
+import { StiliService } from './stili/stili-service';
 
 // Tests run with an isolated profile so they never touch (or lock) the real one. So does a development run (`npm run dev`):
 // the single-instance lock, the database and the preferences all live in the profile folder, and sharing it with an installed
@@ -350,6 +352,16 @@ async function start(): Promise<void> {
 
   gitSyncRef.current = gitSync;
 
+  // The stili task board on this machine, when there is one. An end-to-end run reads only a board it was given, never the person's own.
+  const stiliOff = process.platform === 'win32' || (!!process.env['ARCTRI_E2E'] && !process.env['STILI_HOME']);
+  const stili = new StiliService({
+    home: stiliOff ? undefined : (process.env['STILI_HOME'] ?? join(homedir(), '.stili')),
+    focused: () => !!win && !win.isDestroyed() && win.isFocused(),
+    emit: (snapshot) => send('stili:changed', snapshot),
+    openUrl: (url) => shell.openExternal(url),
+    log: (message) => logger.info(message)
+  });
+
   // Spaces: a git worktree + branch + agent per task, and the MCP server that lets an agent hand work to another Space.
   const spaceStore = {
     get: (repo: import('@shared/types/env').EnvPath): RepoSpaceSettings => (store.get('spaceSettings') ?? {})[repoKey(repo)] ?? {},
@@ -433,6 +445,7 @@ async function start(): Promise<void> {
   registerIpc(
     {
       sessions, registry, prefs, history, completion, envQuery, fileWatcher, gitSync, wsl, agentStatus, update, spaces, screens, spaceSettings: spaceStore,
+      stili,
       agents: { detect: (refresh) => agents.detect(refresh) },
       savedSessions: () => startupSaved,
       workspaces,
@@ -487,6 +500,7 @@ async function start(): Promise<void> {
     if (process.env['ARCTRI_OPENED_BY_DAEMON']) win.once('ready-to-show', () => app.focus({ steal: true }));
   };
   create();
+  stili.start();
   void registry.refresh(false).then(() => spaces.restore(new Set(sessions.list().map((i) => i.id)))).catch((e) => logger.error('restoring spaces failed', e));
 
   // Used by scripts/smoke-installed.mjs to check a built or installed app without a debugger.
@@ -516,6 +530,7 @@ async function start(): Promise<void> {
     void endSessions().finally(() => {
       update.dispose();
       spacesMcp.stop();
+      stili.stop();
       fileWatcher.dispose();
       gitSync.dispose();
       envQuery.dispose();

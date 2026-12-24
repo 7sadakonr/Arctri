@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ import type { Space } from '@shared/types/space';
 import { commitFile, git } from '../git/sync-test-repos';
 import { SpaceService, dupName } from './space-service';
 
-function setup(max = 8) {
+function setup(max = 8, setupCommand?: string) {
   const root = mkdtempSync(join(tmpdir(), 'arctri-svc-'));
   const dir = join(root, 'proj');
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
@@ -27,7 +27,7 @@ function setup(max = 8) {
   const created: SessionSpec[] = [];
   const svc = new SpaceService({
     store: { save: (s) => void (saved = [...saved.filter((x) => x.id !== s.id), s]), delete: (id) => void (saved = saved.filter((x) => x.id !== id)), load: () => saved },
-    settings: () => ({ maxAgentSpaces: max }),
+    settings: () => ({ maxAgentSpaces: max, ...(setupCommand ? { setupCommand } : {}) }),
     sessions: {
       create: async (spec) => {
         created.push(spec);
@@ -334,6 +334,65 @@ describe('SpaceService', () => {
       if (back.ok) expect(await svc.openCheckout(p.value.id, list.value[1]!.path)).toMatchObject({ ok: true, value: { id: back.value.id } });
       expect(svc.list().filter((x) => x.branch === 'keep-me')).toHaveLength(1);
       expect(await svc.openCheckout(p.value.id, '/not/a/checkout')).toMatchObject({ ok: false });
+    });
+  });
+
+  describe('worktrees that belong to stili', () => {
+    async function opened(name?: string) {
+      const t = setup(8, 'npm install');
+      const p = await t.svc.ensureProject(t.cwd);
+      if (!p.ok) throw new Error('no project');
+      const folder = join(t.dir, '.stili', 'worktrees', 'abc');
+      git(t.dir, 'worktree', 'add', '-q', '-b', 'stili/abc', folder);
+      const w = await t.svc.openCheckout(p.value.id, folder, name);
+      if (!w.ok) throw new Error(w.error);
+      return { ...t, project: p.value, space: w.value, folder };
+    }
+
+    it('opens one under its project, with the name it was given', async () => {
+      const { svc, cwd, space, project } = await opened('  ARC-1 Fix the login page ');
+      expect(space).toMatchObject({ kind: 'worktree', name: 'ARC-1 Fix the login page', branch: 'stili/abc', parentId: project.id });
+      // it lies inside the project's folder, and the deeper one wins
+      expect(svc.spaceForCwd(space.path)?.id).toBe(space.id);
+      expect(svc.spaceForCwd(cwd)?.id).toBe(project.id);
+    });
+
+    it('cuts a long name, numbers a taken one, and falls back to the folder name', async () => {
+      expect((await opened('x'.repeat(100))).space.name).toBe('x'.repeat(60));
+      expect((await opened('proj')).space.name).toBe('proj 2');
+      expect((await opened()).space.name).toBe('abc');
+    });
+
+    it('refuses to merge, ask for a merge, open a PR or delete it, and leaves folder and branch', async () => {
+      const { svc, dir, space, folder, written } = await opened();
+      const message = 'This worktree belongs to stili. Merge or close its card on the stili board.';
+      expect(await svc.merge(space.id)).toEqual({ ok: false, reason: 'git', message });
+      expect(await svc.requestMerge(space.id)).toEqual({ ok: false, error: message });
+      expect(await svc.openPr(space.id)).toEqual({ ok: false, error: message });
+      expect(await svc.remove(space.id, true)).toEqual({ ok: false, error: message });
+      expect(written).toHaveLength(0);
+      expect(svc.get(space.id)).toBeDefined();
+      expect(existsSync(folder)).toBe(true);
+      expect(git(dir, 'branch', '--list', 'stili/abc')).toContain('stili/abc');
+      // taking it off the rail is still possible
+      expect((await svc.closeSpace(space.id)).ok).toBe(true);
+      expect(existsSync(folder)).toBe(true);
+    });
+
+    it('does not type the setup command into it', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      try {
+        const stili = await opened();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(stili.written).toHaveLength(0);
+        // the same settings do type it into a worktree of Arctri's own
+        const own = await stili.svc.create({ fromSpaceId: stili.project.id, open: 'shell' });
+        expect(own.ok).toBe(true);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(stili.written.map((x) => x.data)).toEqual(['npm install\r']);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

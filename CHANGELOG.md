@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3-beta
+
+- **stili (macOS, Linux).** The left column shows the cards, steps and agents of the local stili board for the projects open as workspaces; a card opens its worker tab or worktree.
+- **stili.** Start a worker from a workspace's menu or the command palette. `stili work` tabs get the agent bar and come back as `stili work` after a restart. stili's own worktrees cannot be merged or deleted from Arctri.
+- **Agents.** Fixed: Claude Code no longer shows as finished while a background subagent is still running.
+- **macOS.** Install Arctri always shows its own version, never an old one, if its details file cannot be read.
+
 ## 0.6.1-beta
 
 - **macOS.** The installer now comes as a `.dmg`: open it and double-click Install Arctri.

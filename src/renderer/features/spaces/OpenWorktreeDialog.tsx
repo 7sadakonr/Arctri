@@ -5,9 +5,13 @@ import { cn } from '@/lib/cn';
 import { tidyPath } from '@/lib/path';
 import { useT } from '@/lib/i18n';
 import { spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
+import { useStili } from '@/stores/stili';
+import { cardName } from '../stili/model';
 import { openCheckout } from './actions';
 
 type Checkout = { path: string; branch?: string; isMain: boolean; open: boolean; spaceId?: string };
+
+const samePath = (p: string): string => p.replace(/[\\/]+$/, '');
 
 /** Every checkout of a repository, to open one as a workspace. Filter by typing, move with the arrows, Enter opens. */
 export function OpenWorktreeDialog() {
@@ -23,6 +27,10 @@ export function OpenWorktreeDialog() {
   const [cursor, setCursor] = useState(0);
   const [error, setError] = useState<string>();
   const listRef = useRef<HTMLDivElement>(null);
+  const cards = useStili((s) => s.snapshot.cards);
+  /** The worktrees of stili's cards read better by the card than by the branch. */
+  const titles = useMemo(() => new Map(cards.flatMap((c) => (c.worktree ? [[samePath(c.worktree), cardName(c)] as const] : []))), [cards]);
+  const titleOf = (c: Checkout) => titles.get(samePath(c.path));
 
   useEffect(() => {
     if (!open || !dialog) return;
@@ -43,8 +51,8 @@ export function OpenWorktreeDialog() {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (items ?? []).filter((c) => !q || `${c.branch ?? ''} ${c.path}`.toLowerCase().includes(q));
-  }, [items, query]);
+    return (items ?? []).filter((c) => !q || `${titles.get(samePath(c.path)) ?? ''} ${c.branch ?? ''} ${c.path}`.toLowerCase().includes(q));
+  }, [items, query, titles]);
   useEffect(() => setCursor(0), [query]);
   useEffect(() => {
     listRef.current?.querySelector('[data-cursor="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -53,7 +61,7 @@ export function OpenWorktreeDialog() {
   const close = () => useSpaces.getState().setDialog(null);
   const choose = async (c: Checkout | undefined) => {
     if (!c || !dialog) return;
-    const err = await openCheckout(dialog.spaceId, c.path);
+    const err = await openCheckout(dialog.spaceId, c.path, titleOf(c));
     if (err) setError(err);
     else close();
   };
@@ -98,7 +106,7 @@ export function OpenWorktreeDialog() {
                 className={cn('cursor-pointer rounded-md px-3 py-2', i === cursor && 'bg-hover')}
               >
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{c.branch ?? t('spaces.detached')}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{titleOf(c) ?? c.branch ?? t('spaces.detached')}</span>
                   {c.isMain && <span className="shrink-0 text-[12px] text-fg-muted">{t('spaces.mainCheckout')}</span>}
                   <span className={cn('shrink-0 text-[12px]', c.open ? 'text-fg-muted' : 'text-fg')}>{c.open ? t('spaces.opened') : t('spaces.openWord')}</span>
                 </div>

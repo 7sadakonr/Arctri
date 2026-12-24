@@ -150,7 +150,7 @@ export const requestSchemas = {
   'spaces:list': z.undefined().or(z.null()),
   'spaces:create': z.object({ fromSpaceId: id, branch: z.string().min(1).max(200).optional() }),
   'spaces:checkouts': z.object({ id }),
-  'spaces:openCheckout': z.object({ id, path: z.string().min(1).max(4096) }),
+  'spaces:openCheckout': z.object({ id, path: z.string().min(1).max(4096), name: z.string().min(1).max(200).optional() }),
   'spaces:ensureProject': z.object({ cwd: envPath }),
   'spaces:addWorkspace': z.object({ cwd: envPath }),
   'spaces:duplicate': z.object({ id }),
@@ -174,6 +174,8 @@ export const requestSchemas = {
       maxAgentSpaces: z.number().int().min(1).max(32).optional()
     })
   }),
+  'stili:get': z.undefined().or(z.null()),
+  'stili:openBoard': z.undefined().or(z.null()),
   'screen:reply': z.object({ requestId: z.number().int(), text: z.string().max(400_000).nullable() }),
   'update:download': z.undefined().or(z.null()),
   'update:install': z.object({ confirmBusy: z.boolean() }),
@@ -184,5 +186,5 @@ export const requestSchemas = {
 export type RequestChannel = keyof typeof requestSchemas;
 export type Req<C extends RequestChannel> = z.infer<(typeof requestSchemas)[C]>;
 
-export const eventChannels = ['session:changed', 'session:closed', 'session:port', 'app:menu', 'app:focus-session', 'app:confirm-quit', 'agentStatus:changed', 'git:syncChanged', 'git:repoChanged', 'update:status', 'spaces:changed', 'screen:request'] as const;
+export const eventChannels = ['session:changed', 'session:closed', 'session:port', 'app:menu', 'app:focus-session', 'app:confirm-quit', 'agentStatus:changed', 'git:syncChanged', 'git:repoChanged', 'update:status', 'spaces:changed', 'screen:request', 'stili:changed'] as const;
 export type EventChannel = (typeof eventChannels)[number];

@@ -157,8 +157,8 @@ export async function createWorktree(from: string, branch: string): Promise<stri
 }
 
 /** Shows a checkout that exists as a workspace (opening it first when it is not one yet). */
-export async function openCheckout(from: string, path: string): Promise<string | undefined> {
-  const r = await api.spaces.openCheckout(from, path);
+export async function openCheckout(from: string, path: string, name?: string): Promise<string | undefined> {
+  const r = await api.spaces.openCheckout(from, path, name);
   if (!r.ok) return r.error;
   if (!useSpaces.getState().spaces.some((s) => s.id === r.value.id)) useSpaces.getState().set([...useSpaces.getState().spaces, r.value]);
   if (r.value.kind === 'project') void rememberProject(r.value.path);

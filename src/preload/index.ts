@@ -3,6 +3,7 @@ import type { Prefs } from '@shared/prefs';
 import type { EnvironmentRef } from '@shared/types/env';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
 import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } from '@shared/types/space';
+import type { StiliSnapshot } from '@shared/types/stili';
 import type { CompletionResponse } from '@shared/types/completion';
 import type { AgentEntry } from '@shared/types/agent';
 import type { Attachment } from '@shared/types/attachment';
@@ -213,7 +214,7 @@ const api = {
     list: (): Promise<Space[]> => ipcRenderer.invoke('spaces:list'),
     create: (fromSpaceId: string, branch?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:create', { fromSpaceId, ...(branch ? { branch } : {}) }),
     checkouts: (id: string): Promise<{ ok: true; value: Array<{ path: string; branch?: string; isMain: boolean; open: boolean; spaceId?: string }> } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:checkouts', { id }),
-    openCheckout: (id: string, path: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path }),
+    openCheckout: (id: string, path: string, name?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path, ...(name ? { name } : {}) }),
     ensureProject: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:ensureProject', { cwd }),
     addWorkspace: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:addWorkspace', { cwd }),
     duplicate: (id: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:duplicate', { id }),
@@ -231,6 +232,12 @@ const api = {
     getSettings: (spaceId: string): Promise<{ ok: true; root: string; settings: RepoSpaceSettings } | { ok: false }> => ipcRenderer.invoke('spaces:settingsGet', { spaceId }),
     setSettings: (spaceId: string, settings: RepoSpaceSettings): Promise<{ ok: boolean }> => ipcRenderer.invoke('spaces:settingsSet', { spaceId, settings }),
     onChanged: (cb: (spaces: Space[]) => void): Unsub => subscribe('spaces:changed', cb)
+  },
+  stili: {
+    get: (): Promise<StiliSnapshot> => ipcRenderer.invoke('stili:get'),
+    /** Opens the board in the browser; false when stili is not running. */
+    openBoard: (): Promise<boolean> => ipcRenderer.invoke('stili:openBoard'),
+    onChanged: (cb: (s: StiliSnapshot) => void): Unsub => subscribe('stili:changed', cb)
   },
   gitSync: {
     status: (sessionId: SessionId): Promise<RepoSyncSnapshot | null> => ipcRenderer.invoke('git:syncStatus', { sessionId }),

@@ -13,3 +13,7 @@
 **Pane layout** (code: `Workspace.tsx`): how tabs and panes are arranged inside a workspace. Not a workspace itself.
 
 **Spawned agent**: An agent another agent started with `agent_spawn`. It runs in a pane beside the one that started it, in the same workspace and folder (no copy of the files). The agent that started it can wait for it, read its screen, send it more work and close it. It cannot start agents itself.
+
+**stili card**: One task on the stili board, shown with its key (such as `ARC-1`), steps and agents in the stili section of the left column (macOS and Linux). Arctri only reads it. A card and its steps may have git worktrees under `<project>/.stili/worktrees/`, which stili merges and removes itself.
+
+**stili worker tab**: A terminal running `stili work`, in which stili opens Claude Code to work on cards. It gets the agent bar like any Claude Code tab, is marked `stili` in the Agents list, and after a restart is started with `stili work` again, not as plain `claude`.
