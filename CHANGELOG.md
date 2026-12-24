@@ -6,6 +6,7 @@
 - **stili.** Start a worker from a workspace's menu or the command palette. `stili work` tabs get the agent bar and come back as `stili work` after a restart. stili's own worktrees cannot be merged or deleted from Arctri.
 - **Agents.** Fixed: Claude Code no longer shows as finished while a background subagent is still running.
 - **macOS.** Install Arctri always shows its own version, never an old one, if its details file cannot be read.
+- **macOS.** Running from source: shells no longer fail to open with `posix_spawnp failed` after `npm ci`; `npm run dev`, `preview`, `test:e2e` and `test:integration` make node-pty's helper executable first.
 
 ## 0.6.1-beta
 

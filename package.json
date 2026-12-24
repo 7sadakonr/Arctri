@@ -10,9 +10,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/fix-spawn-helper.mjs && electron-vite dev",
     "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "preview": "node scripts/fix-spawn-helper.mjs && electron-vite preview",
     "icon": "node scripts/make-icon.mjs",
     "dmg:bg": "swift scripts/make-dmg-bg.swift",
     "dist": "npm run icon && electron-vite build && electron-builder --win --x64 --publish never",
@@ -22,12 +22,12 @@
     "dist:signed": "npm run icon && electron-vite build && electron-builder --win --x64 --publish never --config electron-builder.win-signed.yml",
     "dist:mac:signed": "npm run icon && electron-vite build && node scripts/run-mac-builder.mjs --mac --publish never --config electron-builder.mac-signed.yml",
     "dist:mac:dir": "npm run icon && electron-vite build && node scripts/run-mac-builder.mjs --mac --dir --publish never",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/fix-spawn-helper.mjs && playwright test",
     "test:smoke": "node scripts/smoke-installed.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:integration": "node scripts/run-integration.mjs"
+    "test:integration": "node scripts/fix-spawn-helper.mjs && node scripts/run-integration.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",
