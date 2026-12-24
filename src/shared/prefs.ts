@@ -26,6 +26,8 @@ const shape = {
   agentNormalBuffer: z.boolean(),
   /** Install Arctri's commands (/arctri:... in Claude Code, arctri-... skills in Codex and Antigravity) and keep them current. */
   claudePluginAuto: z.boolean(),
+  /** A worktree an agent opened is merged into its base branch and removed when that agent finishes. */
+  autoMergeWorktrees: z.boolean(),
   /** The `version+hash` of the skills last installed in the agents (so the automatic step runs again whenever a skill text changes). */
   skillsInstalled: z.string().max(80),
   /** Terminals keep running in a background process when the window closes, and are found again when the app opens. */
@@ -70,6 +72,7 @@ export const prefsSchema = z.object({
   scrollback: shape.scrollback.default(10000),
   agentNormalBuffer: shape.agentNormalBuffer.default(false),
   claudePluginAuto: shape.claudePluginAuto.default(true),
+  autoMergeWorktrees: shape.autoMergeWorktrees.default(true),
   skillsInstalled: shape.skillsInstalled.default(''),
   backgroundDaemon: shape.backgroundDaemon.default(false),
   conptyMode: shape.conptyMode.default('bundled'),

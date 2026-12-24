@@ -1,4 +1,4 @@
-import { Clock, Copy, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
+import { ChevronRight, Clock, Copy, Folder, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
@@ -16,7 +16,7 @@ import { useRecentFolders } from './useRecentFolders';
 import { AgentLogo } from '../agents/AgentLogo';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { closeSpaceOnly, discardSpace, duplicateSpace, mergeSpace, newSpace, openRecent, toggleRail, newWorktreeFrom, openWorktreeOf, railTree, selectSpace } from './actions';
-import { agentRows, bySpace, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
+import { agentRows, bySpaceTree, spaceFoldKey, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
 
 /** The five states of an agent: filled while something waits for the user, a ring otherwise. */
 const ring = (five: FiveState | undefined): string => {
@@ -66,6 +66,9 @@ export function SpacesRail() {
   const renaming = useSpaces((s) => s.renaming);
   const setRenaming = useSpaces((s) => s.setRenaming);
   const [recent, setRecent] = useState(false);
+  // folded state: groups ('idle') and folders ('space:<spaceId>', the same in every group); kept in the component only, so it resets on restart
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const toggleFold = (key: string) => setFolded((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [now, setNow] = useState(() => Date.now());
 
   const rows = useMemo(() => agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), [order, infos, status, sessionSpace]);
@@ -78,11 +81,11 @@ export function SpacesRail() {
     return () => clearInterval(timer);
   }, [anyWorking]);
   const names = useSpaceNames();
-  const spaceIds = useMemo(() => spaces.map((x) => x.id), [spaces]);
   const colors = useMemo(() => spaceColors(spaces), [spaces]);
   const recentList = useRecentFolders(5);
   const listRef = useRef<HTMLDivElement>(null);
   const list = useMemo(() => railTree(spaces), [spaces]);
+  const treeIds = useMemo(() => list.map((x) => ({ id: x.space.id, depth: x.depth })), [list]);
 
   const save = (patch: { spacesRailWidth?: number }) => void api.prefs.set(patch).then((p) => useUi.getState().setPrefs(p), () => undefined);
   const w = dragWidth ?? width;
@@ -198,17 +201,42 @@ export function SpacesRail() {
         {groups.map((g) => (
           <div key={g.five ?? 'recent'} className="mb-1">
             {g.five && (
-              <div className="px-2.5 pb-1 pt-2 text-[13px] text-fg-muted">
+              <button
+                type="button"
+                data-testid="agent-group"
+                aria-expanded={!folded.has(g.five)}
+                aria-label={t(folded.has(g.five) ? 'spaces.folder.expand' : 'spaces.folder.collapse')}
+                onClick={() => toggleFold(g.five!)}
+                className="flex w-full items-center gap-1 rounded-md px-2 pb-1 pt-2 text-left text-[13px] text-fg-muted outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-accent"
+              >
+                <ChevronRight size={12} className={cn('shrink-0 transition-transform', !folded.has(g.five) && 'rotate-90')} />
                 {t(`spaces.five.${g.five}` as 'spaces.five.idle')} <span className="ml-1">{g.rows.length}</span>
-              </div>
+              </button>
             )}
-            <div className={cn(g.five && 'ml-[15px] border-l border-border pl-1')}>
-            {(g.five ? bySpace(g.rows, spaceIds) : [{ spaceId: undefined, rows: g.rows }]).map((c) => (
-              <div key={c.spaceId ?? 'all'}>
+            {!(g.five && folded.has(g.five)) && <div className={cn(g.five && 'ml-[14px] border-l border-border pl-3')}>
+            {(g.five ? bySpaceTree(g.rows, treeIds) : [{ spaceId: undefined, depth: 0, ancestors: [] as string[], rows: g.rows, allRows: g.rows }]).filter((c) => !(g.five && c.ancestors.some((a) => folded.has(spaceFoldKey(a))))).map((c) => (
+              <div key={c.spaceId ?? 'all'} data-depth={c.depth} className={cn(c.depth > 0 && 'ml-3 border-l border-border')}>
                 {g.five && c.spaceId && (
-                  <div data-testid="agent-space" className="relative truncate px-2 pb-0.5 pt-1.5 text-[10.5px] text-fg-muted before:absolute before:-left-1 before:top-[14px] before:h-px before:w-1.5 before:bg-border">{names.get(c.spaceId) ?? '—'}</div>
+                  <button
+                    type="button"
+                    data-testid="agent-space"
+                    aria-expanded={!folded.has(spaceFoldKey(c.spaceId))}
+                    aria-label={t(folded.has(spaceFoldKey(c.spaceId)) ? 'spaces.folder.expand' : 'spaces.folder.collapse')}
+                    onClick={() => toggleFold(spaceFoldKey(c.spaceId!))}
+                    className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] text-fg-muted outline-none hover:bg-hover hover:text-fg focus-visible:ring-1 focus-visible:ring-accent"
+                  >
+                    <ChevronRight size={12} className={cn('shrink-0 transition-transform', !folded.has(spaceFoldKey(c.spaceId)) && 'rotate-90')} />
+                    {c.depth > 0 ? <GitBranch size={13} className="shrink-0" style={{ color: `var(--ad-space-${colors.get(c.spaceId) ?? 1})` }} /> : <Folder size={13} className="shrink-0" />}
+                    <span className="min-w-0 flex-1 truncate">{names.get(c.spaceId) ?? '—'}</span>
+                    {folded.has(spaceFoldKey(c.spaceId)) && (
+                      <>
+                        {c.allRows.some((r) => r.sessionId === activeId || fiveState(r.state, r.unread) === 'blocked') && <Dot five={c.allRows.some((r) => fiveState(r.state, r.unread) === 'blocked') ? 'blocked' : g.five} />}
+                        <span className="shrink-0 tabular-nums">{c.allRows.length}</span>
+                      </>
+                    )}
+                  </button>
                 )}
-                {c.rows.map((r) => {
+                {!(g.five && c.spaceId && folded.has(spaceFoldKey(c.spaceId))) && c.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
               return (
                 <Fragment key={r.sessionId}>
@@ -218,7 +246,7 @@ export function SpacesRail() {
                   data-testid="space-agent"
                   title={`${r.title} · ${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
                   onClick={() => useSessions.getState().setActive(r.sessionId)}
-                  className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left hover:bg-hover', g.five ? 'pl-2' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
+                  className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left hover:bg-hover', g.five ? 'pl-[26px]' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
                 >
                   <AgentLogo agent={r.agentId} size={14} />
                   <span className="min-w-0 flex-1">
@@ -226,7 +254,7 @@ export function SpacesRail() {
                     {!g.five && r.spaceId && <span className="block truncate text-[11px] text-fg-muted">{names.get(r.spaceId) ?? '—'}</span>}
                     {r.message && <span data-testid="agent-message" className="block truncate text-[11px] text-fg-muted">{r.message}</span>}
                   </span>
-                  {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.since)}</span>}
+                  {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.turnSince)}</span>}
                   <Dot five={five} />
                 </button>
                 {(teams[r.sessionId] ?? []).map((m) => (
@@ -240,7 +268,7 @@ export function SpacesRail() {
                       useSessions.getState().setActive(r.sessionId); // brings its Space (and the lead's tab) to the front first
                       if (m.id) useLayout.getState().openTranscript({ sessionId: r.sessionId, agentId: m.id, title: m.name });
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg py-1 pl-7 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover"
+                    className={cn('flex w-full items-center gap-2 rounded-lg py-1 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover', g.five ? 'pl-12' : 'pl-7')}
                   >
                     <span className="min-w-0 flex-1 truncate">{m.name}</span>
                     {m.kind && <span className="shrink-0">{m.kind}</span>}
@@ -251,7 +279,7 @@ export function SpacesRail() {
             })}
               </div>
             ))}
-            </div>
+            </div>}
           </div>
         ))}
       </div>

@@ -52,6 +52,9 @@ extraResources:
 win:
   files:
     # x64 only: leave out the other platforms' native binaries
+    # repeat the two includes: a platform list holding only excludes makes electron-builder add **/* and pack the whole project
+    - out/**
+    - package.json
     - '!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**'
     - '!node_modules/node-pty/third_party/conpty/*/win10-arm64/**'
     - '!node_modules/node-pty/prebuilds/win32-x64/winpty*'
@@ -80,6 +83,9 @@ mac:
   gatekeeperAssess: false
   # both architectures of the native modules stay in; only the other platforms' binaries are left out
   files:
+    # repeat the two includes: a platform list holding only excludes makes electron-builder add **/* and pack the whole project
+    - out/**
+    - package.json
     - '!node_modules/node-pty/prebuilds/win32-*/**'
     - '!node_modules/node-pty/third_party/**'
     - '!node_modules/better-sqlite3/prebuilds/{linux*,win32-*}.node'

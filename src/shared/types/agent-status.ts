@@ -38,6 +38,8 @@ export interface AgentStatusEvent {
 export interface AgentStatus extends AgentStatusEvent {
   /** When the state last changed. */
   since: number;
+  /** When the current turn began: it stays through approvals and questions inside the turn, so a clock on it matches the agent's own. */
+  turnSince?: number;
   /** The tab was not on screen when it got here, and nobody has looked at it since. */
   unread: boolean;
 }

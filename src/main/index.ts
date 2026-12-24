@@ -59,6 +59,8 @@ else if (!app.isPackaged) {
   app.setPath('userData', `${app.getPath('userData')}-dev${space ? `-${space}` : ''}`);
 }
 
+const INSTALL_SKILLS_FLAG = '--install-agent-skills';
+
 if (process.argv.includes(DAEMON_FLAG)) {
   // The background copy of the app: no window, no Dock icon, no single-instance lock (the app itself holds it). Its own Chromium
   // profile keeps it from touching the app's.
@@ -82,6 +84,30 @@ if (process.argv.includes(DAEMON_FLAG)) {
   app.on('did-become-active', wake);
   void app.whenReady().then(async () => {
     held = await runDaemon((code) => app.exit(code));
+  });
+} else if (process.argv.includes(INSTALL_SKILLS_FLAG)) {
+  // Run by the installer right after it copies the app: puts Arctri's commands in the agents found on this computer, prints how each
+  // one ended as JSON, and leaves. No window, no single-instance lock; the profile is the app's own, so Settings shows the same state.
+  app.dock?.hide();
+  app.on('window-all-closed', () => undefined);
+  void app.whenReady().then(async () => {
+    const timer = setTimeout(() => app.exit(1), 150_000);
+    try {
+      if (app.isPackaged) setResourcesDir(process.resourcesPath);
+      const store = new Store<{ prefs: unknown }>({ name: 'preferences' });
+      const prefs = new PrefsStore({ get: () => store.get('prefs'), set: (v) => store.set('prefs', v) });
+      const service = new AgentSkillsService({
+        marketplaceDir: pluginMarketplaceDir,
+        override: (who) => prefs.get().agentPaths[AgentManager.overrideKey(who === 'claude' ? 'claude-code' : who, { kind: 'local' })],
+        prefs, log: (m, extra) => logger.info(m, extra)
+      });
+      process.stdout.write(`${JSON.stringify(await service.installForInstaller())}\n`);
+      clearTimeout(timer);
+      app.exit(0);
+    } catch (e) {
+      logger.warn('installer skills step failed', e);
+      app.exit(1);
+    }
   });
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -388,6 +414,8 @@ async function start(): Promise<void> {
     onSession: (info) => hub.attach(info.id),
     emit: (list) => send('spaces:changed', list),
     notify: (message) => logger.info(message),
+    alert: (id, title, body) => send('agent:notify', { sessionId: id, title, body }),
+    autoMerge: () => prefs.get().autoMergeWorktrees,
     runGh,
     screenOf: async (id, lines) => (await screens.request(id, lines)) ?? sessions.recentText(id, lines)
   });

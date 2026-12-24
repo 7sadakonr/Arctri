@@ -764,6 +764,15 @@ h1 {
               <span class="spec-k" id="row3Key">Install size</span>
               <span class="spec-v" id="row3Val">332 MB</span>
             </div>
+            <div class="spec-row hidden" id="skillsRow">
+              <span class="spec-k">Agent commands</span>
+              <span class="spec-v" id="skillsVal"></span>
+            </div>
+          </div>
+
+          <div class="err-note" id="skillsNote">
+            <span class="dot"></span>
+            <span id="skillsNoteText"></span>
           </div>
 
           <div class="err-note" id="errNote" role="alert">
@@ -855,6 +864,10 @@ Tests  148 passed</div>
     row2Val: document.getElementById('row2Val'),
     row3Key: document.getElementById('row3Key'),
     row3Val: document.getElementById('row3Val'),
+    skillsRow: document.getElementById('skillsRow'),
+    skillsVal: document.getElementById('skillsVal'),
+    skillsNote: document.getElementById('skillsNote'),
+    skillsNoteText: document.getElementById('skillsNoteText'),
     errNote: document.getElementById('errNote'),
     errText: document.getElementById('errText'),
     readyActions: document.getElementById('readyActions'),
@@ -885,7 +898,31 @@ Tests  148 passed</div>
     return '…/' + parts.slice(-2).join('/');
   }
 
+  const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+
+  // Which agents got Arctri's commands (/arctri:spawn ...) while installing, and what to do about the ones that are not on this computer.
+  function renderSkills(skills) {
+    els.skillsRow.classList.add('hidden');
+    els.skillsNote.classList.remove('show');
+    if (!skills) return;
+    const names = Object.keys(AGENT_NAMES);
+    const got = names.filter((k) => skills[k] === 'installed');
+    const absent = names.filter((k) => skills[k] === 'not-found');
+    const failed = names.filter((k) => skills[k] && skills[k] !== 'installed' && skills[k] !== 'not-found');
+    els.skillsRow.classList.remove('hidden');
+    els.skillsVal.textContent = got.length ? got.map((k) => AGENT_NAMES[k]).join(', ') : 'None installed';
+    const notes = [];
+    if (absent.length === names.length) notes.push('No Claude Code, Codex or Antigravity found on this Mac. After you install one, add the commands in Arctri: Settings.');
+    else if (absent.length) notes.push(`${absent.map((k) => AGENT_NAMES[k]).join(', ')} not found. After you install it, add the commands in Arctri: Settings.`);
+    if (failed.length) notes.push(`${failed.map((k) => AGENT_NAMES[k]).join(', ')}: the commands were not added. Try again in Arctri: Settings.`);
+    if (notes.length) {
+      els.skillsNoteText.textContent = notes.join(' ');
+      els.skillsNote.classList.add('show');
+    }
+  }
+
   function renderReady() {
+    renderSkills(null);
     const isUpdate = Boolean(state.existingVersion);
     const isApps = state.destinationDir === '/Applications';
     els.headline.textContent = isUpdate ? 'Update Arctri' : 'Install Arctri';
@@ -972,6 +1009,7 @@ Tests  148 passed</div>
     } else if (ev.type === 'done') {
       state.mode = 'done';
       renderDone(ev.appPath);
+      renderSkills(ev.skills);
     } else if (ev.type === 'error') {
       renderError(ev.message);
     }

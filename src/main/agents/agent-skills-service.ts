@@ -114,6 +114,17 @@ export class AgentSkillsService {
     return ok;
   }
 
+  /**
+   * The step the installer runs once Arctri is copied: when at least one agent is on this computer, install for each of them (as Settings
+   * does) and say how it ended; when none is, touch nothing, so the person adds the commands in Settings after installing an agent.
+   */
+  async installForInstaller(): Promise<AgentSkillsStatus> {
+    const before = await this.status();
+    if (Object.values(before).every((s) => s === 'not-found')) return before;
+    await this.enable();
+    return this.status();
+  }
+
   enable(): Promise<boolean> {
     return this.serial(async () => {
       this.d.prefs.set({ claudePluginAuto: true });

@@ -266,6 +266,10 @@ export function SettingsDialog() {
             );
           })}
 
+        <Row label={t('settings.autoMerge')} hint={t('settings.autoMergeHint')}>
+          <Switch checked={prefs.autoMergeWorktrees} onCheckedChange={(v) => void save({ autoMergeWorktrees: v })} />
+        </Row>
+
         {skills && (
           <Row label={t('settings.agentSkills')} hint={t('settings.agentSkillsHint')}>
             <div className="flex flex-col items-end gap-1.5">
