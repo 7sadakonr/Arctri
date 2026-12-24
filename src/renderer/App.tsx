@@ -13,6 +13,7 @@ import { refreshChanges } from '@/features/agents/useChanges';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { useSessions } from '@/stores/sessions';
+import { useStili } from '@/stores/stili';
 import { useUi } from '@/stores/ui';
 import { tNow } from '@/lib/i18n';
 import { warnAgentStarted } from '@/features/launcher/preWork';
@@ -167,6 +168,8 @@ export function App() {
     });
     const offSpaces = api.spaces.onChanged((list) => useSpaces.getState().set(list));
     void api.spaces.list().then((l) => useSpaces.getState().set(l), () => undefined);
+    const offStili = api.stili.onChanged((s) => useStili.getState().set(s));
+    void api.stili.get().then((s) => useStili.getState().set(s), () => undefined);
     const offUpdate = api.update.onStatus((s) => useUpdate.getState().setStatus(s));
     void api.update.getStatus().then((s) => useUpdate.getState().setStatus(s), () => undefined);
     const offSync = api.gitSync.onChanged(({ sessionIds, snapshot }) => useGitSyncStore.getState().set(sessionIds, snapshot));
@@ -189,6 +192,7 @@ export function App() {
       offNotify();
       offTeam();
       offSpaces();
+      offStili();
       offScreen();
       offUpdate();
       offSync();

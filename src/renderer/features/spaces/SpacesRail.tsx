@@ -1,5 +1,6 @@
-import { ChevronRight, Clock, Copy, Folder, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
+import { Bot, ChevronRight, Clock, Copy, Folder, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, SquareKanban, Trash2, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { isStiliWorktree } from '@shared/stili';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -10,26 +11,17 @@ import { useAgentTeams } from '@/stores/agent-teams';
 import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
 import { spaceColors, spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
+import { useStili } from '@/stores/stili';
 import { useUi } from '@/stores/ui';
+import { openBoard, startWorker } from '../stili/actions';
+import { StiliSection, useStiliCards } from '../stili/StiliSection';
+import { Dot } from './Dot';
 import { NewWorkspaceMenu } from './NewWorkspaceMenu';
 import { useRecentFolders } from './useRecentFolders';
 import { AgentLogo } from '../agents/AgentLogo';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { closeSpaceOnly, discardSpace, duplicateSpace, mergeSpace, newSpace, openRecent, toggleRail, newWorktreeFrom, openWorktreeOf, railTree, selectSpace } from './actions';
 import { agentRows, bySpaceTree, spaceFoldKey, fiveState, formatElapsed, spaceFive, type FiveState } from './priority';
-
-/** The five states of an agent: filled while something waits for the user, a ring otherwise. */
-const ring = (five: FiveState | undefined): string => {
-  switch (five) {
-    case 'blocked': return 'bg-warn border-warn';
-    case 'done': return 'bg-ok border-ok';
-    case 'working': return 'border-accent animate-pulse';
-    case 'idle': return 'border-ok';
-    default: return 'border-fg-muted border-dashed';
-  }
-};
-
-const Dot = ({ five }: { five: FiveState | undefined }) => <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px]', ring(five))} />;
 
 const GROUPS: FiveState[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
 
@@ -84,6 +76,7 @@ export function SpacesRail() {
   const colors = useMemo(() => spaceColors(spaces), [spaces]);
   const recentList = useRecentFolders(5);
   const listRef = useRef<HTMLDivElement>(null);
+  const stili = useStiliCards();
   const list = useMemo(() => railTree(spaces), [spaces]);
   const treeIds = useMemo(() => list.map((x) => ({ id: x.space.id, depth: x.depth })), [list]);
 
@@ -124,7 +117,7 @@ export function SpacesRail() {
         <ContextMenuTrigger asChild>
           <div
             ref={listRef}
-            className="min-h-0 flex-1 overflow-y-auto px-2"
+            className={cn('flex-1 overflow-y-auto px-2', stili ? 'min-h-[72px]' : 'min-h-0')}
             role="list"
             data-testid="space-list"
             onKeyDown={(e) => {
@@ -182,6 +175,7 @@ export function SpacesRail() {
           <ContextMenuItem onSelect={() => setTimeout(() => useUi.getState().openSettings(true), 0)}><Settings size={14} className="text-fg-muted" /> {t('spaces.menu.settings')}</ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {stili && <StiliSection cards={stili} />}
       <div className="mx-0 h-px shrink-0 bg-border" />
       <div className="flex shrink-0 items-center justify-between px-4 pb-1 pt-4 text-fg-muted">
         <span className="text-[14px]">{t('spaces.agents')}</span>
@@ -254,6 +248,9 @@ export function SpacesRail() {
                     {!g.five && r.spaceId && <span className="block truncate text-[11px] text-fg-muted">{names.get(r.spaceId) ?? '—'}</span>}
                     {r.message && <span data-testid="agent-message" className="block truncate text-[11px] text-fg-muted">{r.message}</span>}
                   </span>
+                  {infos[r.sessionId]?.runningAgent?.stili && (
+                    <span className="shrink-0 rounded border border-border px-1 text-[11px] text-fg-muted">stili</span>
+                  )}
                   {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.turnSince)}</span>}
                   <Dot five={five} />
                 </button>
@@ -302,6 +299,9 @@ function SpaceRow({ space, depth, color, five, active, tabStop, renaming, onRena
   const label = spaceLabel(space, useSpaces((s) => s.where[space.id]));
   const shown = useSpaceNames().get(space.id) ?? label.name;
   const git = space.kind === 'worktree' || !!label.branch;
+  // stili owns its worktrees: it commits, merges and removes them itself
+  const ofStili = isStiliWorktree(space.path.path);
+  const stili = useStili((s) => s.snapshot.state !== 'absent') && git && space.path.env === 'local';
   const rowRef = useRef<HTMLDivElement>(null);
   const wasRenaming = useRef(false);
   useEffect(() => {
@@ -362,12 +362,21 @@ function SpaceRow({ space, depth, color, five, active, tabStop, renaming, onRena
             <ContextMenuItem onSelect={() => setTimeout(() => openWorktreeOf(space), 0)}><GitBranch size={14} className="text-fg-muted" /> {t('spaces.menu.openWorktree')}</ContextMenuItem>
           </>
         )}
+        {stili && (
+          <>
+            <ContextMenuSeparator />
+            {!ofStili && (
+              <ContextMenuItem onSelect={() => void startWorker(space)}><Bot size={14} className="text-fg-muted" /> {t('stili.menu.worker')}</ContextMenuItem>
+            )}
+            <ContextMenuItem onSelect={() => void openBoard(space)}><SquareKanban size={14} className="text-fg-muted" /> {t('stili.openBoard')}</ContextMenuItem>
+          </>
+        )}
         <ContextMenuSeparator />
-        {space.kind === 'worktree' && space.state === 'ready' && space.baseBranch && (
+        {!ofStili && space.kind === 'worktree' && space.state === 'ready' && space.baseBranch && (
           <ContextMenuItem onSelect={() => void mergeSpace(space)}><GitMerge size={14} className="text-fg-muted" /> {t('spaces.menu.merge', { branch: space.baseBranch })}</ContextMenuItem>
         )}
         <ContextMenuItem onSelect={() => void closeSpaceOnly(space)}><X size={14} className="text-fg-muted" /> {t('spaces.menu.close')}</ContextMenuItem>
-        {space.kind === 'worktree' && (
+        {!ofStili && space.kind === 'worktree' && (
           <ContextMenuItem className="text-danger" onSelect={() => void discardSpace(space)}><Trash2 size={14} /> {t('spaces.discard')}</ContextMenuItem>
         )}
       </ContextMenuContent>

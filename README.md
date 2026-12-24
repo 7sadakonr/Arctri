@@ -185,6 +185,16 @@ First install and sign in to **Claude Code** or **Codex CLI** in the environment
 
 When detected, Arctri changes the lower toolbar to agent controls. Use **Ctrl+G** for Rich Input, attach or reference files, inspect changed files, and open the file panel. An agent's actual execution, prompts, and approval workflow remain in the native CLI. If an agent is not found, check its installation/PATH or set a custom executable path in Settings.
 
+#### Working with stili
+
+If you run a stili task board on the same machine, Arctri can show it beside your workspaces. This works on **macOS and Linux only**, and needs the `stili` command in your shell's PATH.
+
+- **Start a worker:** right-click a git workspace and choose **Start a stili worker** (or use the command palette). Arctri opens a terminal and runs `stili work`, which you can also type yourself. The tab gets the agent toolbar, and a restored worker tab runs `stili work` again.
+- **The stili section:** it appears in the left column while stili's server is running and one of its projects is open as a workspace. It lists that project's cards with their steps and agents; backlog cards are only counted.
+- **Open a card:** clicking it goes to the worker's tab if there is one, otherwise opens the card's worktree as a workspace, otherwise opens the board. A step with its own worktree can be clicked too.
+- **stili's worktrees** (`.stili/worktrees/`) can be opened and browsed, but Arctri does not merge or delete them. Do that on the board.
+- **Read-only:** Arctri reads the board from stili's local server at `127.0.0.1` only and sends none of it anywhere. Approve requests and move cards on the board (**Open stili board**) or with the stili CLI.
+
 ### 4. Explore and edit project files
 
 Open the file panel with **Ctrl+Shift+E**. Click a file to view/edit it; use **Ctrl+S** to save. Choose a modified file from the Git changes area to inspect its diff against `HEAD`. To add a file path to an agent prompt, use **Alt+click** in the file panel.
@@ -295,6 +305,7 @@ Arctri/
 │   │   ├── persistence/         # SQLite, preferences, session metadata
 │   │   ├── pty/                 # Workers and PTY session management
 │   │   ├── shell/               # Shell discovery and launch configuration
+│   │   ├── stili/               # Read-only view of the local stili board
 │   │   └── wsl/                 # WSL discovery and invocation
 │   ├── preload/                 # Restricted, typed renderer API
 │   ├── renderer/
@@ -320,6 +331,8 @@ npm install
 node node_modules/electron/install.js   # only if Electron's binary is missing
 npm run dev
 ~~~
+
+On macOS, node-pty's prebuilt `spawn-helper` is installed without its execute bit, so shells cannot start. The `dev`, `preview`, `test:e2e` and `test:integration` scripts fix this themselves. If you run a tool directly (for example `npx playwright test`) and see `posix_spawnp failed`, run `node scripts/fix-spawn-helper.mjs` once.
 
 Useful scripts:
 

@@ -159,6 +159,27 @@ describe('what an agent says about itself', () => {
   });
 });
 
+describe('claude Stop with background tasks', () => {
+  const stop = (background_tasks: unknown) => parseClaudeHook({ hook_event_name: 'Stop', background_tasks }, b)?.state;
+
+  it('is still working while a subagent runs', () => {
+    expect(stop([{ type: 'shell', status: 'running' }, { type: 'subagent', status: 'running', id: 'x' }])).toBe('working');
+  });
+
+  it('is finished when no subagent runs, whatever else does', () => {
+    expect(stop(undefined)).toBe('finished');
+    expect(stop([])).toBe('finished');
+    expect(stop([{ type: 'shell', status: 'running' }])).toBe('finished');
+    expect(stop([{ type: 'subagent', status: 'completed' }])).toBe('finished');
+  });
+
+  it('keeps the event when the list has an unexpected shape', () => {
+    expect(stop('none')).toBe('finished');
+    expect(stop([null])).toBe('finished');
+    expect(stop([{ type: 1 }])).toBe('finished');
+  });
+});
+
 describe('codex notify parsing', () => {
   it('only a finished turn is reported, never an approval', () => {
     expect(parseCodexNotify({ type: 'agent-turn-complete', 'thread-id': 't1' }, b)).toMatchObject({ state: 'finished', agentSessionId: 't1', source: 'codex-notify' });
