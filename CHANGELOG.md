@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **macOS.** Running from source: shells no longer fail to open with `posix_spawnp failed` after `npm ci`; `npm run dev`, `preview`, `test:e2e` and `test:integration` make node-pty's helper executable first.
+
 ## 0.6.1-beta
 
 - **macOS.** The installer now comes as a `.dmg`: open it and double-click Install Arctri.
