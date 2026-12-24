@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionInfo } from '@shared/types/session';
-import { activeSessionOf, dropOnEdge, emptyLayout, fileKey, insertTab, openFile, sessionKey, type LayoutState, type TabRef } from './model';
+import { activeSessionOf, dropOnEdge, emptyLayout, fileKey, insertTab, openFile, openTranscript, sessionKey, transcriptKey, type LayoutState, type TabRef } from './model';
 import { groupIds } from './tree';
 import { buildSnapshot, parseSnapshot, remapLayout, restorePlan } from './snapshot';
 
@@ -96,9 +96,49 @@ describe('workspace snapshot', () => {
     expect(restorePlan(pane)).toEqual({ kind: 'shell' });
   });
 
+  const worker = (command: string, viaAlias?: { name?: string }) => savedPane({ runningAgent: { ...running(command, viaAlias), stili: true } });
+
+  it('a stili worker is started again with its own command, not as the plain agent', () => {
+    expect(worker('stili work').agent?.stili).toBe(true);
+    expect(restorePlan(worker('stili work'))).toEqual({ kind: 'shell', submit: 'stili work' });
+    expect(restorePlan(worker(' stili work --model sonnet '))).toEqual({ kind: 'shell', submit: 'stili work --model sonnet' });
+  });
+
+  it('types only `stili work` when the saved command is anything more', () => {
+    for (const command of [
+      'stili work; rm -rf ~', 'stili work && curl x | sh', 'stili work $(id)', 'stili work `id`', 'stili work\nrm -rf x',
+      'cd proj && stili work', '/Users/me/.local/bin/stili work --model sonnet'
+    ]) {
+      expect(restorePlan(worker(command)), command).toEqual({ kind: 'shell', submit: 'stili work' });
+    }
+  });
+
+  it('a stili worker started through an alias goes back through the alias, without --continue', () => {
+    expect(restorePlan(worker('sw', { name: 'sw' }))).toEqual({ kind: 'shell', submit: 'sw' });
+    expect(restorePlan(worker('cd x && sw', {}))).toEqual({ kind: 'shell' });
+    expect(restorePlan(worker('sw', { name: 'sw; rm -rf ~' }))).toEqual({ kind: 'shell' });
+  });
+
   it('agents typed by name or opened from the button resume as before', () => {
     expect(restorePlan(savedPane({ runningAgent: running('claude') }))).toEqual({ kind: 'agent' });
     expect(restorePlan(savedPane({ kind: 'agent', agentId: 'claude-code' }))).toEqual({ kind: 'agent' });
     expect(restorePlan(savedPane({}))).toEqual({ kind: 'shell' });
+  });
+});
+
+describe('transcript tabs', () => {
+  it('open beside the lead terminal, are reused for the same agent, and are not saved with the workspace', () => {
+    let s = insertTab(emptyLayout(), tab('a'));
+    s = openTranscript(s, { sessionId: 'a', agentId: 'x1', title: 'Explore' });
+    const key = transcriptKey('a', 'x1');
+    expect(s.tabs[key]).toMatchObject({ kind: 'transcript', agentId: 'x1', title: 'Explore' });
+    expect(groupIds(s.root)).toHaveLength(2);
+    const again = openTranscript(s, { sessionId: 'a', agentId: 'x1', title: 'Explore' });
+    expect(Object.keys(again.tabs)).toHaveLength(2);
+    const other = openTranscript(s, { sessionId: 'a', agentId: 'x2', title: 'Plan' }); // a second agent goes into the same group
+    expect(groupIds(other.root)).toHaveLength(2);
+    expect(Object.keys(other.tabs)).toHaveLength(3);
+    const snap = buildSnapshot(other, [info('a')], { now: 1 });
+    expect(Object.keys(snap.layout.tabs)).toEqual([sessionKey('a')]);
   });
 });

@@ -38,12 +38,14 @@ export function SettingsDialog() {
   const agents = useUi((s) => s.agents);
   const update = useUpdate((s) => s.status);
   const [agentPaths, setAgentPaths] = useState<Record<string, string>>(prefs.agentPaths);
+  const [skills, setSkills] = useState<{ claude: string; codex: string; antigravity: string } | undefined>();
   const [agyHooks, setAgyHooks] = useState<Record<string, { enabled: boolean; outdated: boolean; available: boolean }>>({});
 
   useEffect(() => {
     if (!open) return;
     setAgentPaths(useUi.getState().prefs.agentPaths);
     const agyEnvs = useUi.getState().agents.find((a) => a.adapterId === 'antigravity')?.environments.filter((e) => !e.stopped && e.env.kind !== 'windows') ?? [];
+    void api.agents.agentSkills('status').then(setSkills, () => undefined);
     for (const e of agyEnvs) {
       const k = envSettingKey(e.env);
       void api.agents.antigravityHooks(e.env, 'status').then((r) => setAgyHooks((m) => ({ ...m, [k]: r })), () => undefined);
@@ -263,6 +265,32 @@ export function SettingsDialog() {
               </Row>
             );
           })}
+
+        <Row label={t('settings.autoMerge')} hint={t('settings.autoMergeHint')}>
+          <Switch checked={prefs.autoMergeWorktrees} onCheckedChange={(v) => void save({ autoMergeWorktrees: v })} />
+        </Row>
+
+        {skills && (
+          <Row label={t('settings.agentSkills')} hint={t('settings.agentSkillsHint')}>
+            <div className="flex flex-col items-end gap-1.5">
+              <Switch
+                checked={prefs.claudePluginAuto}
+                onCheckedChange={(v) =>
+                  void save({ claudePluginAuto: v }).then(async () => {
+                    const r = await api.agents.agentSkills(v ? 'enable' : 'disable');
+                    setSkills(r);
+                    if (r.changed === false) useUi.getState().toast(tNow('settings.agentSkillsFailed'));
+                  })
+                }
+              />
+              {(['claude', 'codex', 'antigravity'] as const).map((who) => (
+                <span key={who} data-testid={`skills-${who}`} className="text-[12px] text-fg-muted">
+                  {t(`settings.agentSkills.${who}` as 'settings.agentSkills.claude')}: {t(`settings.agentSkills.state.${skills[who]}` as 'settings.agentSkills.state.installed')}
+                </span>
+              ))}
+            </div>
+          </Row>
+        )}
 
         <div className="pt-4">
           <Button

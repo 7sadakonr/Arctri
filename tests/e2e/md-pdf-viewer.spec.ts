@@ -107,8 +107,11 @@ test('Markdown opens rendered, edits live in split view and follows the file on 
     await expect(editor).toBeVisible();
     await editor.locator('.cm-line', { hasText: '## Table' }).click();
     await page.keyboard.press('End');
+    // the diagram is drawn once: typing elsewhere in the file must not rebuild it (it used to blink back to "loading" on every key)
+    await view.getByTestId('mermaid-svg').locator('svg').evaluate((el) => el.setAttribute('data-keep', '1'));
     await page.keyboard.type(' edited');
     await expect(view.getByRole('heading', { name: 'Table edited' })).toBeVisible();
+    await expect(view.getByTestId('mermaid-svg').locator('svg[data-keep="1"]')).toHaveCount(1);
     await shot(page, 'markdown-split');
     await page.keyboard.press('ControlOrMeta+s');
     await expect.poll(() => readFileSync(file, 'utf8')).toContain('## Table edited');

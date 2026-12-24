@@ -7,7 +7,7 @@ import type { ProfileRegistry } from '../shell/registry';
 import { wslExePath, type WslManager } from '../wsl/wsl-manager';
 import { statusLaunch, hooksSupported } from './status/launch';
 import { mcpLaunch } from '../spaces/mcp/launch';
-import { hookScript } from '../paths';
+import { hookScript, pathWithArctriBin, pluginDir } from '../paths';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ADAPTERS, adapterById, isSafeValue, isUnsafeArgs, type AgentAdapter } from './adapters';
@@ -42,7 +42,9 @@ export class AgentManager {
     private readonly registry: ProfileRegistry,
     private readonly overrides: () => Record<string, string>,
     private readonly keepMainScreen: () => boolean = () => false,
-    private readonly antigravityHooksInstalled: (env: EnvironmentRef) => Promise<boolean> = async () => false
+    private readonly antigravityHooksInstalled: (env: EnvironmentRef) => Promise<boolean> = async () => false,
+    /** The Arctri plugin is already in Claude Code (or the person turned it off): `claude` gets no `--plugin-dir`. */
+    private readonly pluginInstalled: () => boolean = () => false
   ) {}
 
   /** Key used in Settings > agent paths: `<adapter>:windows` or `<adapter>:wsl:<distro>`. */
@@ -200,14 +202,14 @@ export class AgentManager {
         const file = join(dirname(ctx.settingsPath), `mcp-${ctx.id}.json`);
         const agentFile = env.kind === 'wsl' ? ((await this.wsl.toPosix(env.distro, file)) ?? '') : file;
         const m = mcpLaunch(a.id, ctx.mcp.url, ctx.mcp.token, agentFile);
+        Object.assign(mcpEnv, m.env); // where the server is, for the `arctri` command (even for an agent with no MCP flag)
+        Object.assign(baseEnv, m.env);
         if (m.args.length && (!m.file || agentFile)) {
           if (m.file) {
             mkdirSync(dirname(file), { recursive: true });
             writeFileSync(file, m.file.contents, { mode: 0o600 });
           }
           mcpArgs = m.args;
-          Object.assign(mcpEnv, m.env);
-          Object.assign(baseEnv, m.env);
         }
       } catch {
         mcpArgs = []; // no MCP is never a reason to fail the launch
@@ -216,12 +218,15 @@ export class AgentManager {
     // Antigravity's status `--settings` file already includes `altScreenMode: "never"` when keepMainScreen() is on; never pass `--settings` twice.
     const statusOwnsSettings = a.id === 'antigravity' && statusArgs.length > 0;
     const screenArgs = this.keepMainScreen() && !hasSettingsFlag && !statusOwnsSettings ? (a.normalBufferArgs?.(d.capabilities) ?? []) : [];
-    const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs];
+    // the /arctri:... commands: a plugin loaded for this run only, nothing written to the person's Claude folders (they need `arctri`: local only)
+    const pluginArgs = a.id === 'claude-code' && env.kind === 'local' && !this.pluginInstalled() ? [`--plugin-dir=${pluginDir()}`] : [];
+    const args = [...screenArgs, ...a.buildArgs(d.capabilities, o), ...statusArgs, ...mcpArgs, ...pluginArgs];
     const summary = a.buildArgs(d.capabilities, o).join(' ');
     const unsafe = isUnsafeArgs(o.extraArgs);
 
     let plan: LaunchPlan;
     if (env.kind === 'local') {
+      baseEnv['PATH'] = pathWithArctriBin(baseEnv['PATH']); // the `arctri` command
       // through a login shell, so `node` and the rest of the user's PATH are there (an app started from Finder has a minimal one)
       plan = {
         file: userShell(),

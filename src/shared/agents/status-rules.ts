@@ -44,7 +44,11 @@ export function reduceStatus(prev: AgentStatus | undefined, raw: AgentStatusEven
   const changed = !prev || prev.state !== ev.state;
   const unread = wantsAttention(ev) && !watching ? true : changed ? false : (prev?.unread ?? false);
   const model = ev.model ?? prev?.model; // a model stays known until another one is reported
-  return { ...ev, ...(model ? { model } : {}), since: changed ? ev.timestamp : prev!.since, unread };
+  const since = changed ? ev.timestamp : prev!.since;
+  // an approval or a question inside a turn does not start a new one; anything else that changes the state does
+  const inTurn = (s: AgentState) => s === 'working' || s === 'needs-approval' || s === 'waiting';
+  const turnSince = prev && inTurn(prev.state) && inTurn(ev.state) ? (prev.turnSince ?? prev.since) : since;
+  return { ...ev, ...(model ? { model } : {}), since, turnSince, unread };
 }
 
 export type UserInputKind = 'interrupt' | 'submit';

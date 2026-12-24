@@ -3,9 +3,11 @@ import type { Prefs } from '@shared/prefs';
 import type { EnvironmentRef } from '@shared/types/env';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
 import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } from '@shared/types/space';
+import type { StiliSnapshot } from '@shared/types/stili';
 import type { CompletionResponse } from '@shared/types/completion';
 import type { AgentEntry } from '@shared/types/agent';
 import type { Attachment } from '@shared/types/attachment';
+import type { TranscriptView } from '@shared/types/transcript';
 import type { AgentStatus } from '@shared/types/agent-status';
 import type { NativeMenuItem } from '@shared/ipc/contract';
 import type { GitSyncResult, PreWorkCheck, RepoChanged, RepoSyncSnapshot } from '@shared/git/sync';
@@ -117,6 +119,10 @@ const api = {
     detect: (refresh = false): Promise<AgentEntry[]> => ipcRenderer.invoke('agents:detect', { refresh }),
     codexNotifications: (sessionId: SessionId, action: 'status' | 'enable'): Promise<{ enabled: boolean; available: boolean; changed?: boolean }> =>
       ipcRenderer.invoke('agents:codexNotifications', { sessionId, action }),
+    /** Arctri's commands in Claude Code (plugin), Codex and Antigravity (skills): the state of each, and installing or removing them. */
+    agentSkills: (
+      action: 'status' | 'enable' | 'disable'
+    ): Promise<{ claude: string; codex: string; antigravity: string; changed?: boolean }> => ipcRenderer.invoke('agents:agentSkills', { action }),
     antigravityHooks: (
       env: EnvironmentRef,
       action: 'status' | 'enable' | 'disable'
@@ -213,7 +219,7 @@ const api = {
     list: (): Promise<Space[]> => ipcRenderer.invoke('spaces:list'),
     create: (fromSpaceId: string, branch?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:create', { fromSpaceId, ...(branch ? { branch } : {}) }),
     checkouts: (id: string): Promise<{ ok: true; value: Array<{ path: string; branch?: string; isMain: boolean; open: boolean; spaceId?: string }> } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:checkouts', { id }),
-    openCheckout: (id: string, path: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path }),
+    openCheckout: (id: string, path: string, name?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path, ...(name ? { name } : {}) }),
     ensureProject: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:ensureProject', { cwd }),
     addWorkspace: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:addWorkspace', { cwd }),
     duplicate: (id: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:duplicate', { id }),
@@ -225,12 +231,18 @@ const api = {
     diffText: (id: string): Promise<{ ok: true; value: string } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:diffText', { id }),
     risk: (id: string): Promise<{ ok: true; value: { dirty: boolean; unmerged: number } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:risk', { id }),
     merge: (id: string): Promise<SpaceMergeResult> => ipcRenderer.invoke('spaces:merge', { id }),
-    requestMerge: (id: string): Promise<{ ok: true; value: { opened: boolean; queued: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:requestMerge', { id }),
+    requestMerge: (id: string): Promise<{ ok: true; value: { opened: boolean; queued: boolean; merged: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:requestMerge', { id }),
     remove: (id: string, force: boolean): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:remove', { id, force }),
     send: (id: string, message: string): Promise<{ ok: true; value: { queued: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:send', { id, message }),
     getSettings: (spaceId: string): Promise<{ ok: true; root: string; settings: RepoSpaceSettings } | { ok: false }> => ipcRenderer.invoke('spaces:settingsGet', { spaceId }),
     setSettings: (spaceId: string, settings: RepoSpaceSettings): Promise<{ ok: boolean }> => ipcRenderer.invoke('spaces:settingsSet', { spaceId, settings }),
     onChanged: (cb: (spaces: Space[]) => void): Unsub => subscribe('spaces:changed', cb)
+  },
+  stili: {
+    get: (): Promise<StiliSnapshot> => ipcRenderer.invoke('stili:get'),
+    /** Opens the board in the browser; false when stili is not running. */
+    openBoard: (): Promise<boolean> => ipcRenderer.invoke('stili:openBoard'),
+    onChanged: (cb: (s: StiliSnapshot) => void): Unsub => subscribe('stili:changed', cb)
   },
   gitSync: {
     status: (sessionId: SessionId): Promise<RepoSyncSnapshot | null> => ipcRenderer.invoke('git:syncStatus', { sessionId }),
@@ -254,7 +266,16 @@ const api = {
     input: (sessionId: SessionId, kind: 'submit' | 'interrupt'): Promise<void> => ipcRenderer.invoke('agentStatus:input', { sessionId, kind }),
     markRead: (sessionId: SessionId | 'all'): Promise<void> => ipcRenderer.invoke('agentStatus:markRead', { sessionId }),
     /** `null` status: the tab no longer has one. */
-    onChanged: (cb: (v: { id: SessionId; status: AgentStatus | null }) => void): Unsub => subscribe('agentStatus:changed', cb)
+    onChanged: (cb: (v: { id: SessionId; status: AgentStatus | null }) => void): Unsub => subscribe('agentStatus:changed', cb),
+    /** The teammates of a Claude Code agent team led from this tab (empty when the team ended). */
+    onTeam: (cb: (v: { sessionId: SessionId; members: Array<{ id?: string; name: string; kind: string }> }) => void): Unsub => subscribe('agent:team', cb),
+    /** An agent asked for a notification with the `notify` tool. */
+    onNotifyRequest: (cb: (v: { sessionId: SessionId; title: string; body: string }) => void): Unsub => subscribe('agent:notify', cb)
+  },
+  agentTranscript: {
+    /** What a subagent or teammate of the agent in a tab has done; `since` is the `mtime` of the last answer. null: no such transcript. */
+    read: (sessionId: SessionId, agentId: string, since?: number): Promise<TranscriptView | null> =>
+      ipcRenderer.invoke('agentTranscript:read', { sessionId, agentId, ...(since !== undefined ? { since } : {}) })
   },
   update: {
     getStatus: (): Promise<UpdateStatus> => ipcRenderer.invoke('update:getStatus'),

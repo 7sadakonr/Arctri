@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterUserInput, reduceStatus, type UserInputKind } from '@shared/agents/status-rules';
+import { REPORT_TO_STATE, type AgentReport } from '@shared/osc/protocol';
 import type { AgentId } from '@shared/types/agent';
 import type { AgentState, AgentStatus, AgentStatusEvent, StatusReason } from '@shared/types/agent-status';
 import type { SessionId } from '@shared/types/session';
@@ -23,6 +24,8 @@ export interface StatusServiceDeps {
   onActivity?: (id: SessionId, activity: string | null) => void;
   /** Conversation title reported by the agent; null when cleared (e.g. /clear). */
   onTopic?: (id: SessionId, topic: string | null) => void;
+  /** A subagent of the agent in a tab started or stopped (its hooks); the agent's own state is not touched. */
+  onSubagent?: (id: SessionId, s: NonNullable<AgentStatusEvent['subagent']>) => void;
   /** Where to read a transcript the agent named (a path as the agent sees it); null when it cannot be reached from here. */
   transcriptFile?: (id: SessionId, agentPath: string) => string | null;
   onChanged: (status: AgentStatus | null, id: SessionId) => void;
@@ -38,6 +41,9 @@ export interface StatusServiceDeps {
 const ACTIVE = new Set<AgentState>(['working', 'needs-approval', 'waiting']);
 
 export const NO_EVENTS_MS = 20_000;
+
+/** How long after an agent's own report the PostToolUse of the call that made it is still ignored. */
+const REPORT_HOLD_MS = 3000;
 
 export class AgentStatusService {
   private status = new Map<SessionId, AgentStatus>();
@@ -116,14 +122,27 @@ export class AgentStatusService {
   }
 
   apply(raw: AgentStatusEvent, meta: EventMeta = {}): void {
-    const { activity, topic, transcriptPath, ...ev } = raw; // the activity, topic and transcript go elsewhere, not into the status
+    const { activity, topic, transcriptPath, subagent, ...ev } = raw; // the activity, topic, transcript and subagent go elsewhere, not into the status
     if (ev.source !== 'pty' && this.deps.acceptsEvents && !this.deps.acceptsEvents(ev.sessionId)) {
       this.deps.log?.('agent event ignored: no agent runs in this tab', { id: ev.sessionId, event: ev.detail?.event });
+      return;
+    }
+    if (subagent) {
+      this.deps.onSubagent?.(ev.sessionId, subagent);
       return;
     }
     // Claude sends a "needs permission" notification for an AskUserQuestion several seconds after the question is on screen;
     // the question is already shown as waiting, and it is not an approval.
     const cur = this.status.get(ev.sessionId);
+    // The agent said blocked / done / idle with a tool call, and Claude's PostToolUse for that very call arrives right after:
+    // it only says the call returned, so it must not undo what the agent just said.
+    if (
+      cur && (cur.source === 'osc-7501' || cur.source === 'mcp-report') && cur.state !== 'working' && ev.detail?.event?.startsWith('PostToolUse') &&
+      ev.timestamp - cur.timestamp < REPORT_HOLD_MS
+    ) {
+      this.deps.log?.('agent event ignored: the call that reported a state returned', { id: ev.sessionId, event: ev.detail?.event });
+      return;
+    }
     if (ev.detail?.event === 'Notification' && ev.state === 'needs-approval' && cur?.state === 'waiting' && cur.detail?.tool === 'AskUserQuestion') {
       this.deps.log?.('agent event ignored: the notification belongs to a question', { id: ev.sessionId });
       return;
@@ -138,7 +157,10 @@ export class AgentStatusService {
       this.lastSentAt.set(ev.sessionId, meta.sentAt);
     }
     if (ev.source !== 'pty') this.cancelStartTimer(ev.sessionId);
-    if (transcriptPath) this.followTranscript(ev.sessionId, transcriptPath);
+    if (transcriptPath) {
+      this.agentTranscripts.set(ev.sessionId, transcriptPath);
+      this.followTranscript(ev.sessionId, transcriptPath);
+    }
     if (topic !== undefined) this.deps.onTopic?.(ev.sessionId, topic);
     if (ev.state === 'exited') this.stopTranscript(ev.sessionId);
     const next = reduceStatus(this.status.get(ev.sessionId), ev, this.watching(ev.sessionId));
@@ -154,6 +176,22 @@ export class AgentStatusService {
   }
 
   private transcripts = new Map<SessionId, TranscriptModelWatch>();
+  private agentTranscripts = new Map<SessionId, string>();
+
+  /**
+   * The transcript of a subagent or teammate of the agent in a tab, read from where Claude Code keeps it next to the transcript of the
+   * session (never from a path the page gave): `<session transcript without .jsonl>/subagents/agent-<id>.jsonl`.
+   */
+  subagentTranscriptFile(id: SessionId, agentId: string): string | null {
+    const path = this.agentTranscripts.get(id);
+    if (!path || !/^[A-Za-z0-9_-]{1,100}$/.test(agentId)) return null;
+    return this.deps.transcriptFile?.(id, `${path.replace(/\.jsonl$/, '')}/subagents/agent-${agentId}.jsonl`) ?? null;
+  }
+
+  /** The transcript path the agent of a tab last named, as the agent sees it. */
+  transcriptPathOf(id: SessionId): string | undefined {
+    return this.agentTranscripts.get(id);
+  }
 
   /** `/model` writes to the transcript at once; following it keeps the model of the agent bar current between hook events. */
   private followTranscript(id: SessionId, agentPath: string): void {
@@ -183,6 +221,20 @@ export class AgentStatusService {
   /** BEL / OSC 9 / OSC 777 seen in a tab that runs an agent: a hint that something wants attention, nothing more. */
   terminalSignal(id: SessionId, agentId: AgentId): void {
     this.apply({ sessionId: id, agentId, state: 'unknown', timestamp: this.now(), source: 'terminal-signal', confidence: 'low', detail: { event: 'signal' }, reason: 'signal' });
+  }
+
+  /**
+   * An agent's own word about itself: OSC 7501 in its tab (the tab's nonce proves who wrote it) or the `agent_report_status` tool.
+   * It goes through the same reducer as a hook event, so it never overrides a newer one.
+   */
+  report(id: SessionId, agentId: AgentId, r: AgentReport, source: 'osc-7501' | 'mcp-report'): void {
+    const cur = this.status.get(id);
+    this.apply({
+      sessionId: id, agentId, state: REPORT_TO_STATE[r.state], timestamp: this.now(), source, confidence: 'high',
+      detail: { event: `report:${r.state}` }, ...(r.message ? { message: r.message } : {}),
+      // a report is not a session event: the id of the agent's session stays (the team rows, the pasted images and the transcript follow it)
+      ...(cur?.agentSessionId ? { agentSessionId: cur.agentSessionId } : {})
+    });
   }
 
   /** The process ended; a non-zero `exitCode` (or none, for a failed start) is an abnormal end and counts as news. */
@@ -241,6 +293,7 @@ export class AgentStatusService {
     this.cancelClear(id);
     this.cancelStartTimer(id);
     this.lastSentAt.delete(id);
+    this.agentTranscripts.delete(id);
     // a file the ended agent wrote but we have not read yet must not land on the next agent of this tab
     this.spools.get(id)?.discardPending();
     this.spools.get(id)?.setFast(false);
@@ -284,6 +337,8 @@ export class AgentStatusService {
     this.lastSentAt.delete(id);
     this.hookTabs.delete(id);
     this.noHooksTabs.delete(id);
+    this.agentTranscripts.delete(id);
+    this.stopTranscript(id);
     if (!this.spools.has(id) && !this.status.has(id)) return;
     this.spools.get(id)?.stop();
     this.spools.delete(id);
