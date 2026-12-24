@@ -1,6 +1,7 @@
-// node-pty starts every shell on macOS through spawn-helper, which must have its execute bit. npm 12 skips dependency
-// install scripts, so node-pty's postinstall does not set it, and every shell fails with "posix_spawnp failed".
-// Run before the dev/test scripts; scripts/after-pack.mjs uses the same function for packaged apps.
+// node-pty starts every shell on macOS through spawn-helper, which must have its execute bit. The prebuilt one is
+// installed without it and node-pty's own install scripts do not set it, so every shell fails with "posix_spawnp failed".
+// This is chained in the npm scripts instead of a postinstall hook, which does not run when install scripts are turned off.
+// scripts/after-pack.mjs uses the same function for packaged apps.
 import { chmodSync, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
