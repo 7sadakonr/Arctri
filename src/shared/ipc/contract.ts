@@ -131,7 +131,9 @@ export const requestSchemas = {
   }),
   'agents:codexNotifications': z.object({ sessionId: id, action: z.enum(['status', 'enable']) }),
   'agents:antigravityHooks': z.object({ env: envRef, action: z.enum(['status', 'enable', 'disable']) }),
+  'agents:agentSkills': z.object({ action: z.enum(['status', 'enable', 'disable']) }),
   'agentStatus:list': z.undefined().or(z.null()),
+  'agentTranscript:read': z.object({ sessionId: id, agentId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), since: z.number().optional() }),
   'agentStatus:signal': z.object({ sessionId: id }),
   'agentStatus:active': z.object({ sessionId: id.nullable() }),
   'agentStatus:input': z.object({ sessionId: id, kind: z.enum(['submit', 'interrupt']) }),
@@ -150,7 +152,7 @@ export const requestSchemas = {
   'spaces:list': z.undefined().or(z.null()),
   'spaces:create': z.object({ fromSpaceId: id, branch: z.string().min(1).max(200).optional() }),
   'spaces:checkouts': z.object({ id }),
-  'spaces:openCheckout': z.object({ id, path: z.string().min(1).max(4096) }),
+  'spaces:openCheckout': z.object({ id, path: z.string().min(1).max(4096), name: z.string().min(1).max(200).optional() }),
   'spaces:ensureProject': z.object({ cwd: envPath }),
   'spaces:addWorkspace': z.object({ cwd: envPath }),
   'spaces:duplicate': z.object({ id }),
@@ -174,6 +176,8 @@ export const requestSchemas = {
       maxAgentSpaces: z.number().int().min(1).max(32).optional()
     })
   }),
+  'stili:get': z.undefined().or(z.null()),
+  'stili:openBoard': z.undefined().or(z.null()),
   'screen:reply': z.object({ requestId: z.number().int(), text: z.string().max(400_000).nullable() }),
   'update:download': z.undefined().or(z.null()),
   'update:install': z.object({ confirmBusy: z.boolean() }),
@@ -184,5 +188,5 @@ export const requestSchemas = {
 export type RequestChannel = keyof typeof requestSchemas;
 export type Req<C extends RequestChannel> = z.infer<(typeof requestSchemas)[C]>;
 
-export const eventChannels = ['session:changed', 'session:closed', 'session:port', 'app:menu', 'app:focus-session', 'app:confirm-quit', 'agentStatus:changed', 'git:syncChanged', 'git:repoChanged', 'update:status', 'spaces:changed', 'screen:request'] as const;
+export const eventChannels = ['session:changed', 'session:closed', 'session:port', 'app:menu', 'app:focus-session', 'app:confirm-quit', 'agentStatus:changed', 'git:syncChanged', 'git:repoChanged', 'update:status', 'spaces:changed', 'screen:request', 'stili:changed'] as const;
 export type EventChannel = (typeof eventChannels)[number];

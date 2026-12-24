@@ -163,7 +163,7 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         let existingVersion = readInstalledVersion(in: destinationDir)
         var payload: [String: Any] = [
             "type": "init",
-            "version": meta["version"] as? String ?? "0.6.0-beta",
+            "version": meta["version"] as? String ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             "arch": meta["arch"] as? String ?? "arm64",
             "installSizeLabel": meta["installSizeLabel"] as? String ?? "332 MB",
             "destinationDir": destinationDir.path,
@@ -258,13 +258,19 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 // Best-effort clear quarantine attribute on installed bundle
                 self.clearQuarantine(at: targetApp)
 
+                // Arctri's commands in the agents found here (best-effort: a failure here never fails the install)
+                self.sendToUI(["type": "progress", "percent": 98, "phase": "Adding Arctri commands to your agents"])
+                let skills = self.installAgentSkills(app: targetApp)
+
                 self.installedAppURL = targetApp
                 self.isInstalling = false
                 self.sendToUI(["type": "progress", "percent": 100, "phase": "Installed"])
-                self.sendToUI([
+                var done: [String: Any] = [
                     "type": "done",
                     "appPath": targetApp.path
-                ])
+                ]
+                if let skills = skills { done["skills"] = skills }
+                self.sendToUI(done)
             } catch {
                 self.isInstalling = false
                 let message = error.localizedDescription.isEmpty
@@ -392,6 +398,37 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 NSLocalizedDescriptionKey: errText.isEmpty ? "Administrator installation failed." : errText
             ])
         }
+    }
+
+    /// Runs the installed app without a window to put Arctri's commands in Claude Code, Codex and Antigravity, wherever they are on this
+    /// computer (the app looks with the person's login shell). Returns `{claude, codex, antigravity}` states, or nil when it did not answer.
+    private func installAgentSkills(app: URL) -> [String: String]? {
+        let proc = Process()
+        proc.executableURL = app.appendingPathComponent("Contents/MacOS/Arctri")
+        proc.arguments = ["--install-agent-skills"]
+        let out = Pipe()
+        proc.standardOutput = out
+        proc.standardError = Pipe()
+        do { try proc.run() } catch { return nil }
+        // the app ends itself after 150 s at most; this is the installer's own limit
+        let deadline = Date().addingTimeInterval(170)
+        var data = Data()
+        let reader = DispatchQueue(label: "arctri.installer.skills")
+        let finished = DispatchSemaphore(value: 0)
+        reader.async {
+            data = out.fileHandleForReading.readDataToEndOfFile()
+            finished.signal()
+        }
+        if finished.wait(timeout: .now() + deadline.timeIntervalSinceNow) == .timedOut {
+            proc.terminate()
+            return nil
+        }
+        proc.waitUntilExit()
+        guard let line = String(data: data, encoding: .utf8)?
+            .split(separator: "\n").last(where: { $0.hasPrefix("{") }),
+              let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String]
+        else { return nil }
+        return json
     }
 
     private func clearQuarantine(at url: URL) {

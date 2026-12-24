@@ -24,6 +24,7 @@ import { inputRegion, isBannerMediaToken, numberOf, placeholdersIn, reconcile, t
 import { insertAttachments } from '../agents/insert';
 import { refreshChanges } from '../agents/useChanges';
 import { BlockTracker } from './block-tracker';
+import { promptColumns } from './prompt-cols';
 import { ThaiInputTracker } from './thai-input';
 import { registerXtversion } from './xtversion';
 import { TERMINAL_FONT, TERMINAL_LETTER_SPACING, terminalFontsReady, terminalTheme } from './theme';
@@ -132,6 +133,8 @@ export class TerminalHost {
         onPhase: (p) => {
           useSessions.getState().setUiPhase(info.id, p);
           if (p === 'editing') this.capturePromptSoon();
+          // a command takes the whole width, and the prompt's limit comes back when it ends
+          if (p === 'executing' || p === 'prompt') this.scheduleFit(0);
         }
       }
     );
@@ -721,8 +724,7 @@ export class TerminalHost {
       this.overflowAt = paneWidth;
       this.overflowCols = 0;
     }
-    const w = this.cellProbe.width;
-    return w > 0 ? Math.floor((paneWidth - 32 - 2) / w) - this.overflowCols : Infinity;
+    return promptColumns(paneWidth, this.cellProbe.width, this.overflowCols);
   }
 
   /**
@@ -737,10 +739,13 @@ export class TerminalHost {
     this.element.classList.toggle('has-scrollback', !agent && b.type === 'normal' && b.baseY > 0);
   }
 
-  /** Only the HTML prompt of block mode limits the columns; an agent running in the tab owns the whole screen. */
+  /**
+   * Only the HTML prompt of block mode limits the columns, and only while it is on screen: an agent running in the tab owns the whole
+   * screen, and so does a command (its output wraps at the width of the pane, not at what the prompt needed).
+   */
   private promptCapped(): boolean {
     const info = this.info;
-    return info.kind === 'shell' && !info.runningAgent && info.presentation === 'blocks' && info.integration === 'active';
+    return this.tracker.sm.phase !== 'executing' && info.kind === 'shell' && !info.runningAgent && info.presentation === 'blocks' && info.integration === 'active';
   }
 
   private overflowCols = 0;
@@ -753,6 +758,9 @@ export class TerminalHost {
   reportPromptOverflow(px: number): void {
     const w = this.cellProbe?.width ?? 0;
     if (this.disposed || w <= 0 || px < 1) return;
+    // a prompt measured while the size is still settling is the shell's old drawing in the new width (a split just made the pane
+    // narrower): that cut is not real, and kept it would hold the terminal narrow for good. The redraw that follows is measured.
+    if (this.resizeSettling || this.awaitingRedraw) return;
     const extra = Math.min(40, Math.ceil(px / w));
     if (extra <= this.overflowCols) return;
     this.overflowCols = extra;

@@ -64,6 +64,18 @@ describe('detectAgentCommand', () => {
     expect(d('agy --help', 'zsh')).toBeUndefined();
   });
 
+  it('recognises `stili work` as Claude Code, and no other stili command', () => {
+    expect(d('stili work', 'zsh')).toBe('claude-code');
+    expect(d('cd proj && stili work', 'zsh')).toBe('claude-code');
+    expect(d('/Users/me/.local/bin/stili work --model sonnet', 'bash')).toBe('claude-code');
+    for (const line of [
+      'stili', 'stili ls', 'stili add x', 'stili open', 'stili serve', 'stili stop', 'stili status',
+      'stili work --help', 'stili work --version', 'stili work -p hi', 'stili work --print hi', 'echo stili work'
+    ]) {
+      expect(d(line, 'zsh'), line).toBeUndefined();
+    }
+  });
+
   it('ignores look-alikes, quoted text and piped output', () => {
     expect(d('claudette', 'bash')).toBeUndefined();
     expect(d('echo claude', 'bash')).toBeUndefined();
@@ -89,6 +101,17 @@ describe('detectAgentRun (aliases)', () => {
   it('says nothing about an alias when the agent is typed by its own name', () => {
     expect(run('claude --resume', undefined, 'zsh')).toEqual({ agentId: 'claude-code' });
     expect(run('claude', 'claude --verbose', 'zsh')).toEqual({ agentId: 'claude-code' });
+  });
+
+  it('marks a stili worker, typed directly or through an alias', () => {
+    expect(run('stili work', '', 'zsh')).toEqual({ agentId: 'claude-code', stili: true });
+    expect(run('cd proj && stili work', undefined, 'zsh')).toEqual({ agentId: 'claude-code', stili: true });
+    expect(run('/Users/me/.local/bin/stili work --model sonnet', undefined, 'zsh')).toEqual({ agentId: 'claude-code', stili: true });
+    expect(run('sw', 'stili work', 'zsh')).toEqual({ agentId: 'claude-code', stili: true, viaAlias: { name: 'sw' } });
+    expect(run('stili ls', '', 'zsh')).toBeUndefined();
+    expect(run('stili add x', '', 'zsh')).toBeUndefined();
+    expect(run('stili work --help', '', 'zsh')).toBeUndefined();
+    expect(run('echo stili work', '', 'zsh')).toBeUndefined();
   });
 
   it('keeps the one-shot rules for what the alias expands to', () => {

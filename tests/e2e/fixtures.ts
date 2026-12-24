@@ -110,10 +110,12 @@ export async function expectBlockText(block: Locator, text: string | RegExp, tim
   }).toPass({ timeout });
 }
 
-/** Blocks arrive folded; most tests are about what is inside them. */
+/** Blocks arrive folded and only one can be open: open the last one (opening another folds it again; see `expectBlockText`). */
 export async function expandBlocks(page: Page): Promise<void> {
+  const open = active(page).locator('[data-testid="block-toggle"][aria-expanded="true"]');
+  if ((await open.count()) > 0) return;
   const folded = active(page).locator('[data-testid="block-toggle"][aria-expanded="false"]');
-  while ((await folded.count()) > 0) await folded.first().click();
+  if ((await folded.count()) > 0) await folded.last().click();
 }
 
 /**

@@ -21,9 +21,17 @@ const shape = {
   filePanelWidth: z.number().int().min(200).max(600),
   spacesRailOpen: z.boolean(),
   spacesRailWidth: z.number().int().min(160).max(400),
+  /** The most of the left column, in percent, that the Agents list takes from the workspaces. */
+  spacesRailAgents: z.number().int().min(15).max(75),
   viewerWidth: z.number().int().min(280).max(1600),
   scrollback: z.number().int().min(1000).max(200000),
   agentNormalBuffer: z.boolean(),
+  /** Install Arctri's commands (/arctri:... in Claude Code, arctri-... skills in Codex and Antigravity) and keep them current. */
+  claudePluginAuto: z.boolean(),
+  /** A worktree an agent opened is merged into its base branch and removed when that agent finishes. */
+  autoMergeWorktrees: z.boolean(),
+  /** The `version+hash` of the skills last installed in the agents (so the automatic step runs again whenever a skill text changes). */
+  skillsInstalled: z.string().max(80),
   /** Terminals keep running in a background process when the window closes, and are found again when the app opens. */
   backgroundDaemon: z.boolean(),
   conptyMode: z.enum(['bundled', 'inbox']),
@@ -62,9 +70,13 @@ export const prefsSchema = z.object({
   filePanelWidth: shape.filePanelWidth.default(280),
   spacesRailOpen: shape.spacesRailOpen.default(true),
   spacesRailWidth: shape.spacesRailWidth.default(220),
+  spacesRailAgents: shape.spacesRailAgents.default(40),
   viewerWidth: shape.viewerWidth.default(560),
   scrollback: shape.scrollback.default(10000),
   agentNormalBuffer: shape.agentNormalBuffer.default(false),
+  claudePluginAuto: shape.claudePluginAuto.default(true),
+  autoMergeWorktrees: shape.autoMergeWorktrees.default(true),
+  skillsInstalled: shape.skillsInstalled.default(''),
   backgroundDaemon: shape.backgroundDaemon.default(false),
   conptyMode: shape.conptyMode.default('bundled'),
   osc52: shape.osc52.default(false),
