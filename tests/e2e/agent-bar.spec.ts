@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { active, activeBlocks, activeEditor, launch, settled, waitForEditor } from './fixtures';
-import { screen, waitScreen } from './helpers';
+import { screen, waitScreen, shortcut } from './helpers';
 
 const fixtures = join(process.cwd(), 'tests', 'fixtures');
 
@@ -106,7 +106,7 @@ test('typing codex in a shell tab switches to the Codex bar, with working contro
     await panel.getByLabel(/filter/i).fill('a.t');
     await expect(panel.getByRole('treeitem', { name: /a\.txt/ })).toBeVisible();
     await expect(panel.getByRole('treeitem', { name: /main\.ts/ })).toHaveCount(0);
-    await page.keyboard.press('Control+Shift+E');
+    await page.keyboard.press(shortcut.filesPanel);
     await expect(panel).toHaveCount(0);
 
     // Rich Input: Ctrl+G opens it, Enter sends (paste + Enter), Thai text survives
@@ -169,7 +169,7 @@ test('an agent in a background tab marks the tab and raises a notification', asy
   const { app, page } = await startApp(w);
   try {
     await runAgent(page, w, 'codex --notify-after 3');
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press(shortcut.newTab);
     await expect(page.locator('[role="tab"][data-tab-kind="session"]')).toHaveCount(2);
     await expect(page.locator('[role="tab"][data-tab-kind="session"]').first().locator('[data-status]')).toHaveAttribute('data-unread', 'true', { timeout: 15_000 });
     const diag = await page.evaluate(() => (window as unknown as { arctri: { app: { diagnostics(): Promise<{ notifications?: unknown[] }> } } }).arctri.app.diagnostics());
@@ -207,7 +207,7 @@ test('tab status marks: always present, never an error while a new tab starts, o
       }, 15);
     });
     for (let i = 0; i < 3; i++) {
-      await page.keyboard.press('Control+Shift+T');
+      await page.keyboard.press(shortcut.newTab);
       await expect(page.locator('[role="tab"][data-tab-kind="session"]')).toHaveCount(i + 2);
       await page.waitForTimeout(6000);
     }
