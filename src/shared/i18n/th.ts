@@ -623,5 +623,8 @@ export const th: Record<MessageKey, string> = {
   'sync.preCancel': 'ยกเลิก',
   'sync.passiveBehind': '{branch} ตามหลัง {upstream} อยู่ {n} commit agent กำลังทำงานกับไฟล์ที่เก่ากว่า',
   'sync.passiveDiverged': '{branch} กับ {upstream} แยกทางกันแล้ว',
+  'crash.title': 'หน้าจอนี้เกิดข้อผิดพลาด',
+  'crash.body': 'terminal ยังทำงานอยู่ กด “โหลดใหม่” เพื่อกลับมา',
+  'crash.reload': 'โหลดใหม่',
   'viewer.externalGitChange': 'ไฟล์นี้อาจไม่ตรงกับ branch ใหม่ ข้อความที่คุณแก้ค้างไว้ยังอยู่ครบ'
 };

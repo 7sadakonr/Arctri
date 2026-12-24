@@ -29,6 +29,8 @@ export default defineConfig({
   },
   renderer: {
     resolve: { alias: { '@shared': shared, '@': resolve(root, 'src/renderer') } },
-    plugins: [react(), tailwindcss()]
+    plugins: [react(), tailwindcss()],
+    // electron-vite does not minify by default; main and preload stay readable for stack traces
+    build: { minify: 'esbuild' }
   }
 });

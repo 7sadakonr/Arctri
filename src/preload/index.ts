@@ -281,7 +281,7 @@ const api = {
     /** The main process asks whether to quit while these tabs still run something. */
     onConfirmQuit: (cb: (v: { sessionIds: SessionId[] }) => void): Unsub => subscribe('app:confirm-quit', cb),
     /** The page can show the quit prompt itself (its listener is mounted). */
-    quitPromptReady: (): Promise<void> => ipcRenderer.invoke('app:quitPromptReady'),
+    quitPromptReady: (ready?: boolean): Promise<void> => ipcRenderer.invoke('app:quitPromptReady', ready),
     quitConfirmed: (): Promise<void> => ipcRenderer.invoke('app:quitConfirmed'),
     quitAll: (): Promise<void> => ipcRenderer.invoke('app:quitAll')
   }

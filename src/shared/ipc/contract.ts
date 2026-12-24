@@ -137,7 +137,7 @@ export const requestSchemas = {
   'agentStatus:input': z.object({ sessionId: id, kind: z.enum(['submit', 'interrupt']) }),
   'agentStatus:markRead': z.object({ sessionId: id.or(z.literal('all')) }),
   'app:notify': z.object({ sessionId: id, title: z.string().max(200), body: z.string().max(1000) }),
-  'app:quitPromptReady': z.undefined().or(z.null()),
+  'app:quitPromptReady': z.boolean().or(z.undefined()).or(z.null()),
   'app:quitConfirmed': z.undefined().or(z.null()),
   /** Quit and also stop every terminal the background process holds. */
   'app:quitAll': z.undefined().or(z.null()),

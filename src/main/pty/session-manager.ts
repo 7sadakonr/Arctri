@@ -588,6 +588,11 @@ export class SessionManager {
     this.sessions.get(id)?.pump?.ack(length);
   }
 
+  /** The renderer was reloaded: output sent to the old page will never be acknowledged. */
+  resetFlow(id: SessionId): void {
+    this.sessions.get(id)?.pump?.reset();
+  }
+
   resize(id: SessionId, cols: number, rows: number): void {
     traceBlock(id, { k: 'resize', cols, rows });
     this.sessions.get(id)?.pty?.resize(cols, rows);
