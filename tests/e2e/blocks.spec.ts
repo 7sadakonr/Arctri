@@ -1,6 +1,6 @@
 import { expectBlockText } from './fixtures';
 import { activeBlocks, activeEditor, expect, expectNewTabSelected, runCommand, settled, test, waitForEditor } from './fixtures';
-import { activeId, waitScreen } from './helpers';
+import { activeId, waitScreen, modKey } from './helpers';
 
 const blocks = activeBlocks;
 const run = runCommand;
@@ -63,10 +63,10 @@ test.describe(win ? 'command blocks (PowerShell 7)' : 'command blocks (default s
       // leave the blocks folded: clicking one open also selects it, and navigation must start with no selection
       await settled(page, i + 1, undefined, { expand: false });
     }
-    await page.keyboard.press('Control+ArrowUp');
-    await page.keyboard.press('Control+ArrowUp');
+    await page.keyboard.press(`${modKey}+ArrowUp`);
+    await page.keyboard.press(`${modKey}+ArrowUp`);
     await expect(blocks(page).nth(1)).toHaveClass(/ring-accent/);
-    await page.keyboard.press('Control+ArrowDown');
+    await page.keyboard.press(`${modKey}+ArrowDown`);
     await expect(blocks(page).nth(2)).toHaveClass(/ring-accent/);
   });
 

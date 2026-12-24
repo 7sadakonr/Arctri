@@ -1,4 +1,5 @@
 import { expect, launch, test, activeBlocks, activeEditor, settled, waitForEditor } from './fixtures';
+import { shortcut } from './helpers';
 
 test('Thai text in the editor: composition does not trigger actions, commit and history work', async ({ ad }) => {
   const { page } = ad;
@@ -33,7 +34,7 @@ test('settings: Thai UI, light theme and persistence across restarts', async () 
   const { page } = f;
   try {
     await waitForEditor(page);
-    await page.keyboard.press('Control+,');
+    await page.keyboard.press(shortcut.settings);
     await page.getByRole('dialog').locator('select').first().selectOption('th');
     await expect(page.getByRole('dialog')).toContainText('ตั้งค่า');
     await page.getByRole('dialog').locator('select').nth(1).selectOption('light');

@@ -1,5 +1,6 @@
 import { expect, test as base } from '@playwright/test';
 import { activeEditor, launch, waitForEditor, type AppFixture } from './fixtures';
+import { shortcut } from './helpers';
 
 // ARCTRI_UPDATE_FAKE replaces electron-updater with a scripted one: no network, and quitAndInstall only counts the call.
 const open = (mode: 'none' | 'available' | 'error') => launch({ ARCTRI_UPDATE_FAKE: mode });
@@ -82,7 +83,7 @@ base('a failed check shows a message and the terminal stays usable', async () =>
 base('Settings > Updates: version, automatic checks and channel are saved', async () => {
   const f = await open('none');
   try {
-    await f.page.keyboard.press('Control+,');
+    await f.page.keyboard.press(shortcut.settings);
     await expect(f.page.getByTestId('settings-version')).not.toHaveText('–');
     const auto = f.page.getByTestId('settings-update-auto');
     await expect(auto).toBeChecked();
