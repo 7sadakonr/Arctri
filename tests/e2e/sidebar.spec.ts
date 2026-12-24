@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { active, activeBlocks, launch, waitForEditor } from './fixtures';
+import { modKey, shortcut } from './helpers';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
 
@@ -69,9 +70,9 @@ test('sidebar: open from the start, with Files, Changes, Branches and History', 
     await expect(page.locator('[role="tab"][data-tab-kind="file"]', { hasText: /b\.txt @/ })).toBeVisible({ timeout: 20_000 });
 
     // Ctrl+Shift+E hides it and brings it back
-    await page.keyboard.press('Control+Shift+E');
+    await page.keyboard.press(shortcut.filesPanel);
     await expect(panel).toHaveCount(0);
-    await page.keyboard.press('Control+Shift+E');
+    await page.keyboard.press(shortcut.filesPanel);
     await expect(active(page).getByTestId('file-panel')).toBeVisible();
   } finally {
     await f.app.close().catch(() => undefined);
@@ -186,7 +187,7 @@ test('file panel: dotfiles are listed; the right-click menu creates, renames and
     // F2 renames the selected row
     await panel.locator('[data-path="c.txt"]').click();
     await panel.getByRole('tree').press('F2');
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press(`${modKey}+A`);
     await page.keyboard.type('d.txt');
     await page.keyboard.press('Enter');
     await expect(panel.locator('[data-path="d.txt"]')).toBeVisible();
@@ -196,7 +197,7 @@ test('file panel: dotfiles are listed; the right-click menu creates, renames and
     // a taken name is refused and the field stays
     await panel.locator('[data-path="d.txt"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: /Rename/ }).click();
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press(`${modKey}+A`);
     await page.keyboard.type('a.txt');
     await page.keyboard.press('Enter');
     await expect(panel.getByRole('alert')).toContainText('already exists');
@@ -236,19 +237,19 @@ test('file panel: changes from elsewhere appear by themselves; several files can
 
     // Ctrl+click picks two files, Ctrl+C / Ctrl+V copies both into the folder
     await row('x1.txt').click();
-    await row('x2.txt').click({ modifiers: ['Control'] });
-    await page.keyboard.press('Control+C');
+    await row('x2.txt').click({ modifiers: [modKey] });
+    await page.keyboard.press(`${modKey}+C`);
     await row('box').click();
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press(`${modKey}+V`);
     await expect(row('box\\x2.txt')).toBeVisible({ timeout: 10_000 });
     expect(existsSync(join(dir, 'box', 'x1.txt'))).toBe(true);
     expect(existsSync(join(dir, 'x1.txt'))).toBe(true);
 
     // Ctrl+X / Ctrl+V moves
     await row('y.txt').click();
-    await page.keyboard.press('Control+X');
+    await page.keyboard.press(`${modKey}+X`);
     await row('box').click();
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press(`${modKey}+V`);
     await expect(row('box\\y.txt')).toBeVisible({ timeout: 10_000 });
     expect(existsSync(join(dir, 'y.txt'))).toBe(false);
 
@@ -264,7 +265,7 @@ test('file panel: changes from elsewhere appear by themselves; several files can
 
     // Delete takes everything that is picked, after asking once
     await row('x1.txt').click();
-    await row('x2.txt').click({ modifiers: ['Control'] });
+    await row('x2.txt').click({ modifiers: [modKey] });
     await page.keyboard.press('Delete');
     await expect(page.getByRole('dialog')).toContainText('2');
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
