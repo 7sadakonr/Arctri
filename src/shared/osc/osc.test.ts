@@ -38,6 +38,53 @@ describe('OscTokenizer', () => {
   });
 });
 
+describe('OscTokenizer chunking equivalence', () => {
+  const MAX = 64 * 1024;
+  const tail = osc('133;B');
+  const fill = (n: number) => '1;' + 'x'.repeat(n - 2);
+  const b = { id: 133, payload: 'B' };
+
+  const feed = (chunks: Iterable<string>) => {
+    const t = new OscTokenizer();
+    const out = [];
+    for (const chunk of chunks) out.push(...t.push(chunk));
+    return out;
+  };
+
+  const cases: [string, string, { id: number; payload: string }[]][] = [
+    ['plain text only', 'just some text\r\n', []],
+    ['nested ESC before an OSC', `a\x1b\x1b\x1b]133;B\x07`, [b]],
+    ['non-OSC escape', `\x1b[31mred\x1b]133;B\x07`, [b]],
+    ['oscEsc abort into a CSI', `\x1b]133;A\x1b[0m\x07${tail}`, [b]],
+    // The "]" that aborts restarts an OSC with an empty buffer.
+    ['oscEsc abort into a new OSC', `\x1b]133;A\x1b]133;B\x07`, [b]],
+    ['oscEsc abort by a second ESC', `\x1b]133;A\x1b\x1b]9;no\x07${tail}`, [b]],
+    ['BEL right after oscEsc', `\x1b]133;A\x1b\x07${tail}`, [b]],
+    ['ST terminator then stray BEL', `\x1b]0;t\x1b\\x\x07${tail}`, [{ id: 0, payload: 't' }, b]],
+    ['empty and non-numeric ids', `${osc('')}${osc('x;1')}${osc('7')}`, [{ id: 7, payload: '' }]],
+    ['unterminated', '\x1b]133;A', []],
+    ['payload of exactly MAX', osc(fill(MAX)), [{ id: 1, payload: 'x'.repeat(MAX - 2) }]],
+    ['payload of MAX + 1', osc(fill(MAX + 1)) + tail, [b]],
+    // The char that overflows is consumed; what follows it is read as ground.
+    ['OSC starting right after the overflow', `\x1b]${fill(MAX + 1)}${tail}`, [b]],
+    ['ESC on a full buffer does not overflow', `\x1b]${fill(MAX)}\x1b]133;B\x07`, [b]],
+    ['long remainder after the overflow', `\x1b]${fill(MAX + 500)}${tail}`, [b]]
+  ];
+
+  it.each(cases)('%s: whole, per character and split agree', (_name, data, expected) => {
+    expect(feed([data])).toEqual(expected);
+    expect(feed(data)).toEqual(expected);
+    // Splitting at every index is too slow for the 64KB cases; probe the edges.
+    const splits =
+      data.length < 200
+        ? Array.from({ length: data.length }, (_, i) => i)
+        : [1, 2, 3, MAX - 1, MAX, MAX + 1, MAX + 2, MAX + 3, data.length - 2, data.length - 1];
+    for (const i of splits) {
+      expect(feed([data.slice(0, i), data.slice(i)])).toEqual(expected);
+    }
+  });
+});
+
 describe('parseOsc', () => {
   it('requires the nonce', () => {
     expect(parseOsc(133, 'A', N)).toBeNull();

@@ -28,13 +28,18 @@ export const useBlocks = create<BlocksState>()((set) => ({
       const next = i === -1 ? [...list, b] : list.map((x, j) => (j === i ? { ...b, collapsed: x.collapsed } : x));
       return { blocks: { ...s.blocks, [b.sessionId]: next } };
     }),
+  // one block open at a time: opening a block folds the others of its session, closing it just closes it
   toggleCollapsed: (sessionId, blockId) =>
-    set((s) => ({
-      blocks: {
-        ...s.blocks,
-        [sessionId]: (s.blocks[sessionId] ?? []).map((b) => (b.id === blockId ? { ...b, collapsed: !b.collapsed } : b))
-      }
-    })),
+    set((s) => {
+      const list = s.blocks[sessionId] ?? [];
+      const opening = list.find((b) => b.id === blockId)?.collapsed === true;
+      return {
+        blocks: {
+          ...s.blocks,
+          [sessionId]: list.map((b) => (b.id === blockId ? { ...b, collapsed: !b.collapsed } : opening && !b.collapsed ? { ...b, collapsed: true } : b))
+        }
+      };
+    }),
   select: (sessionId, blockId) => set((s) => ({ selected: { ...s.selected, [sessionId]: blockId } })),
   drop: (sessionId) =>
     set((s) => {

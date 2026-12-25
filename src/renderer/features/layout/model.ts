@@ -27,7 +27,9 @@ export type TabRef =
       rev?: string;
       /** Opened by a single click in the Changes list: the next such click replaces this tab instead of adding another. */
       preview?: boolean;
-    };
+    }
+  /** What a subagent or teammate of the agent in `sessionId` has done, live and read-only. Not saved with the workspace. */
+  | { kind: 'transcript'; key: string; sessionId: string; agentId: string; title: string };
 
 export type FileTab = Extract<TabRef, { kind: 'file' }>;
 
@@ -50,6 +52,7 @@ export const emptyLayout = (): LayoutState => ({ root: undefined, groups: {}, ta
 
 export const sessionKey = (id: string): string => `s:${id}`;
 export const fileKey = (id: string, rel: string): string => `f:${id}:${rel}`;
+export const transcriptKey = (id: string, agentId: string): string => `t:${id}:${agentId}`;
 
 let groupSeq = 0;
 export const newGroupId = (): string => `g${++groupSeq}`;
@@ -246,6 +249,26 @@ export function openFile(s: LayoutState, f: OpenFile): LayoutState {
     }
   }
   return insertTab(state, tab, { groupId: target });
+}
+
+/** Opens the transcript tab of a subagent or teammate beside the terminal of its lead (or brings the open one forward). */
+export function openTranscript(s: LayoutState, t: { sessionId: string; agentId: string; title: string }): LayoutState {
+  const key = transcriptKey(t.sessionId, t.agentId);
+  if (s.tabs[key] && groupOf(s, key)) return reveal(s, key);
+  if (!s.root) return s;
+  const tab: TabRef = { kind: 'transcript', key, sessionId: t.sessionId, agentId: t.agentId, title: t.title };
+  const same = Object.values(s.groups).find((g) => g.tabs.some((k) => s.tabs[k]?.kind === 'transcript' && s.tabs[k]!.sessionId === t.sessionId));
+  if (same) return insertTab(s, tab, { groupId: same.id });
+  const home = groupOf(s, sessionKey(t.sessionId))?.id ?? (s.focused && s.groups[s.focused] ? s.focused : groupIds(s.root)[0]!);
+  const r = splitBeside(s, home, 'right', 0.45);
+  return insertTab(r.state, tab, { groupId: r.id });
+}
+
+/** The layout without its transcript tabs: they are read from files that may be gone next time, so they are not saved. */
+export function withoutTranscripts(s: LayoutState): LayoutState {
+  let out = s;
+  for (const t of Object.values(s.tabs)) if (t.kind === 'transcript') out = closeTab(out, t.key);
+  return out;
 }
 
 export function updateFile(s: LayoutState, key: string, patch: Partial<Pick<FileTab, 'mode' | 'preview'>>): LayoutState {

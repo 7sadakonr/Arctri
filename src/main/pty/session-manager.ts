@@ -1,12 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { parseOsc } from '@shared/osc/protocol';
+import { OSC_AGENT_STATUS, parseAgentReport, parseOsc, type AgentReport } from '@shared/osc/protocol';
 import { OscTokenizer } from '@shared/osc/tokenizer';
 import { ShellStateMachine, type Transition } from '@shared/shell/state-machine';
 import type { EnvPath, ShellProfile } from '@shared/types/env';
 import { FOLDER_MISSING, type SessionId, type SessionInfo, type SessionSpec } from '@shared/types/session';
 import { detectAgentRun } from '@shared/agents/detect-command';
+import type { AgentId } from '@shared/types/agent';
 import { cleanAgentTopic } from '@shared/agents/topic';
 import { buildShellLaunch, type LaunchPlan } from '../shell/launch';
 import { submitSteps } from '../shell/submit';
@@ -59,6 +60,8 @@ export interface SessionManagerDeps {
   onInfo: (info: SessionInfo) => void;
   onClosed?: (id: SessionId) => void;
   onCommand?: (c: FinishedCommand) => void;
+  /** An agent in a tab reported its own status with OSC 7501 (the tab's nonce checked). Only called for a tab that runs an agent. */
+  onAgentReport?: (id: SessionId, agentId: AgentId, report: AgentReport) => void;
   helloTimeoutMs?: number;
   /** Lifecycle and failures only; terminal data is never passed here. */
   log?: (level: 'info' | 'warn' | 'error', msg: string, detail?: Record<string, unknown>) => void;
@@ -415,6 +418,12 @@ export class SessionManager {
         }
         continue;
       }
+      if (tok.id === OSC_AGENT_STATUS) {
+        const agentId = s.info.kind === 'agent' ? s.info.agentId : s.info.runningAgent?.agentId;
+        const report = agentId ? parseAgentReport(tok.payload, s.info.nonce) : null;
+        if (agentId && report) this.deps.onAgentReport?.(s.info.id, agentId, report);
+        continue;
+      }
       const ev = parseOsc(tok.id, tok.payload, s.info.nonce);
       if (!ev) continue;
       const tr = s.sm.apply(ev, Date.now());
@@ -586,6 +595,11 @@ export class SessionManager {
 
   ack(id: SessionId, length: number): void {
     this.sessions.get(id)?.pump?.ack(length);
+  }
+
+  /** The renderer was reloaded: output sent to the old page will never be acknowledged. */
+  resetFlow(id: SessionId): void {
+    this.sessions.get(id)?.pump?.reset();
   }
 
   resize(id: SessionId, cols: number, rows: number): void {

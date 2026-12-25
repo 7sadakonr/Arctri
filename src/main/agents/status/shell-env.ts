@@ -4,7 +4,7 @@ import type { EnvironmentRef } from '@shared/types/env';
 import { antigravitySettings, claudeSettings, hooksSupported, isSafeHookPath } from './launch';
 import { mcpLaunch } from '../../spaces/mcp/launch';
 
-export const SHELL_STATUS_VARS = ['ARCTRI_EVENTS_DIR', 'ARCTRI_EVENT_TOKEN', 'ARCTRI_HOOK_SCRIPT', 'ARCTRI_CLAUDE_SETTINGS', 'ARCTRI_AGY_SETTINGS', 'ARCTRI_MCP_CONFIG', 'ARCTRI_MCP_URL', 'ARCTRI_MCP_TOKEN'] as const;
+export const SHELL_STATUS_VARS = ['ARCTRI_EVENTS_DIR', 'ARCTRI_EVENT_TOKEN', 'ARCTRI_HOOK_SCRIPT', 'ARCTRI_CLAUDE_SETTINGS', 'ARCTRI_AGY_SETTINGS', 'ARCTRI_MCP_CONFIG', 'ARCTRI_MCP_URL', 'ARCTRI_MCP_TOKEN', 'ARCTRI_PLUGIN_DIR'] as const;
 
 export interface ShellStatusInput {
   env: EnvironmentRef;
@@ -20,6 +20,8 @@ export interface ShellStatusInput {
   script: string;
   /** Arctri's Spaces MCP server, for `claude` / `codex` typed into the tab. `file` is where the Claude config goes (host path). */
   mcp?: { url: string; token: string; file: string };
+  /** The Claude Code plugin with the /arctri:... commands (host path); it needs the `arctri` command, so only local tabs get it. */
+  pluginDir?: string;
   toPosix: (distro: string, winPath: string) => Promise<string | null>;
 }
 
@@ -54,5 +56,6 @@ export async function buildShellStatusEnv(i: ShellStatusInput): Promise<Record<s
       Object.assign(vars, { ARCTRI_MCP_CONFIG: file, ARCTRI_MCP_URL: i.mcp.url, ARCTRI_MCP_TOKEN: i.mcp.token });
     }
   }
+  if (i.pluginDir && i.env.kind === 'local' && isSafeHookPath(i.pluginDir)) vars['ARCTRI_PLUGIN_DIR'] = i.pluginDir;
   return vars;
 }

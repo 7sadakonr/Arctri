@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { isStiliWorktree } from '@shared/stili';
 import type { AgentState } from '@shared/types/agent-status';
 import type { EnvPath, EnvironmentRef } from '@shared/types/env';
 import type { AgentId, SessionInfo, SessionSpec } from '@shared/types/session';
@@ -34,6 +35,9 @@ const real = (p: EnvPath): string => {
 export const repoKey = (p: EnvPath): string => `${p.env}:${p.env === 'wsl' ? p.distro : ''}:${p.path}`;
 
 /** States in which the agent has stopped and can take a message. */
+/** How long an agent must stay finished before its worktree is merged by itself. */
+const AUTO_MERGE_WAIT_MS = 8000;
+
 const IDLE: ReadonlySet<AgentState> = new Set(['ready', 'waiting', 'finished']);
 
 export interface SpaceDeps {
@@ -52,6 +56,12 @@ export interface SpaceDeps {
   onSession?: (info: SessionInfo) => void;
   emit: (spaces: Space[]) => void;
   notify?: (message: string) => void;
+  /** Tells the person something about a session's Space (shown as a notification on its tab). */
+  alert?: (sessionId: string, title: string, body: string) => void;
+  /** Whether a worktree an agent opened is merged and removed by itself when that agent finishes (a setting). Absent: no. */
+  autoMerge?: () => boolean;
+  /** How long an agent must stay finished before that (default 8 s). */
+  autoMergeWaitMs?: number;
   /** What an agent's tab shows (the last `lines` lines of its screen); the page reads it, with the output kept by the main process as the fallback. */
   screenOf?: (sessionId: string, lines: number) => Promise<string | undefined>;
   /** Runs the GitHub CLI where the Space lives; absent when it cannot. */
@@ -89,6 +99,9 @@ const WAIT_STATES: Record<WaitUntil, ReadonlySet<string>> = {
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 const err = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
+/** stili commits, merges and removes its own worktrees; Arctri only opens them. */
+const STILI_OWNED = 'This worktree belongs to stili. Merge or close its card on the stili board.';
+
 export class SpaceService {
   private spaces = new Map<string, Space>();
   private queue = new Map<string, string[]>();
@@ -100,6 +113,10 @@ export class SpaceService {
   /** Agent tabs whose task was queued or just typed and that have not started working yet: they must not look finished. */
   private awaitingStart = new Set<string>();
   private waiters = new Set<{ sid: string; until: WaitUntil; resolve: (r: WaitResult) => void; timer: ReturnType<typeof setTimeout> }>();
+
+  /** Spaces waiting out the pause before an automatic merge, and those whose automatic merge failed (not retried until the agent works again). */
+  private autoMergeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private autoMergeTried = new Set<string>();
 
   constructor(private readonly deps: SpaceDeps) {
     for (const s of deps.store.load()) if (s.state !== 'discarded' && s.state !== 'merged') this.spaces.set(s.id, { ...s, sessionIds: [] });
@@ -160,7 +177,7 @@ export class SpaceService {
     return env;
   }
 
-  /** The Space a folder belongs to: the one whose folder contains it (the deepest, as worktrees sit beside their project, never inside). */
+  /** The Space a folder belongs to: the one whose folder contains it (the deepest: Arctri's worktrees sit beside their project, stili's inside it). */
   spaceForCwd(cwd: EnvPath): Space | undefined {
     const sep = (p: string) => (p.includes('\\') && !p.includes('/') ? '\\' : '/');
     let best: Space | undefined;
@@ -317,7 +334,8 @@ export class SpaceService {
       this.deps.onSession?.(info);
       const ready: Space = { ...space, sessionIds: [...space.sessionIds, info.id], state: 'ready' };
       this.put(ready);
-      const cmd = this.setupCommandFor(ready);
+      // no setup in a stili worktree: stili's agent may be working in that folder, and stili has a setup of its own
+      const cmd = isStiliWorktree(ready.path.path) ? undefined : this.setupCommandFor(ready);
       if (cmd) setTimeout(() => this.deps.sessions.write(info.id, `${cmd}\r`), 1500);
       return { ok: true, value: ready };
     } catch (e) {
@@ -401,7 +419,15 @@ export class SpaceService {
   /** Called on every agent status change; delivers a waiting message when its agent has stopped. */
   onStatus(sessionId: string): void {
     const state = this.deps.statusOf(sessionId);
-    if (state === 'working' || state === 'starting') this.awaitingStart.delete(sessionId);
+    if (state === 'working' || state === 'starting') {
+      this.awaitingStart.delete(sessionId);
+      const own = this.spaceOfSession(sessionId);
+      if (own) {
+        clearTimeout(this.autoMergeTimers.get(own.id));
+        this.autoMergeTimers.delete(own.id);
+        this.autoMergeTried.delete(own.id);
+      }
+    } else if (state === 'finished' && !this.awaitingStart.has(sessionId)) this.scheduleAutoMerge(sessionId);
     if (this.queue.get(sessionId)?.length) this.flush(sessionId);
     this.checkWaiters(sessionId);
   }
@@ -541,15 +567,78 @@ export class SpaceService {
     }
   }
 
-  /** "Merge" on a row: the Space's own agent does it, since it knows the work and can settle conflicts. With no agent running, one is started. */
-  async requestMerge(id: string): Promise<Result<{ opened: boolean; queued: boolean }>> {
+  /**
+   * Merges a worktree without an agent: commits what is not committed, brings the base in (inside the worktree), merges into the base and
+   * removes the worktree. Stops without touching anything when the base has uncommitted work; a conflict is aborted and reported.
+   */
+  async quickMerge(id: string): Promise<SpaceMergeResult> {
+    const s = this.spaces.get(id);
+    if (!s || s.kind !== 'worktree') return { ok: false, reason: 'git', message: 'No such Space.' };
+    if (isStiliWorktree(s.path.path)) return { ok: false, reason: 'git', message: STILI_OWNED };
+    const env = envRefOf(s.path);
+    const base = await wt.worktreeOfBranch(env, s.repoRoot.path, s.baseBranch);
+    if (!base) return { ok: false, reason: 'git', message: `Branch ${s.baseBranch} is not checked out anywhere, so it cannot be merged into.` };
+    if (await wt.isDirty(env, base)) return { ok: false, reason: 'dirty-base', message: `${s.baseBranch} has changes that are not committed. Commit or stash them, then merge again.` };
+    const saved = await wt.commitAll(env, s.path.path, `Save the work of ${s.name}`);
+    if (!saved.ok) return { ok: false, reason: 'git', message: saved.error };
+    const fresh = await wt.mergeBaseInto(env, s.path.path, s.baseBranch);
+    if (!fresh.ok) return fresh;
+    const merged = await wt.mergeInto(env, s.path.path, base, s.branch, `Merge ${s.branch}`);
+    if (!merged.ok) return merged;
+    const removed = await this.remove(id, true, undefined);
+    if (!removed.ok) return { ok: false, reason: 'git', message: `Merged, but the worktree could not be removed: ${removed.error}` };
+    return { ok: true };
+  }
+
+  /**
+   * "Merge" on a row: done here at once. Only a conflict needs a mind, so then the Space's own agent is asked (it knows the work);
+   * with no agent running, one is started.
+   */
+  async requestMerge(id: string): Promise<Result<{ opened: boolean; queued: boolean; merged: boolean }>> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return err('No such Space.');
+    if (isStiliWorktree(s.path.path)) return err(STILI_OWNED);
+    const quick = await this.quickMerge(id);
+    if (quick.ok) return { ok: true, value: { opened: false, queued: false, merged: true } };
+    if (quick.reason !== 'conflict') return err(quick.message);
     const prompt = mergePrompt(s);
     const sid = this.agentSession(id);
-    if (sid) return { ok: true, value: { opened: false, queued: this.sendToSession(sid, prompt).queued } };
+    if (sid) return { ok: true, value: { opened: false, queued: this.sendToSession(sid, prompt).queued, merged: false } };
     const r = await this.launch(s, prompt, false, 'agent', false);
-    return r.ok ? { ok: true, value: { opened: true, queued: true } } : r;
+    return r.ok ? { ok: true, value: { opened: true, queued: true, merged: false } } : r;
+  }
+
+  /** A worktree an agent opened, whose agent has stopped: merge it after a short wait, unless the agent starts again. */
+  private scheduleAutoMerge(sessionId: string): void {
+    const s = this.spaceOfSession(sessionId);
+    if (!s || s.kind !== 'worktree' || s.state !== 'ready' || s.createdBy !== 'agent' || !this.deps.autoMerge?.()) return;
+    if (isStiliWorktree(s.path.path)) return;
+    if (this.autoMergeTried.has(s.id) || this.autoMergeTimers.has(s.id)) return;
+    this.autoMergeTimers.set(s.id, setTimeout(() => {
+      this.autoMergeTimers.delete(s.id);
+      void this.autoMerge(s.id, sessionId).catch((e) => {
+        const why = e instanceof Error ? e.message : String(e);
+        this.deps.notify?.(`Auto-merge failed: ${why}`);
+        this.deps.alert?.(sessionId, `${s.name}: not merged`, why);
+      });
+    }, this.deps.autoMergeWaitMs ?? AUTO_MERGE_WAIT_MS));
+  }
+
+  private async autoMerge(id: string, sessionId: string): Promise<void> {
+    const s = this.spaces.get(id);
+    if (!s || this.deps.statusOf(sessionId) !== 'finished' || !this.deps.autoMerge?.()) return;
+    const env = envRefOf(s.path);
+    // nothing done in it: leave it for the person (an empty worktree is not "finished work")
+    if (!(await wt.isDirty(env, s.path.path)) && (await wt.aheadCount(env, s.path.path, s.baseBranch, s.branch)) === 0) return;
+    const r = await this.quickMerge(id);
+    if (!r.ok) {
+      this.autoMergeTried.add(id);
+      this.deps.notify?.(`${s.name}: could not merge by itself. ${r.message}`);
+      this.deps.alert?.(sessionId, `${s.name}: not merged`, r.message);
+      return;
+    }
+    this.deps.notify?.(`${s.name}: merged into ${s.baseBranch} and removed.`);
+    if (s.creatorSessionId) this.sendToSession(s.creatorSessionId, `The Space "${s.name}" finished: its work was merged into ${s.baseBranch} and the Space was removed. Nothing more to merge.`);
   }
 
   /** Only the name shown in the rail changes: the branch and the folder keep theirs. */
@@ -602,7 +691,7 @@ export class SpaceService {
   }
 
   /** Makes a checkout that already exists a workspace (nothing is created in git); one that already is one is returned as it is. */
-  async openCheckout(spaceId: string, path: string): Promise<Result<Space>> {
+  async openCheckout(spaceId: string, path: string, name?: string): Promise<Result<Space>> {
     const s = this.spaces.get(spaceId);
     if (!s) return err('No such workspace.');
     const env = envRefOf(s.repoRoot);
@@ -615,9 +704,12 @@ export class SpaceService {
     if (c.isMain) return this.ensureProject(there);
     const project = this.list(s.repoRoot).find((x) => x.kind === 'project');
     const base = project ? ((await wt.currentBranch(env, project.path.path)) ?? project.branch) : (await wt.currentBranch(env, s.repoRoot.path)) ?? '';
-    const name = uniqueName(c.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop(), new Set(this.list(s.repoRoot).map((x) => x.name)));
+    const taken = new Set(this.list(s.repoRoot).map((x) => x.name));
+    const given = name?.trim().slice(0, 60);
+    // a name the caller gives (a card's title) is shown as written; a folder name is made safe
+    const label = given ? dupName(given, taken) : uniqueName(c.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop(), taken);
     const space: Space = {
-      id: randomUUID(), kind: 'worktree', repoRoot: s.repoRoot, name, slot: this.freeSlot(s.repoRoot), branch: c.branch ?? '', baseBranch: base, path: there,
+      id: randomUUID(), kind: 'worktree', repoRoot: s.repoRoot, name: label, slot: this.freeSlot(s.repoRoot), branch: c.branch ?? '', baseBranch: base, path: there,
       ...(project ? { parentId: project.id } : {}), createdBy: 'user', agentId: this.deps.lastAgent(), sessionIds: [], state: 'creating', createdAt: Date.now()
     };
     this.put(space);
@@ -628,6 +720,7 @@ export class SpaceService {
   async openPr(id: string): Promise<Result<string>> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return err('No such Space.');
+    if (isStiliWorktree(s.path.path)) return err(STILI_OWNED);
     const env = envRefOf(s.path);
     const risk = await this.risk(id);
     if (risk.ok && risk.value.dirty) return err('The Space has uncommitted changes. Commit them first.');
@@ -653,6 +746,7 @@ export class SpaceService {
   async merge(id: string, caller?: { sessionId: string }, cleanup = true): Promise<SpaceMergeResult> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return { ok: false, reason: 'git', message: 'No such Space.' };
+    if (isStiliWorktree(s.path.path)) return { ok: false, reason: 'git', message: STILI_OWNED };
     const itself = !!caller && this.spaceOfSession(caller.sessionId)?.id === s.id; // the agent working in a Space may merge its own work
     if (!itself && !this.canManage(s, caller)) return { ok: false, reason: 'git', message: 'Only the agent that created a Space can merge it.' };
     const env = envRefOf(s.path);
@@ -663,7 +757,7 @@ export class SpaceService {
       if (itself) {
         // the agent is still waiting for this answer; its tab is closed a moment later
         this.put({ ...s, state: 'merged' });
-        setTimeout(() => void this.remove(id, true, undefined), 5000);
+        setTimeout(() => void this.remove(id, true, undefined).then((d) => { if (!d.ok) this.deps.notify?.(`${s.name}: merged, but not removed: ${d.error}`); }), 5000);
       } else await this.remove(id, true, undefined);
     }
     return r;
@@ -680,6 +774,7 @@ export class SpaceService {
   async remove(id: string, force: boolean, caller?: { sessionId: string }): Promise<Result<void>> {
     const s = this.spaces.get(id);
     if (!s || s.kind !== 'worktree') return err('No such Space.');
+    if (isStiliWorktree(s.path.path)) return err(STILI_OWNED);
     if (!this.canManage(s, caller)) return err('Only the agent that created a Space can delete it.');
     if (this.list().some((x) => x.parentId === id)) return err('This Space has child Spaces. Delete those first.');
     const env = envRefOf(s.path);

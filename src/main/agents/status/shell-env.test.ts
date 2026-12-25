@@ -28,6 +28,10 @@ describe('buildShellStatusEnv', () => {
     const env = await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh', mcp: { url: 'http://127.0.0.1:5000/mcp', token, file: mcpFile } });
     expect(env).toMatchObject({ ARCTRI_MCP_CONFIG: mcpFile, ARCTRI_MCP_URL: 'http://127.0.0.1:5000/mcp', ARCTRI_MCP_TOKEN: token });
     expect(JSON.parse(readFileSync(mcpFile, 'utf8')).mcpServers.arctri.headers.Authorization).toBe(`Bearer ${token}`);
+    // the /arctri:... plugin goes to local tabs only (it needs the `arctri` command)
+    expect((await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh', pluginDir: '/res/plugin' }))?.['ARCTRI_PLUGIN_DIR']).toBe('/res/plugin');
+    expect((await buildShellStatusEnv({ ...i, env: { kind: 'wsl', distro: 'Ubuntu' }, shell: 'bash', pluginDir: '/res/plugin' }))?.['ARCTRI_PLUGIN_DIR']).toBeUndefined();
+    expect((await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh', pluginDir: '/res/../plugin' }))?.['ARCTRI_PLUGIN_DIR']).toBeUndefined();
     const none = await buildShellStatusEnv({ ...i, env: { kind: 'local' }, shell: 'zsh', mcp: { url: 'http://evil/mcp', token, file: mcpFile } });
     expect(none).not.toHaveProperty('ARCTRI_MCP_URL');
   });

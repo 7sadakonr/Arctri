@@ -2,7 +2,7 @@ import { isAliasName } from '@shared/agents/detect-command';
 import { AGENT_META } from '@shared/agents/meta';
 import type { EnvPath } from '@shared/types/env';
 import type { AgentId, SessionInfo } from '@shared/types/session';
-import { closeTab, fileKey, sessionKey, type Group, type LayoutState, type TabRef } from './model';
+import { closeTab, fileKey, sessionKey, withoutTranscripts, type Group, type LayoutState, type TabRef } from './model';
 
 /** What it takes to open a tab again: the terminal itself cannot be saved, only where it was and what it ran. */
 export interface PaneSnapshot {
@@ -13,8 +13,8 @@ export interface PaneSnapshot {
   title: string;
   titleSource: 'user' | 'auto';
   cwd?: EnvPath;
-  agent?: { adapterId: AgentId; displayName: string; model?: string; viaAlias?: { name?: string } };
-  /** What the shell was running when it was an agent started by hand (for the record; it is not typed again). */
+  agent?: { adapterId: AgentId; displayName: string; model?: string; viaAlias?: { name?: string }; stili?: true };
+  /** What the shell was running when it was an agent started by hand (for the record; only a `stili work` command is typed again). */
   command?: string;
 }
 
@@ -37,7 +37,13 @@ export interface AgentLaunchInfo {
   options: { model?: string };
 }
 
-const pickLayout = (l: LayoutState): LayoutState => ({ root: l.root, groups: l.groups, tabs: l.tabs, focused: l.focused, zoomed: l.zoomed });
+const pickLayout = (layout: LayoutState): LayoutState => {
+  const l = withoutTranscripts(layout);
+  return { root: l.root, groups: l.groups, tabs: l.tabs, focused: l.focused, zoomed: l.zoomed };
+};
+
+/** A saved `stili work` command that holds nothing a shell would act on, so it can be typed again as it is. */
+const STILI_WORK = /^stili work( [A-Za-z0-9_.=:\/@-]+)*$/;
 
 /**
  * How a saved terminal comes back: as an agent resuming its last conversation, or as a shell (with a command to run in it).
@@ -47,6 +53,13 @@ const pickLayout = (l: LayoutState): LayoutState => ({ root: l.root, groups: l.g
 export function restorePlan(pane: PaneSnapshot): { kind: 'agent' } | { kind: 'shell'; submit?: string } {
   if (!pane.agent) return { kind: 'shell' };
   const alias = pane.agent.viaAlias;
+  // A stili worker is started again with `stili work`, never as the plain agent. No --continue: stili hands the new session
+  // its whole task itself, and several worker tabs then do not fight over the same conversation.
+  if (pane.agent.stili) {
+    if (alias) return alias.name && isAliasName(alias.name) ? { kind: 'shell', submit: alias.name } : { kind: 'shell' };
+    const command = pane.command?.trim() ?? '';
+    return { kind: 'shell', submit: STILI_WORK.test(command) ? command : 'stili work' };
+  }
   if (!alias) return { kind: 'agent' };
   if (!alias.name || !isAliasName(alias.name)) return { kind: 'shell' };
   return { kind: 'shell', submit: `${alias.name} ${pane.agent.adapterId === 'codex' ? 'resume --last' : '--continue'}` };
@@ -80,7 +93,8 @@ export function buildSnapshot(
             agent: {
               adapterId: s.runningAgent.agentId,
               displayName: AGENT_META[s.runningAgent.agentId].name,
-              ...(s.runningAgent.viaAlias ? { viaAlias: s.runningAgent.viaAlias } : {})
+              ...(s.runningAgent.viaAlias ? { viaAlias: s.runningAgent.viaAlias } : {}),
+              ...(s.runningAgent.stili ? { stili: true as const } : {})
             }
           }
         : {})
@@ -121,7 +135,7 @@ export function remapLayout(saved: LayoutState, idMap: Record<string, string | u
       lost.push(t.key);
       continue;
     }
-    const key = t.kind === 'session' ? sessionKey(to) : fileKey(to, t.rel);
+    const key = t.kind === 'session' ? sessionKey(to) : t.kind === 'file' ? fileKey(to, t.rel) : t.key;
     rename.set(t.key, key);
     tabs[key] = { ...t, key, sessionId: to };
   }

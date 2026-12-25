@@ -1,3 +1,4 @@
+import { cleanReportMessage, REPORTED_STATES, type AgentReport } from '@shared/osc/protocol';
 import type { AgentId } from '@shared/types/agent';
 import type { AgentState } from '@shared/types/agent-status';
 import type { EnvPath } from '@shared/types/env';
@@ -10,6 +11,10 @@ export interface ToolDeps {
   /** The folder the calling session is in (a tab's cwd). */
   cwdOf: (sessionId: string) => EnvPath | undefined;
   statusOf: (sessionId: string) => AgentState | undefined;
+  /** The caller reports its own status; false when no agent runs in that tab. */
+  report?: (sessionId: string, report: AgentReport) => boolean;
+  /** The caller asks for a desktop notification; false when it was held back (too often, no such tab). */
+  notify?: (sessionId: string, title: string, body: string) => boolean;
 }
 
 const id = z.string().min(1).max(100);
@@ -36,23 +41,27 @@ const schemas = {
   agent_read: z.object({ id, lines: z.number().int().min(1).max(500).optional() }),
   agent_wait: z.object({ id, until: z.enum(['stopped', 'blocked', 'done']).optional(), timeoutMs: z.number().int().min(1000).max(600_000).optional() }),
   agent_send: z.object({ id, message: z.string().min(1).max(20_000) }),
-  agent_close: z.object({ id })
+  agent_close: z.object({ id }),
+  agent_report_status: z.object({ state: z.enum(REPORTED_STATES as unknown as [string, ...string[]]), message: z.string().max(1000).optional() }),
+  notify: z.object({ title: z.string().min(1).max(200), body: z.string().max(1000).optional() })
 } as const;
 
 export const TOOL_DEFS = [
-  { name: 'space_create', description: 'Hand a task to another agent. By default (isolate true) it works in its own git worktree, a "Space" that branches from your current branch and cannot clash with your files: use this for work that edits code. With isolate false it starts beside you in the same folder, with no copy: use that for reading, reviewing or researching. You can open a limited number; those agents cannot open more.', input: { prompt: 'string: the task for the new agent', name: 'string?: short name', agent: '"claude-code" | "codex" | "antigravity"?', base: 'string?: base branch', isolate: 'boolean?: default true' }, required: ['prompt'] },
+  { name: 'space_create', description: 'Use when the other agent will EDIT code: it works in its own git worktree (a "Space", on a new branch from your current one), so its files and yours cannot clash. Give it a task; bring the work back with space_merge. If it only reads, reviews or researches, use agent_spawn instead. You can open a limited number; those agents cannot open more. (isolate false starts it beside you in the same folder with no copy, the same as agent_spawn.)', input: { prompt: 'string: the task for the new agent', name: 'string?: short name', agent: '"claude-code" | "codex" | "antigravity"?', base: 'string?: base branch', isolate: 'boolean?: default true' }, required: ['prompt'] },
   { name: 'space_list', description: 'List the Spaces in this repository with their branch, owner and the agent\'s state.', input: {}, required: [] },
   { name: 'space_status', description: 'The state of one Space: its agent (working, waiting, finished), commits ahead of its base, uncommitted changes and changed files.', input: { id: 'string' }, required: ['id'] },
   { name: 'space_diff', description: 'Changed files of a Space against its base, or the full diff with full=true.', input: { id: 'string', full: 'boolean?' }, required: ['id'] },
   { name: 'space_send', description: 'Send a message to the agent of a Space you created. It is typed in when that agent is waiting.', input: { id: 'string', message: 'string' }, required: ['id', 'message'] },
   { name: 'space_merge', description: 'Merge a Space into the branch it started from (no fast-forward), then remove it. With no id it is the Space you are working in: commit everything and merge the base into your branch first. Otherwise a Space you created. Refuses with uncommitted work, aborts on conflicts.', input: { id: 'string?' }, required: [] },
   { name: 'space_delete', description: 'Delete a Space you created and its branch. Refuses when it has uncommitted or unmerged work unless force is true.', input: { id: 'string', force: 'boolean?' }, required: ['id'] },
-  { name: 'agent_spawn', description: 'Start another agent in a pane beside yours (same folder, same files, no copy) and give it a task. You keep the focus. Returns its id. Then agent_wait for it, agent_read what it printed, agent_send follow-up work and agent_close when done. Use this for reading, reviewing, researching or running something alongside. For work that edits code use space_create, so the files cannot clash. An agent started this way cannot start agents of its own.', input: { prompt: 'string: the task for the new agent', agent: '"claude-code" | "codex" | "antigravity"?', direction: '"right" | "down"?: where the pane goes, default right' }, required: ['prompt'] },
+  { name: 'agent_spawn', description: 'Use when the other agent will only READ, review, research or run something alongside: it starts in a pane beside yours on the same files (no copy) and you keep the focus. Returns its id; then agent_wait for it, agent_read what it printed, agent_send follow-up work and agent_close when done. If it will edit code use space_create, so the files cannot clash. An agent started this way cannot start agents of its own.', input: { prompt: 'string: the task for the new agent', agent: '"claude-code" | "codex" | "antigravity"?', direction: '"right" | "down"?: where the pane goes, default right' }, required: ['prompt'] },
   { name: 'agent_list', description: 'The agents in your workspace with their state (working, waiting, needs-approval, finished, ready, exited), which ones you started (mine) and which one is you.', input: {}, required: [] },
   { name: 'agent_read', description: 'What the terminal of an agent in your workspace shows now: its last lines, as text.', input: { id: 'string', lines: 'number?: how many lines, default 80, at most 500' }, required: ['id'] },
   { name: 'agent_wait', description: 'Wait until an agent in your workspace stops, and return its state. until: stopped (default: finished, ready or waiting for a person), blocked (waiting for an answer or an approval) or done (finished). Returns timedOut true if it is still busy after timeoutMs (default 120000, at most 600000): wait again, or read it.', input: { id: 'string', until: '"stopped" | "blocked" | "done"?', timeoutMs: 'number?: default 120000' }, required: ['id'] },
   { name: 'agent_send', description: 'Send more work to an agent you started. It is typed in when that agent has stopped.', input: { id: 'string', message: 'string' }, required: ['id', 'message'] },
-  { name: 'agent_close', description: 'Close the pane of an agent you started.', input: { id: 'string' }, required: ['id'] }
+  { name: 'agent_close', description: 'Close the pane of an agent you started.', input: { id: 'string' }, required: ['id'] },
+  { name: 'agent_report_status', description: 'Tell Arctri what you are doing, so your tab shows it (a coloured dot and a one-line message) and the person is notified when you are blocked or done. state: working (you started or resumed a task), blocked (you cannot go on without the person: a question, an approval, a decision), done (the task is finished), idle (nothing to do now). message is one short line, e.g. "running the tests". Call it when a task starts, when you are blocked and when it is done; do not call it for every step.', input: { state: '"working" | "blocked" | "done" | "idle"', message: 'string?: one short line' }, required: ['state'] },
+  { name: 'notify', description: 'Send the person a desktop notification when they are not looking at your tab (a long job ended, you found something they must see). It is not shown while they are looking at your tab, and it is limited to one every few seconds. Use agent_report_status for ordinary blocked or done: it notifies by itself.', input: { title: 'string: short headline', body: 'string?: one line of detail' }, required: ['title'] }
 ] as const;
 
 /** The words after the type in a tool's input description decide the JSON type: `boolean?`, `number?`, `"a" | "b"?` (an enum), else a string. */
@@ -140,6 +149,19 @@ export async function callTool(deps: ToolDeps, caller: string, name: string, raw
     case 'agent_close':
       unwrap(await service.closeAgent(me, a['id'] as string));
       return { closed: a['id'] };
+    case 'agent_report_status': {
+      const message = typeof a['message'] === 'string' ? cleanReportMessage(a['message']) : undefined;
+      const ok = deps.report?.(caller, { state: a['state'] as AgentReport['state'], ...(message ? { message } : {}) });
+      if (!ok) throw new ToolError('Arctri cannot tell which tab you run in, so the status was not shown.');
+      return { reported: a['state'] };
+    }
+    case 'notify': {
+      const title = cleanReportMessage(a['title'] as string);
+      if (!title) throw new ToolError('The title is empty.');
+      const body = typeof a['body'] === 'string' ? (cleanReportMessage(a['body']) ?? '') : '';
+      const sent = deps.notify?.(caller, title.slice(0, 80), body) ?? false;
+      return { sent, ...(sent ? {} : { note: 'Held back: too soon after the last notification.' }) };
+    }
     case 'space_list':
       return service.list().filter(sameRepo).map((s) => ({ ...brief(s, undefined, deps), mine: service.canManage(s, me) }));
     case 'space_status': {
@@ -172,3 +194,38 @@ export async function callTool(deps: ToolDeps, caller: string, name: string, raw
   }
   throw new ToolError(`Unknown tool ${name}`);
 }
+
+/**
+ * Arguments arriving as text (the `arctri` command sends a form) become what the schema of the tool wants: the input description
+ * of the tool says which ones are numbers and booleans.
+ */
+export function coerceCliArgs(name: string, params: Record<string, string>): Record<string, unknown> {
+  const def = TOOL_DEFS.find((d) => d.name === name);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params)) {
+    const type = (def?.input as Record<string, string> | undefined)?.[k] ?? '';
+    out[k] = type.startsWith('number') ? Number(v) : type.startsWith('boolean') ? v === 'true' || v === '1' : v;
+  }
+  return out;
+}
+
+/** Runs a tool for the `arctri` command and answers in text: a string as it is, anything else as indented JSON. */
+export async function callToolText(deps: ToolDeps, caller: string, name: string, params: Record<string, string>): Promise<string> {
+  if (name === 'whoami') return JSON.stringify(whoami(deps, caller), null, 2);
+  const out = await callTool(deps, caller, name, coerceCliArgs(name, params));
+  return typeof out === 'string' ? out : JSON.stringify(out, null, 2);
+}
+
+/** Who is calling: the tab, its workspace and folder, and the state of its agent. */
+export function whoami(deps: ToolDeps, caller: string): Record<string, unknown> {
+  const space = deps.service.spaceOfSession(caller);
+  const cwd = space?.path ?? deps.cwdOf(caller)?.path;
+  return {
+    session: caller,
+    ...(space ? { workspace: space.name, ...(space.branch ? { branch: space.branch } : {}) } : {}),
+    ...(cwd ? { cwd } : {}),
+    state: deps.statusOf(caller) ?? 'unknown'
+  };
+}
+
+export const TOOL_NAMES: readonly string[] = TOOL_DEFS.map((d) => d.name);

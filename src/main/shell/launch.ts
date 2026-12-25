@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { EnvPath, ShellProfile } from '@shared/types/env';
 import { SHELL_STATUS_VARS } from '../agents/status/shell-env';
-import { integrationDir } from '../paths';
+import { integrationDir, pathWithArctriBin } from '../paths';
 import { localCwd } from './local';
 
 export interface LaunchContext {
@@ -99,7 +99,10 @@ export async function buildShellLaunch(profile: ShellProfile, ctx: LaunchContext
     };
   }
 
-  if (profile.env.kind === 'local') return buildLocalLaunch(profile, env, ctx);
+  if (profile.env.kind === 'local') {
+    env['PATH'] = pathWithArctriBin(env['PATH']); // the `arctri` command
+    return buildLocalLaunch(profile, env, ctx);
+  }
 
   // WSL: spawn wsl.exe, which hands the PTY to a Linux shell in the chosen distro.
   const distro = profile.env.distro;

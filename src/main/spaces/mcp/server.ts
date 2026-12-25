@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { callTool, toolList, ToolError, type ToolDeps } from './tools';
+import { callTool, callToolText, toolList, TOOL_NAMES, ToolError, type ToolDeps } from './tools';
 
 const MAX_BODY = 1_000_000;
 const PROTOCOL = '2025-03-26';
@@ -11,7 +11,8 @@ const INSTRUCTIONS = [
   'To hand off work that only reads, reviews or researches: agent_spawn (a pane beside yours, same files), then agent_wait with the id it returns, then agent_read for the result. agent_send gives it more work; agent_close removes its pane when you are done.',
   'To hand off work that edits code, use space_create instead: the agent gets its own git worktree, so your files and its files cannot clash. Merge it back with space_merge when it is done.',
   'Several agents can run at once: spawn them all first, then wait for each. Do not poll with agent_read in a loop: agent_wait returns when the agent stops.',
-  'Agents you start cannot start agents of their own, and there is a limit on how many are open at once.'
+  'Agents you start cannot start agents of their own, and there is a limit on how many are open at once.',
+  'Say what you are doing with agent_report_status (working when a long task starts, blocked when you need the person, done when finished): Arctri shows it on your tab and notifies the person for blocked and done. notify is only for something else they must know. In a local terminal tab the same is available as the `arctri` command (`arctri status`, `arctri notify`, `arctri --help`); where that command is missing (WSL, Windows), use these tools.'
 ].join(' ');
 
 type Json = Record<string, unknown>;
@@ -94,12 +95,28 @@ export class SpaceMcpServer {
     return `http://127.0.0.1:${this.port}/mcp`;
   }
 
+  /** `POST /cli/<tool>`: the `arctri` command. A form in, plain text out (200, or 422 with the reason), through the same tools as MCP. */
+  private async cli(res: import('node:http').ServerResponse, caller: string, name: string, req: IncomingMessage): Promise<void> {
+    const text = (code: number, body: string) => void res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }).end(`${body}\n`);
+    if (name !== 'whoami' && !TOOL_NAMES.includes(name)) return text(404, `Unknown command ${name}`);
+    try {
+      const params = Object.fromEntries(new URLSearchParams(await readBody(req)));
+      text(200, await callToolText(this.deps, caller, name, params));
+    } catch (e) {
+      if (e instanceof ToolError) return text(422, e.message);
+      if (e instanceof Error && e.message === 'too large') return text(413, 'Too large: the message must be under 1 MB');
+      text(400, 'Bad request');
+    }
+  }
+
   async start(): Promise<void> {
     this.server = createServer((req, res) => {
       void (async () => {
         const caller = this.who(req.headers.authorization);
         if (!caller) return void res.writeHead(401).end();
         if (req.method !== 'POST') return void res.writeHead(405, { Allow: 'POST' }).end();
+        const cli = /^\/cli\/([a-z_]+)$/.exec(req.url ?? '');
+        if (cli) return void (await this.cli(res, caller, cli[1]!, req));
         try {
           const body = JSON.parse(await readBody(req)) as unknown;
           const msgs = Array.isArray(body) ? body : [body];

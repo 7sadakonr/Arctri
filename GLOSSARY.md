@@ -8,8 +8,20 @@
 
 **Agent-made workspace**: A worktree workspace an agent opened. It branches from the opener's branch and is managed only by the agent that opened it. They share a ceiling per repository (default 8) with agent tabs opened with `isolate: false`.
 
-**Agents list**: The lower part of the left column: every running agent in every workspace, most urgent first (needs approval, waiting, finished and unread, working, ready).
+**Agents list**: The lower part of the left column: every running agent in every workspace, grouped by state (blocked, done, working, idle, unknown); the clock button lists them by recency instead. A working agent shows how long it has been working; an agent's own one-line message and its teammates or subagents show under its row.
 
 **Pane layout** (code: `Workspace.tsx`): how tabs and panes are arranged inside a workspace. Not a workspace itself.
 
 **Spawned agent**: An agent another agent started with `agent_spawn`. It runs in a pane beside the one that started it, in the same workspace and folder (no copy of the files). The agent that started it can wait for it, read its screen, send it more work and close it. It cannot start agents itself.
+
+**Agent report**: What an agent says about itself: `working`, `blocked`, `done` or `idle`, with an optional one-line message. It comes as OSC 7501 (`ESC ] 7501 ; nonce=<tab key> ; state=… ; msg=… BEL`, honoured only with the tab's own key) or through the `agent_report_status` tool, and goes through the same rules as a hook event. `blocked` shows as needs approval, `done` as finished.
+
+**Agent team**: A Claude Code lead with teammates (its experimental agent teams). Arctri reads the team's folder in `~/.claude/teams` and lists the teammates under the lead's row in the Agents list; they have no tab of their own when they run inside the lead's terminal.
+
+**arctri command**: The `arctri` program in `resources/bin`, on the PATH of every tab on this computer (a shell script that calls the local server of the tab with the tab's token). It does what the MCP tools do (`status`, `notify`, `agents`, `spawn`, `wait`, `read`, `send`, `close`, `whoami`), for agents and CLIs without MCP, plus `spawn --worktree`, `worktrees`, `worktree`, `diff`, `merge` and `discard` for work in a separate git worktree.
+
+**arctri plugin**: The commands `/arctri:spawn`, `/arctri:worktree`, `/arctri:merge`, `/arctri:help` and a guide skill, shipped in `resources/plugin-marketplace` (a marketplace `arctri` with the plugin `arctri`). The app installs it globally: into Claude Code as a plugin (`claude plugin marketplace add` + `install --scope user`), and into Codex (`~/.agents/skills/arctri-*`) and Antigravity (`~/.gemini/config/skills/arctri-*`) as skill folders, only for the agents it finds. The skill text carries the guide itself (`npm run sync:skills` copies `resources/bin/guide*.md` into it), and `plugin.json` `version` is `<app version>+<hash of the skills>`, so any changed text is installed again at the next start. Until the Claude plugin is installed, tabs load it with `--plugin-dir`. Settings has one switch (off removes everything it installed). `arctri skill status|remove` also finds the stub copies that early 0.7.0-beta builds made in `~/.claude/skills`.
+
+**stili card**: One task on the stili board, shown with its key (such as `ARC-1`), steps and agents. Arctri (macOS and Linux) only reads it: a card that is running or waiting for the person is one row of the Agents list, unless it was typed in a terminal, whose tab already stands for it. A card and its steps may have git worktrees under `<project>/.stili/worktrees/`, which stili merges and removes itself.
+
+**stili worker tab**: A terminal running `stili work`, in which stili opens Claude Code to work on cards. It gets the agent bar like any Claude Code tab, is marked `stili` in the Agents list, and after a restart is started with `stili work` again, not as plain `claude`.
