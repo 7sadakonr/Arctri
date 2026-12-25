@@ -1,4 +1,12 @@
 import { expect, test, waitForEditor } from './fixtures';
+import { shortcut } from './helpers';
+
+/**
+ * For tests that keep two tabs in one half of a split: at the default 1100 px (less the rail and the file panel) such a pane is
+ * too narrow and hides the second tab in its overflow menu, so the tab strip no longer lists the tabs in the order the test counts on.
+ */
+const widen = (app: import('@playwright/test').ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1600, 900));
 
 const sessionTabs = (page: import('@playwright/test').Page) => page.locator('[role="tab"][data-tab-kind="session"]');
 
@@ -17,7 +25,7 @@ async function dragTabToEdge(page: import('@playwright/test').Page, tab: import(
 test('dragging a tab to the right edge splits the window; both terminals stay visible and work', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
   await waitForEditor(page, 40_000);
   await expect(page.locator('[data-group]')).toHaveCount(1);
@@ -35,7 +43,7 @@ test('dragging a tab to the right edge splits the window; both terminals stay vi
 test('Split Right from the palette opens a second terminal beside the first, and closing it closes the pane', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+P');
+  await page.keyboard.press(shortcut.palette);
   await page.getByRole('option', { name: /Split Right/ }).click();
   await expect(sessionTabs(page)).toHaveCount(2);
   await expect(page.locator('[data-session][data-active="true"]')).toHaveCount(2, { timeout: 40_000 });
@@ -48,7 +56,7 @@ test('Split Right from the palette opens a second terminal beside the first, and
 test('a pane can be zoomed and restored without stopping the other terminal', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+P');
+  await page.keyboard.press(shortcut.palette);
   await page.getByRole('option', { name: /Split Down/ }).click();
   await expect(page.locator('[data-session][data-active="true"]')).toHaveCount(2, { timeout: 40_000 });
 
@@ -59,11 +67,12 @@ test('a pane can be zoomed and restored without stopping the other terminal', as
 });
 
 test('a tab dropped on the bottom strip of the workspace spans the whole width, under both columns', async ({ ad }) => {
-  const { page } = ad;
+  const { app, page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await widen(app);
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(3);
   await waitForEditor(page, 40_000);
 
@@ -111,9 +120,9 @@ test('a tab dropped on the bottom strip of the workspace spans the whole width, 
 test('dropping a tab into the tab strip of another pane puts it at that place', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(3);
   await waitForEditor(page, 40_000);
 
@@ -146,10 +155,11 @@ test('dropping a tab into the tab strip of another pane puts it at that place', 
 });
 
 test('dropping on the line between two panes inserts a full-height pane there', async ({ ad }) => {
-  const { page } = ad;
+  const { app, page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
-  await page.keyboard.press('Control+Shift+T');
+  await widen(app);
+  await page.keyboard.press(shortcut.newTab);
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(3);
   await waitForEditor(page, 40_000);
   const pane = page.locator('[data-group]').first();
@@ -178,7 +188,7 @@ test('dropping on the line between two panes inserts a full-height pane there', 
 test('dragging into the middle of a pane says it joins the tabs there', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
   await waitForEditor(page, 40_000);
   const from = (await sessionTabs(page).nth(1).boundingBox())!;
@@ -196,7 +206,7 @@ test('three panes made one after the other are the same width', async ({ ad }) =
   const { page } = ad;
   await waitForEditor(page);
   for (let i = 0; i < 2; i++) {
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press(shortcut.palette);
     await page.getByRole('option', { name: /Split Right/ }).click();
     await expect(page.locator('[data-group]')).toHaveCount(i + 2, { timeout: 40_000 });
   }
@@ -209,10 +219,11 @@ test('three panes made one after the other are the same width', async ({ ad }) =
 });
 
 test('with two panes the right of the first, the line and the left of the second are one zone', async ({ ad }) => {
-  const { page } = ad;
+  const { app, page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
-  await page.keyboard.press('Control+Shift+T');
+  await widen(app);
+  await page.keyboard.press(shortcut.newTab);
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(3);
   await waitForEditor(page, 40_000);
   const pane = page.locator('[data-group]').first();
@@ -244,8 +255,8 @@ test('with two panes the right of the first, the line and the left of the second
 test('one compass in the pane the pointer is over, buttons on the window edges, nothing else drawn', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(3);
   await waitForEditor(page, 40_000);
   const pane = page.locator('[data-group]').first();
@@ -277,7 +288,7 @@ test('one compass in the pane the pointer is over, buttons on the window edges, 
 test('pointing at the right button of the compass splits to the right of that pane', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
   await waitForEditor(page, 40_000);
   const from = (await sessionTabs(page).nth(1).boundingBox())!;
@@ -299,7 +310,7 @@ test('pointing at the right button of the compass splits to the right of that pa
 test('with one pane there are no buttons on the window\'s edges', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
   await waitForEditor(page, 40_000);
   const from = (await sessionTabs(page).nth(1).boundingBox())!;
@@ -314,7 +325,7 @@ test('with one pane there are no buttons on the window\'s edges', async ({ ad })
 test('the left half of a pane splits it to the left, without aiming at its edge', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expect(sessionTabs(page)).toHaveCount(2);
   await waitForEditor(page, 40_000);
   const from = (await sessionTabs(page).nth(1).boundingBox())!;

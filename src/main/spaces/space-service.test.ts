@@ -224,7 +224,7 @@ describe('SpaceService', () => {
     expect(git(w.value.path.path, 'status', '--porcelain')).toContain('new.txt'); // not committed on the way
   });
 
-  describe('when its agent finishes', () => {
+  describe('when its agent finishes', { timeout: 20_000 }, () => {
     const agentSpace = async (auto: boolean) => {
       const t = setup(8, auto);
       const a = await t.svc.create({ cwd: t.cwd, name: 'task', prompt: 'go', caller: { sessionId: 'boss' } });
@@ -233,62 +233,83 @@ describe('SpaceService', () => {
       writeFileSync(join(a.value.path.path, 'done.txt'), 'x\n');
       return { ...t, a: a.value, tab };
     };
-    const wait = (ms = 1200) => new Promise((r) => setTimeout(r, ms));
+    /**
+     * Call before the first onStatus. `settled()` returns once every auto-merge that was going to happen has finished:
+     * the merge runs git asynchronously after the timer, so no fixed sleep is long enough on a busy machine.
+     */
+    const watchAutoMerge = (svc: SpaceService) => {
+      const inner = svc as unknown as { autoMerge(id: string, sessionId: string): Promise<void>; autoMergeTimers: Map<string, unknown> };
+      const spy = vi.spyOn(inner, 'autoMerge');
+      const settled = async () => {
+        // outlasts autoMergeWaitMs (30): timers fire in order, so one that was dropped from the map but never cleared has fired too
+        await new Promise((r) => setTimeout(r, 100));
+        await vi.waitFor(() => expect(inner.autoMergeTimers.size).toBe(0), { timeout: 10_000 });
+        await Promise.all(spy.mock.results.map((r) => r.value));
+      };
+      return { spy, settled };
+    };
 
     it('merges and removes the worktree an agent opened', async () => {
       const { svc, status, tab, a, dir } = await agentSpace(true);
+      const { settled } = watchAutoMerge(svc);
       status.set(tab, 'working');
       svc.onStatus(tab);
       status.set(tab, 'finished');
       svc.onStatus(tab);
-      await wait();
+      await settled();
       expect(svc.get(a.id)).toBeUndefined();
       expect(readFileSync(join(dir, 'done.txt'), 'utf8')).toBe('x\n');
     });
 
     it('does nothing when the agent starts again, when the setting is off, or when there is nothing to merge', async () => {
       const again = await agentSpace(true);
+      const restarted = watchAutoMerge(again.svc);
       again.status.set(again.tab, 'working');
       again.svc.onStatus(again.tab);
       again.status.set(again.tab, 'finished');
       again.svc.onStatus(again.tab);
       again.status.set(again.tab, 'working');
       again.svc.onStatus(again.tab);
-      await wait();
+      await restarted.settled();
+      expect(restarted.spy).not.toHaveBeenCalled(); // the wait was cancelled, not merely turned down when it ran out
       expect(again.svc.get(again.a.id)).toBeDefined();
 
       const off = await agentSpace(false);
+      const disabled = watchAutoMerge(off.svc);
       off.status.set(off.tab, 'working');
       off.svc.onStatus(off.tab);
       off.status.set(off.tab, 'finished');
       off.svc.onStatus(off.tab);
-      await wait();
+      await disabled.settled();
       expect(off.svc.get(off.a.id)).toBeDefined();
 
       const empty = setup(8, true);
       const e = await empty.svc.create({ cwd: empty.cwd, name: 'empty', prompt: 'go', caller: { sessionId: 'boss' } });
       if (!e.ok) throw new Error('create failed');
+      const nothing = watchAutoMerge(empty.svc);
       empty.status.set(e.value.sessionIds[0]!, 'working');
       empty.svc.onStatus(e.value.sessionIds[0]!);
       empty.status.set(e.value.sessionIds[0]!, 'finished');
       empty.svc.onStatus(e.value.sessionIds[0]!);
-      await wait();
+      await nothing.settled();
+      expect(nothing.spy).toHaveBeenCalledOnce(); // it did look, and found nothing to merge
       expect(empty.svc.get(e.value.id)).toBeDefined();
-    }, 20_000);
+    });
 
     it('tells the person, once, when it cannot merge', async () => {
       const { svc, status, tab, a, dir, alerts } = await agentSpace(true);
       writeFileSync(join(dir, 'a.txt'), 'uncommitted on main\n');
+      const { settled } = watchAutoMerge(svc);
       status.set(tab, 'working');
       svc.onStatus(tab);
       status.set(tab, 'finished');
       svc.onStatus(tab);
-      await wait();
+      await settled();
       expect(svc.get(a.id)).toBeDefined();
       expect(alerts).toHaveLength(1);
       status.set(tab, 'finished');
       svc.onStatus(tab);
-      await wait();
+      await settled();
       expect(alerts).toHaveLength(1); // not again until the agent works again
     });
   });

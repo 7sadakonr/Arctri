@@ -1,4 +1,5 @@
 import { activeBlocks, activeEditor, expect, expectNewTabSelected, settled, test, waitForEditor } from './fixtures';
+import { shortcut } from './helpers';
 
 const blocks = activeBlocks;
 
@@ -12,7 +13,7 @@ test('several tabs: processes keep running in the background, rename, close ends
   await editor().press('Enter');
   await expect(page.getByRole('button', { name: /stop/i })).toBeVisible({ timeout: 15_000 });
 
-  await page.keyboard.press('Control+Shift+T');
+  await page.keyboard.press(shortcut.newTab);
   await expectNewTabSelected(page, 2);
   await waitForEditor(page, 40_000);
   await editor().fill('echo second-tab');
@@ -21,7 +22,7 @@ test('several tabs: processes keep running in the background, rename, close ends
   await expect(blocks(page).first()).toContainText('second-tab');
 
   // go back: the first command finished while the tab was hidden
-  await page.keyboard.press('Control+1');
+  await page.keyboard.press(shortcut.gotoTab(1));
   await settled(page, 1, 20_000);
   await expect(blocks(page).first()).toContainText('slow-done');
 
