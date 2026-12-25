@@ -21,7 +21,7 @@ test('after the renderer crashes, a terminal that was flooding output keeps work
   await page.evaluate(`void setTimeout(() => { for (;;); }, 0)`);
   await new Promise((r) => setTimeout(r, 8000));
 
-  // SIGSEGV is reported as 'crashed', which window.ts reloads; forcefullyCrashRenderer() is 'killed', which it leaves alone
+  // SIGSEGV is reported as 'crashed'
   const reason = await app.evaluate(
     ({ BrowserWindow }) =>
       new Promise<string>((resolve) => {
@@ -50,6 +50,41 @@ test('after the renderer crashes, a terminal that was flooding output keeps work
       { timeout: 20_000 }
     )
     .toContain('after-42');
+});
+
+test('after the renderer is killed, the page reloads itself and the terminal takes commands', async ({ ad }) => {
+  test.setTimeout(180_000);
+  const { app, page } = ad;
+  await waitForEditor(page);
+
+  // SIGKILL is what Activity Monitor's Force Quit sends; it is reported as 'killed'
+  const reason = await app.evaluate(
+    ({ BrowserWindow }) =>
+      new Promise<string>((resolve) => {
+        const wc = BrowserWindow.getAllWindows()[0]!.webContents;
+        wc.once('render-process-gone', (_e, details) => resolve(details.reason));
+        process.kill(wc.getOSProcessId(), 'SIGKILL');
+      })
+  );
+  expect(reason).toBe('killed');
+
+  await expect
+    .poll(() => inPage<string>(app, ACTIVE_PHASE).catch(() => ''), { timeout: 45_000 })
+    .toMatch(/^(editing|prompt)$/);
+  await inPage(app, `window.arctri.sessions.submit(window.__arctriTest.activeId(), 'echo killed-$((6*7))')`);
+  await expect
+    .poll(
+      () =>
+        inPage<string>(
+          app,
+          `(() => {
+            document.querySelectorAll('[data-block-id] [data-testid="block-toggle"][aria-expanded="false"]').forEach((b) => b.click());
+            return [...document.querySelectorAll('[data-block-id] .block-output')].map((e) => e.textContent).join('\\n').slice(-2000);
+          })()`
+        ),
+      { timeout: 20_000 }
+    )
+    .toContain('killed-42');
 });
 
 test('a render error shows the fallback page, quitting then asks with the system dialog, and Reload brings the app back', async () => {
