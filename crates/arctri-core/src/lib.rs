@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 pub mod agents;
 pub mod attachments;
+pub mod completion;
 pub mod core;
 mod core_files;
 mod core_spaces;

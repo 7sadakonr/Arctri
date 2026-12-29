@@ -8,9 +8,10 @@ use crate::agents::team::{SubagentEvent, TaskEvent, TeamMember, TeamTask};
 use crate::agents::teams::{read_teams, Tab, TeamDeps, TeamWatcher};
 use crate::agents::transcript::read_transcript_file;
 use crate::attachments::Attachments;
+use crate::completion::{self, CompletionDeps, CompletionEngine};
 use crate::core_spaces::{SpaceLink, ToolLink};
 use crate::desktop::{Desktop, SystemDesktop};
-use crate::env_query::EnvQuery;
+use crate::env_query::{DirEntry, EnvQuery};
 use crate::file_watcher::FileWatcher;
 use crate::git::sync::{Activity, GitSyncService, SyncDeps};
 use crate::log::Logger;
@@ -85,6 +86,7 @@ pub struct Core {
     pub file_watcher: FileWatcher,
     pub attachments: Attachments,
     pub screens: Screens,
+    completion: CompletionEngine,
     pub spaces: Arc<SpaceService>,
     /// The server agents hand work over through (MCP and the `arctri` command).
     pub mcp: McpServer,
@@ -262,6 +264,52 @@ impl TeamDeps for Teams {
 
 struct Hooks {
     core: Weak<Core>,
+}
+
+/// Where suggestions come from.
+struct CompletionLink(Weak<Core>);
+
+impl CompletionDeps for CompletionLink {
+    fn history(
+        &self,
+        key: &str,
+        prefix: &str,
+        limit: u32,
+        cwd: &str,
+    ) -> Vec<history::HistoryEntry> {
+        let Some(core) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        let found = history::search(&core.db(), key, prefix, limit, Some(cwd));
+        found.unwrap_or_default()
+    }
+    fn list_dir(&self, env: &EnvRef, dir: &str) -> Vec<DirEntry> {
+        self.0
+            .upgrade()
+            .and_then(|c| c.env_query.list_dir(env, dir))
+            .unwrap_or_default()
+    }
+    fn read_small_text(&self, env: &EnvRef, file: &str, max: u64) -> Option<String> {
+        self.0.upgrade()?.env_query.read_small_text(env, file, max)
+    }
+    fn git_branches(&self, env: &EnvRef, cwd: &str) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.git_branches(env, cwd))
+            .unwrap_or_default()
+    }
+    fn list_executables(&self, env: &EnvRef) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.list_executables(env))
+            .unwrap_or_default()
+    }
+    fn home_dir(&self, env: &EnvRef) -> String {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.home_dir(env))
+            .unwrap_or_default()
+    }
 }
 
 impl SessionHooks for Hooks {
@@ -509,6 +557,10 @@ impl Core {
                 mcp,
                 last_notify: Mutex::default(),
                 me: weak.clone(),
+                completion: CompletionEngine::new(
+                    Arc::new(CompletionLink(weak.clone())),
+                    Duration::from_millis(1500),
+                ),
                 sessions: SessionManager::new(
                     Arc::new(Hooks { core: weak.clone() }),
                     machine.backend,
@@ -565,6 +617,16 @@ impl Core {
             let live = core.sessions.list().into_iter().map(|i| i.id).collect();
             core.spaces.restore(&live);
         });
+    }
+
+    fn completion_channel(&self, payload: Value) -> Result<Value, CoreError> {
+        let req: completion::Request = args(payload)?;
+        check(
+            req.line.len() <= 40_000 && req.cursor <= 10_000,
+            "completion line",
+        )?;
+        let info = self.sessions.get(&req.session_id);
+        answer(self.completion.query(&req, info))
     }
 
     fn agent_settings(&self) -> Settings {
@@ -677,7 +739,7 @@ impl Core {
             Some("agents" | "agentStatus") => self.agent_channel(channel, payload),
             Some("agentTranscript") => self.transcript_channel(channel, payload),
             Some("spaces") => self.spaces_channel(channel, payload),
-            Some("completion") => Err(CoreError::NotPorted),
+            Some("completion") => self.completion_channel(payload),
             _ => Err(CoreError::Unknown),
         }
     }
