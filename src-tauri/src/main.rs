@@ -38,13 +38,13 @@ fn main() {
         .on_menu_event(|app, event| menu::clicked(app, event.id().as_ref()))
         .setup(move |app| {
             let handle = app.handle();
-            state::manage(handle)?;
             if installing {
                 #[cfg(target_os = "macos")]
                 handle.set_activation_policy(tauri::ActivationPolicy::Prohibited)?;
                 headless::install_skills(handle);
                 return Ok(());
             }
+            state::manage(handle)?;
             menu::install(handle)?;
             platform::init(handle);
             #[cfg(all(feature = "e2e", debug_assertions))]

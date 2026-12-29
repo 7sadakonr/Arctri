@@ -1,6 +1,9 @@
 //! What the installer and the release scripts ask of the app.
 
+use crate::paths;
 use crate::state::App;
+use arctri_core::core::Machine;
+use arctri_core::Paths;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -10,24 +13,17 @@ use tauri::{AppHandle, Manager};
 pub const INSTALL_SKILLS_FLAG: &str = "--install-agent-skills";
 
 pub fn install_skills(app: &AppHandle) {
+    // no window and no `Core`: nothing else of the app is started for this
+    let paths = Paths {
+        user_data: paths::user_data(),
+        resources: paths::resources(app),
+    };
     let app = app.clone();
     std::thread::spawn(move || {
-        let core = app.state::<App>().core.clone();
-        let skills = |action: &str| core.invoke("agents:agentSkills", json!({ "action": action }));
-        let answer = skills("status").and_then(|before| {
-            let found = before
-                .as_object()
-                .is_some_and(|m| m.values().any(|v| v != "not-found"));
-            if found {
-                skills("enable")
-            } else {
-                Ok(before)
-            }
-        });
-        match answer {
-            Ok(Value::Object(mut states)) => {
-                states.remove("changed");
-                println!("{}", Value::Object(states));
+        let done = arctri_core::install_agent_skills(&paths, &Machine::default());
+        match done.map(|status| serde_json::to_string(&status)) {
+            Some(Ok(json)) => {
+                println!("{json}");
                 app.exit(0);
             }
             other => {
