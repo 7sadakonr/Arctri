@@ -20,9 +20,23 @@ async function launchElectron(env: Record<string, string>): Promise<{ app: Elect
   return { app, page: await app.firstWindow() };
 }
 
+/**
+ * A home folder of the test run's own, so that nothing typed into a test's shell reaches the history (or any other
+ * file) of the person running the tests. Kept beside the profile, so a relaunch finds the same one. Not needed on
+ * Windows, where the shell integration is what the tests are about and history is PowerShell's.
+ */
+function isolatedHome(userData: string): Record<string, string> {
+  if (process.platform === 'win32') return {};
+  const home = `${userData}-home`;
+  mkdirSync(home, { recursive: true });
+  // without one, zsh opens its new user questions instead of a prompt
+  if (!existsSync(join(home, '.zshrc'))) writeFileSync(join(home, '.zshrc'), '');
+  return { HOME: home, ZDOTDIR: home, HISTFILE: join(home, '.shell_history') };
+}
+
 export async function launch(extraEnv: Record<string, string> = {}, userData?: string): Promise<AppFixture> {
   const dir = userData ?? mkdtempSync(join(tmpdir(), 'arctri-e2e-'));
-  const env = { ...process.env, ARCTRI_USER_DATA: dir, ARCTRI_E2E: '1', ...extraEnv } as Record<string, string>;
+  const env = { ...process.env, ...isolatedHome(dir), ARCTRI_USER_DATA: dir, ARCTRI_E2E: '1', ...extraEnv } as Record<string, string>;
   const { app, page } = process.env['ARCTRI_E2E_TAURI'] ? await launchTauri(env) : await launchElectron(env);
   const lines: string[] = [];
   consoleLog.set(page, lines);

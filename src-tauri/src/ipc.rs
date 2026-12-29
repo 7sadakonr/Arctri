@@ -128,7 +128,10 @@ fn serve(app: &AppHandle, channel: &str, payload: Value) -> Result<Value, String
         "app:attachPaths" => return attach_dropped(app, payload),
         "app:notify" => notify::show(app, &payload),
         "app:setMenu" => menu::set(app, &payload),
-        "app:quitPromptReady" => state.prompt_ready.store(true, Ordering::SeqCst),
+        // `false`: the page stopped listening (the dialog is gone), so quitting asks with the native one again
+        "app:quitPromptReady" => state
+            .prompt_ready
+            .store(payload != json!(false), Ordering::SeqCst),
         "app:quitAll" => quit::all(app),
         "app:quitConfirmed" => quit::confirmed(app),
         "app:diagnostics" => {
