@@ -4,9 +4,16 @@ use crate::agents::launch::{shell_status_env, ShellStatusInput};
 use crate::agents::manager::{AgentManager, LaunchContext, Settings};
 use crate::agents::parse::{Source, State as AgentState};
 use crate::agents::status::{Status, StatusDeps, StatusService};
+use crate::agents::team::{SubagentEvent, TaskEvent, TeamMember, TeamTask};
+use crate::agents::teams::{read_teams, Tab, TeamDeps, TeamWatcher};
+use crate::agents::transcript::read_transcript_file;
 use crate::attachments::Attachments;
+use crate::completion::{self, CompletionDeps, CompletionEngine};
+use crate::core_agents::home_of;
+use crate::core_daemon::Background;
+use crate::core_spaces::{SpaceLink, ToolLink};
 use crate::desktop::{Desktop, SystemDesktop};
-use crate::env_query::EnvQuery;
+use crate::env_query::{DirEntry, EnvQuery};
 use crate::file_watcher::FileWatcher;
 use crate::git::sync::{Activity, GitSyncService, SyncDeps};
 use crate::log::Logger;
@@ -21,6 +28,8 @@ use crate::session::{
 };
 use crate::shell::launch::Env;
 use crate::shell::registry::ProfileRegistry;
+use crate::spaces::server::McpServer;
+use crate::spaces::service::SpaceService;
 use crate::store::Store;
 use crate::types::*;
 use crate::wsl::{Wsl, WslManager};
@@ -28,10 +37,10 @@ use crate::{CoreError, EventSink, Paths};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The parts of the machine a test replaces.
 pub struct Machine {
@@ -40,6 +49,19 @@ pub struct Machine {
     pub wsl: Arc<dyn Wsl>,
     /// The environment new shells inherit.
     pub env: crate::shell::launch::Env,
+    /// The program and arguments that start the background process (this executable and `--arctri-daemon`);
+    /// `None` keeps every terminal inside the app.
+    pub daemon: Option<Vec<String>>,
+}
+
+/// This executable started again as the daemon. Not for the installer's or the release check's run: those must
+/// not take the terminals of the app the person is using.
+fn own_daemon_command() -> Option<Vec<String>> {
+    let checking = std::env::args().any(|a| a == "--install-agent-skills")
+        || std::env::var_os("ARCTRI_SMOKE_OUT").is_some();
+    let exe = std::env::current_exe().ok()?;
+    let flag = "--arctri-daemon".to_string();
+    (!checking).then(|| vec![exe.to_string_lossy().into_owned(), flag])
 }
 
 impl Default for Machine {
@@ -49,6 +71,7 @@ impl Default for Machine {
             backend: Arc::new(NativeBackend),
             wsl: Arc::new(WslManager::default()),
             env: crate::shell::launch::process_env(),
+            daemon: own_daemon_command(),
         }
     }
 }
@@ -59,6 +82,9 @@ pub struct Core {
     pub logger: Arc<Logger>,
     pub store: Arc<Store>,
     pub wsl: Arc<dyn Wsl>,
+    /// The environment new shells inherit (the person's home, for the agents' own files).
+    pub(crate) env: crate::shell::launch::Env,
+    pub(crate) skills_checked: AtomicBool,
     pub registry: Arc<ProfileRegistry>,
     pub sessions: Arc<SessionManager>,
     pub prefs: PrefsStore,
@@ -74,9 +100,19 @@ pub struct Core {
     pub agents: AgentManager,
     pub agent_status: Arc<StatusService>,
     pub git_sync: Arc<GitSyncService>,
+    /// The teammates and subagents of the Claude Code sessions in tabs.
+    pub teams: Arc<TeamWatcher>,
     pub file_watcher: FileWatcher,
     pub attachments: Attachments,
     pub screens: Screens,
+    completion: CompletionEngine,
+    pub spaces: Arc<SpaceService>,
+    /// The server agents hand work over through (MCP and the `arctri` command).
+    pub mcp: McpServer,
+    /// The process that holds the terminals, when there is one.
+    background: Background,
+    pub(crate) last_notify: Mutex<HashMap<String, Instant>>,
+    pub(crate) me: Weak<Core>,
     pub(crate) desktop: Arc<dyn Desktop>,
     /// The folder each tab was last connected to git from.
     attached: Mutex<BTreeMap<String, String>>,
@@ -175,12 +211,126 @@ impl StatusDeps for StatusLink {
         if let Some(core) = self.0.upgrade() {
             core.emit("agentStatus:changed", json!({ "id": id, "status": status }));
             core.git_sync.agent_changed(id);
+            core.spaces.on_status(id);
         }
+    }
+    fn subagent(&self, id: &str, event: &SubagentEvent) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.note_subagent(id, event);
+        }
+    }
+    fn task(&self, id: &str, task: &TaskEvent) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.note_task(id, task);
+        }
+    }
+    fn running(&self, id: &str, ids: &[String]) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.note_running(id, ids);
+        }
+    }
+    fn interrupted(&self, id: &str) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.interrupt(id);
+        }
+    }
+}
+
+struct Teams {
+    core: Weak<Core>,
+    /// `~/.claude/teams`
+    root: Option<std::path::PathBuf>,
+}
+
+impl TeamDeps for Teams {
+    fn tabs(&self) -> Vec<Tab> {
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        core.agent_status
+            .list()
+            .into_iter()
+            .filter_map(|s| {
+                let e = s.event;
+                if e.agent_id != AgentId::ClaudeCode || e.state == AgentState::Exited {
+                    return None;
+                }
+                let transcript = core
+                    .agent_status
+                    .transcript_path_of(&e.session_id)
+                    .and_then(|p| StatusLink(self.core.clone()).transcript_file(&e.session_id, &p));
+                Some(Tab {
+                    agent_session_id: e.agent_session_id?,
+                    id: e.session_id,
+                    transcript,
+                })
+            })
+            .collect()
+    }
+    fn changed(&self, id: &str, members: &[TeamMember]) {
+        if let Some(core) = self.core.upgrade() {
+            core.agent_status.set_team(id, members);
+            core.emit("agent:team", json!({ "sessionId": id, "members": members }));
+        }
+    }
+    fn tasks(&self, id: &str, tasks: &[TeamTask]) {
+        if let Some(core) = self.core.upgrade() {
+            core.emit("agent:tasks", json!({ "sessionId": id, "tasks": tasks }));
+        }
+    }
+    fn read(&self) -> std::collections::HashMap<String, Vec<TeamMember>> {
+        self.root.as_deref().map(read_teams).unwrap_or_default()
     }
 }
 
 struct Hooks {
     core: Weak<Core>,
+}
+
+/// Where suggestions come from.
+struct CompletionLink(Weak<Core>);
+
+impl CompletionDeps for CompletionLink {
+    fn history(
+        &self,
+        key: &str,
+        prefix: &str,
+        limit: u32,
+        cwd: &str,
+    ) -> Vec<history::HistoryEntry> {
+        let Some(core) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        let found = history::search(&core.db(), key, prefix, limit, Some(cwd));
+        found.unwrap_or_default()
+    }
+    fn list_dir(&self, env: &EnvRef, dir: &str) -> Vec<DirEntry> {
+        self.0
+            .upgrade()
+            .and_then(|c| c.env_query.list_dir(env, dir))
+            .unwrap_or_default()
+    }
+    fn read_small_text(&self, env: &EnvRef, file: &str, max: u64) -> Option<String> {
+        self.0.upgrade()?.env_query.read_small_text(env, file, max)
+    }
+    fn git_branches(&self, env: &EnvRef, cwd: &str) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.git_branches(env, cwd))
+            .unwrap_or_default()
+    }
+    fn list_executables(&self, env: &EnvRef) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.list_executables(env))
+            .unwrap_or_default()
+    }
+    fn home_dir(&self, env: &EnvRef) -> String {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.home_dir(env))
+            .unwrap_or_default()
+    }
 }
 
 impl SessionHooks for Hooks {
@@ -197,6 +347,7 @@ impl SessionHooks for Hooks {
     }
     fn on_info(&self, info: &SessionInfo) {
         if let Some(core) = self.core.upgrade() {
+            core.background.remember(info);
             core.follow_status(info);
             core.follow_repo(info);
             core.emit("session:changed", info);
@@ -214,12 +365,13 @@ impl SessionHooks for Hooks {
             .get(&spec.profile_id)
             .ok_or_else(|| format!("Unknown profile: {}", spec.profile_id))?;
         let events_dir = core.agent_status.watch(id, nonce);
+        let mcp = (core.mcp.port != 0).then(|| (core.mcp.url(), core.mcp.issue(id)));
         let context = LaunchContext {
             id,
             nonce,
             events_dir: &events_dir,
             settings_path: &core.agent_status.settings_path(id),
-            mcp: None,
+            mcp,
         };
         match core
             .agents
@@ -240,17 +392,22 @@ impl SessionHooks for Hooks {
         let events_dir = core.agent_status.watch(c.id, c.nonce);
         let resources = &core.paths.resources;
         let plugin = resources.join("plugin-marketplace").join("plugin");
+        let settings = core.agent_status.settings_path(c.id);
+        let mcp_file = settings.with_file_name(format!("mcp-{}.json", c.id));
+        let mcp = (core.mcp.port != 0).then(|| (core.mcp.url(), core.mcp.issue(c.id)));
         let input = ShellStatusInput {
             env: c.env,
             shell: c.shell,
             nonce: c.nonce,
             events_dir: &events_dir,
-            settings_path: &core.agent_status.settings_path(c.id),
+            settings_path: &settings,
             agy_settings_path: &core.agent_status.agy_settings_path(c.id),
             keep_main_screen: core.prefs.bool("agentNormalBuffer"),
             script: &resources.join("agent-hooks").join("arctri-hook.sh"),
-            mcp: None,
-            plugin_dir: (core.prefs.bool("claudePluginAuto") && plugin.is_dir())
+            mcp: mcp
+                .as_ref()
+                .map(|(url, token)| (url.as_str(), token.as_str(), mcp_file.as_path())),
+            plugin_dir: (core.skills().load_with_tab() && plugin.is_dir())
                 .then_some(plugin.as_path()),
         };
         let env = shell_status_env(&input, &|d, p| core.wsl.to_posix(d, p));
@@ -266,6 +423,12 @@ impl SessionHooks for Hooks {
             core.agent_status.no_hooks(c.id, reason);
         }
         env
+    }
+    fn space_env(&self, space_id: &str) -> Env {
+        self.core
+            .upgrade()
+            .map(|c| c.spaces.env_for(space_id).into_iter().collect())
+            .unwrap_or_default()
     }
     fn extra_shell_env(&self) -> Env {
         let normal = self
@@ -300,6 +463,10 @@ impl SessionHooks for Hooks {
                 core.report(workspaces::drop_blocks(&core.ui_db(), id));
             }
             core.agent_status.forget(id);
+            core.background.forget(id);
+            core.mcp.revoke(id);
+            core.spaces.session_closed(id);
+            core.last_notify.lock().unwrap().remove(id);
             core.file_watcher.clear(id);
             core.attached.lock().unwrap().remove(id);
             core.git_sync.detach(id);
@@ -376,55 +543,124 @@ impl Core {
         let ui_db = open_db(&logger, paths.user_data.join("ui.db"), &db::UI_MIGRATIONS);
         let mut startup = saved::load(&db).unwrap_or_default();
         startup.retain(|s| s.kind == "shell");
+        let spaces_saved = crate::persistence::spaces::load(&db).unwrap_or_default();
+        let background = Background::connect(&machine, &prefs, &paths.user_data, &logger);
+        let backend = background.backend().unwrap_or(machine.backend);
         let registry = ProfileRegistry::new(machine.wsl.clone(), store.clone());
         // Windows shells are known at once; WSL is probed in the background so it never delays the window.
         registry.start_background_refresh();
         let resources = paths.resources.clone();
         let mut options = Options::new(resources.clone());
         let agent_env = machine.env.clone();
+        let core_env = machine.env.clone();
+        let home = home_of(&machine.env);
         options.inherited = machine.env;
         let events_root = paths.user_data.join("agent-events");
-        Arc::new_cyclic(|weak| Core {
-            sessions: SessionManager::new(
-                Arc::new(Hooks { core: weak.clone() }),
-                machine.backend,
-                options,
-            ),
-            paths,
-            events,
-            logger,
-            store,
-            wsl: machine.wsl.clone(),
-            registry,
-            prefs,
-            db: Mutex::new(db),
-            ui_db: Mutex::new(ui_db),
-            saved: startup,
-            frozen: AtomicBool::new(false),
-            agents: AgentManager::new(machine.wsl.clone(), resources.clone(), agent_env),
-            agent_status: StatusService::new(events_root, Box::new(StatusLink(weak.clone()))),
-            env_query: EnvQuery::new(resources),
-            git_sync: GitSyncService::new(Box::new(Sync(weak.clone())), true),
-            file_watcher: FileWatcher::new({
-                let weak = weak.clone();
-                move |id, dirs| {
-                    if let Some(core) = weak.upgrade() {
-                        core.emit("fs:changed", json!({ "id": id, "dirs": dirs }));
+        let core = Arc::new_cyclic(|weak: &Weak<Core>| {
+            let spaces = SpaceService::new(
+                Box::new(SpaceLink {
+                    core: weak.clone(),
+                    saved: Mutex::new(spaces_saved),
+                }),
+                Default::default(),
+            );
+            let (mcp, mcp_error) = McpServer::start(Arc::new(ToolLink {
+                core: weak.clone(),
+                spaces: spaces.clone(),
+            }));
+            if let Some(error) = mcp_error {
+                logger.error(
+                    "spaces MCP server failed to start",
+                    json!({ "error": error }),
+                );
+            }
+            Core {
+                spaces,
+                mcp,
+                last_notify: Mutex::default(),
+                me: weak.clone(),
+                background,
+                completion: CompletionEngine::new(
+                    Arc::new(CompletionLink(weak.clone())),
+                    Duration::from_millis(1500),
+                ),
+                sessions: SessionManager::new(
+                    Arc::new(Hooks { core: weak.clone() }),
+                    backend,
+                    options,
+                ),
+                paths,
+                events,
+                logger,
+                store,
+                wsl: machine.wsl.clone(),
+                env: core_env,
+                skills_checked: AtomicBool::new(false),
+                registry,
+                prefs,
+                db: Mutex::new(db),
+                ui_db: Mutex::new(ui_db),
+                saved: startup,
+                frozen: AtomicBool::new(false),
+                agents: AgentManager::new(machine.wsl.clone(), resources.clone(), agent_env),
+                agent_status: StatusService::new(events_root, Box::new(StatusLink(weak.clone()))),
+                env_query: EnvQuery::new(resources),
+                git_sync: GitSyncService::new(Box::new(Sync(weak.clone())), true),
+                file_watcher: FileWatcher::new({
+                    let weak = weak.clone();
+                    move |id, dirs| {
+                        if let Some(core) = weak.upgrade() {
+                            core.emit("fs:changed", json!({ "id": id, "dirs": dirs }));
+                        }
                     }
-                }
-            }),
-            attachments: Attachments::default(),
-            screens: Screens::default(),
-            desktop: machine.desktop,
-            attached: Mutex::default(),
-        })
+                }),
+                attachments: Attachments::default(),
+                screens: Screens::default(),
+                teams: TeamWatcher::new(Box::new(Teams {
+                    core: weak.clone(),
+                    root: home.map(|h| h.join(".claude").join("teams")),
+                })),
+                desktop: machine.desktop,
+                attached: Mutex::default(),
+            }
+        });
+        core.background.take_over(&core);
+        core.teams.start();
+        core.restore_spaces();
+        core
+    }
+
+    /// Brings back the agents of the Spaces agents opened, once the shells are known.
+    fn restore_spaces(&self) {
+        if self.spaces.list().is_empty() {
+            return;
+        }
+        let core = self.me.clone();
+        std::thread::spawn(move || {
+            let Some(core) = core.upgrade() else { return };
+            core.registry.when_wsl_ready();
+            core.registry.refresh(false);
+            let live = core.sessions.list().into_iter().map(|i| i.id).collect();
+            core.spaces.restore(&live);
+        });
+    }
+
+    fn completion_channel(&self, payload: Value) -> Result<Value, CoreError> {
+        let req: completion::Request = args(payload)?;
+        check(
+            req.line.len() <= 40_000 && req.cursor <= 10_000,
+            "completion line",
+        )?;
+        let info = self.sessions.get(&req.session_id);
+        answer(self.completion.query(&req, info))
     }
 
     fn agent_settings(&self) -> Settings {
         Settings {
             overrides: self.prefs.map("agentPaths"),
             keep_main_screen: self.prefs.bool("agentNormalBuffer"),
-            load_plugin: self.prefs.bool("claudePluginAuto"),
+            // not a second time while the installed plugin is current
+            load_plugin: self.skills().load_with_tab(),
         }
     }
 
@@ -483,7 +719,7 @@ impl Core {
     }
 
     /// For writes nobody waits on: a failure goes to the log.
-    fn report<T>(&self, result: rusqlite::Result<T>) {
+    pub(crate) fn report<T>(&self, result: rusqlite::Result<T>) {
         if let Err(e) = result {
             self.logger
                 .warn("database write failed", json!({ "error": e.to_string() }));
@@ -512,7 +748,7 @@ impl Core {
                     | "app:diagnostics"
             ) =>
             {
-                Err(CoreError::NotPorted)
+                self.agents_extra_channel(channel, payload)
             }
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
             _ if matches!(
@@ -528,7 +764,9 @@ impl Core {
             Some("git") => self.git_channel(channel, payload),
             Some("agent" | "screen") => self.attachment_channel(channel, payload),
             Some("agents" | "agentStatus") => self.agent_channel(channel, payload),
-            Some("spaces" | "completion" | "agentTranscript") => Err(CoreError::NotPorted),
+            Some("agentTranscript") => self.transcript_channel(channel, payload),
+            Some("spaces") => self.spaces_channel(channel, payload),
+            Some("completion") => self.completion_channel(payload),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -636,9 +874,15 @@ impl Core {
 
     fn app_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         match channel {
-            "shell:busyIds" => answer(self.sessions.busy_ids()),
+            // closing the window ends nothing while the background process holds the terminals; "Quit and stop
+            // everything" asks with `all`
+            "shell:busyIds" => answer(if self.background.holds() && payload["all"] != true {
+                Vec::new()
+            } else {
+                self.sessions.busy_ids()
+            }),
             "shell:shutdown" => {
-                self.shutdown();
+                self.shutdown(payload["endTerminals"] == true);
                 Ok(Value::Null)
             }
             "shell:focus" => {
@@ -647,7 +891,12 @@ impl Core {
                 self.agent_status.set_focused(focused);
                 Ok(Value::Null)
             }
-            "shell:pageLoaded" => Ok(Value::Null),
+            "shell:pageLoaded" => {
+                // a reloaded window starts with no rows
+                self.teams.resend();
+                self.auto_install_skills();
+                Ok(Value::Null)
+            }
             "app:logTail" => answer(self.logger.tail(200)),
             _ => Err(CoreError::Unknown),
         }
@@ -701,6 +950,24 @@ impl Core {
         }
     }
 
+    fn transcript_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct A {
+            session_id: String,
+            agent_id: String,
+            since: Option<f64>,
+        }
+        if channel != "agentTranscript:read" {
+            return Err(CoreError::Unknown);
+        }
+        let a: A = args(payload)?;
+        let file = self
+            .agent_status
+            .subagent_transcript_file(&a.session_id, &a.agent_id);
+        answer(file.and_then(|f| read_transcript_file(&f, a.since)))
+    }
+
     fn data_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         let failed = |e: rusqlite::Error| CoreError::Failed(e.to_string());
         let now = crate::util::now_ms();
@@ -748,7 +1015,12 @@ impl Core {
                 }
                 Ok(Value::Null)
             }
-            "workspace:load" => answer(workspaces::load_all(&self.ui_db()).map_err(failed)?),
+            "workspace:load" => {
+                // layouts of Spaces that no longer exist are forgotten
+                let keep = self.spaces.list().into_iter().map(|s| s.id).collect();
+                workspaces::prune(&self.ui_db(), &keep).map_err(failed)?;
+                answer(workspaces::load_all(&self.ui_db()).map_err(failed)?)
+            }
             "workspace:loadBlocks" => {
                 answer(workspaces::load_blocks(&self.ui_db()).map_err(failed)?)
             }
@@ -788,17 +1060,27 @@ impl Core {
     }
 
     /// The app is quitting: the tabs are saved, the sessions are ended and waited for.
-    pub fn shutdown(&self) {
+    /// Saves the tabs and ends every session, once. With the background process the terminals stay where they
+    /// are, unless `end_terminals`.
+    pub fn shutdown(&self, end_terminals: bool) {
         if self.frozen.swap(true, Ordering::SeqCst) {
             return;
         }
         let list = self.sessions.list();
         let result = saved::save_all(&mut self.db(), &list);
         self.report(result);
-        self.sessions.close_all(Duration::from_secs(5));
+        if self.background.holds() && !end_terminals {
+            // the last changes reach the background process first
+            self.sessions.detach_all();
+            self.background.detach();
+        } else {
+            self.sessions.close_all(Duration::from_secs(5));
+            self.background.shutdown();
+        }
+        self.mcp.stop();
     }
 }
 
 #[cfg(all(test, unix))]
 #[path = "core_tests.rs"]
-mod tests;
+pub(crate) mod tests;

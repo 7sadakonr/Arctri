@@ -19,6 +19,18 @@ impl EventSink for Sink {
     }
 }
 
+impl Sink {
+    /// The payloads sent on a channel.
+    pub fn named(&self, channel: &str) -> Vec<Value> {
+        let events = self.events.lock().unwrap();
+        events
+            .iter()
+            .filter(|e| e.0 == channel)
+            .map(|e| e.1.clone())
+            .collect()
+    }
+}
+
 pub fn resources() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../resources")
@@ -37,6 +49,14 @@ pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
 /// A core whose shells see an empty home folder, so no history or settings of the person running the tests are
 /// read or written.
 pub fn test_core(dir: &std::path::Path, sink: Arc<Sink>) -> Arc<Core> {
+    test_core_with(dir, sink, |_| {})
+}
+
+pub fn test_core_with(
+    dir: &std::path::Path,
+    sink: Arc<Sink>,
+    change: impl FnOnce(&mut Machine),
+) -> Arc<Core> {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let home = home.to_string_lossy().into_owned();
@@ -45,6 +65,11 @@ pub fn test_core(dir: &std::path::Path, sink: Arc<Sink>) -> Arc<Core> {
         machine.env.insert(name.into(), home.clone());
     }
     machine.env.insert("HISTFILE".into(), "/dev/null".into());
+    // settings files of agents are looked for under HOME, never where the person running the tests keeps theirs
+    for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"] {
+        machine.env.remove(name);
+    }
+    change(&mut machine);
     Core::start(
         Paths {
             user_data: dir.to_path_buf(),
@@ -155,8 +180,15 @@ fn preferences_history_tabs_and_layouts_survive_a_restart() {
         (next["fontSize"].clone(), next["theme"].clone()),
         (json!(18), json!("light"))
     );
-    core.invoke("workspace:save", json!({ "snapshots": { "s1": "{}" } }))
-        .unwrap();
+    // a layout is kept for a Space that exists
+    let project = json!({ "cwd": { "env": "local", "path": dir.path() } });
+    let made = core.invoke("spaces:ensureProject", project).unwrap();
+    let space = made["value"]["id"].as_str().unwrap().to_string();
+    core.invoke(
+        "workspace:save",
+        json!({ "snapshots": { space.as_str(): "{}" } }),
+    )
+    .unwrap();
     core.invoke(
         "workspace:saveBlocks",
         json!({ "blocks": { "gone": "[]" } }),
@@ -189,7 +221,7 @@ fn preferences_history_tabs_and_layouts_survive_a_restart() {
     let saved = core.invoke("session:saved", Value::Null).unwrap();
     assert_eq!(saved[0]["id"], id.as_str());
     let layouts = core.invoke("workspace:load", Value::Null).unwrap();
-    assert_eq!(layouts, json!({ "s1": "{}" }));
+    assert_eq!(layouts, json!({ space.as_str(): "{}" }));
     assert_eq!(
         core.invoke("prefs:get", Value::Null).unwrap()["fontSize"],
         18
@@ -280,4 +312,141 @@ fn an_agent_tab_reports_its_status_through_the_hook_script() {
         core.invoke("agentStatus:list", Value::Null).unwrap() == json!([])
     });
     core.invoke("shell:shutdown", Value::Null).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn spaces_channels_and_the_tool_server_work_through_the_core() {
+    use crate::spaces::service::tests::repo;
+    let dir = tempfile::tempdir().unwrap();
+    let sink = Arc::new(Sink::default());
+    let core = test_core(dir.path(), sink.clone());
+    let (_root, project) = repo();
+    let cwd = json!({ "env": "local", "path": project });
+    let ask = |channel: &str, payload| core.invoke(channel, payload).unwrap();
+
+    let made = ask("spaces:ensureProject", json!({ "cwd": cwd }));
+    assert_eq!(made["ok"], true);
+    let id = made["value"]["id"].clone();
+    assert_eq!(ask("spaces:list", json!({}))[0]["name"], "proj");
+    let set = json!({ "spaceId": id, "settings": { "setupCommand": "true", "maxAgentSpaces": 3 } });
+    assert_eq!(ask("spaces:settingsSet", set), json!({ "ok": true }));
+    let got = ask("spaces:settingsGet", json!({ "spaceId": id }));
+    assert_eq!(got["settings"]["maxAgentSpaces"], 3);
+    assert_eq!(
+        ask("spaces:risk", json!({ "id": id })),
+        json!({ "ok": false, "error": "No such Space." })
+    );
+    assert_eq!(ask("spaces:merge", json!({ "id": id }))["reason"], "git");
+    assert_eq!(
+        ask("spaces:rename", json!({ "id": id, "name": "Mine" }))["ok"],
+        true
+    );
+    assert!(!sink.named("spaces:changed").is_empty());
+
+    // a layout stays only while its Space exists
+    let key = id.as_str().unwrap();
+    let snapshots = json!({ "snapshots": { key: "{}", "gone": "{}" } });
+    ask("workspace:save", snapshots);
+    assert_eq!(ask("workspace:load", json!({})), json!({ key: "{}" }));
+
+    assert_ne!(core.mcp.port, 0);
+    let token = core.mcp.issue("tab");
+    let out = std::process::Command::new("sh")
+        .arg(resources().join("bin/arctri"))
+        .args(["notify", "Hello"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", dir.path())
+        .env("ARCTRI_MCP_URL", core.mcp.url())
+        .env("ARCTRI_MCP_TOKEN", token)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(sink.named("agent:notify")[0]["title"], "Hello");
+    core.invoke("shell:shutdown", json!({})).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_settings_files_are_edited_under_the_given_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = test_core(dir.path(), Arc::new(Sink::default()));
+    let ask = |channel: &str, payload| core.invoke(channel, payload).unwrap();
+    let env = json!({ "kind": "local" });
+    let off = json!({ "enabled": false, "outdated": false, "available": true });
+    let status = |action: &str| json!({ "env": env, "action": action });
+    assert_eq!(ask("agents:antigravityHooks", status("status")), off);
+    let on = ask("agents:antigravityHooks", status("enable"));
+    assert_eq!(on["enabled"], true);
+    assert_eq!(on["changed"], true);
+    let file = dir.path().join("home/.gemini/config/hooks.json");
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("arctri-hook.sh"));
+    assert_eq!(
+        ask("agents:antigravityHooks", status("disable"))["enabled"],
+        false
+    );
+
+    let none = json!({ "enabled": false, "available": false });
+    let codex = json!({ "sessionId": "gone", "action": "status" });
+    assert_eq!(ask("agents:codexNotifications", codex), none);
+    let got = ask("app:diagnostics", json!({}));
+    assert_eq!(got["agentStatus"]["droppedEvents"], 0);
+    core.invoke("shell:shutdown", json!({})).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tab_held_by_the_background_process_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = || {
+        let sink = Arc::new(Sink::default());
+        let core = test_core_with(dir.path(), sink.clone(), |machine| {
+            machine.daemon = Some(crate::daemon::tests::daemon_command());
+            machine.env.insert("ARCTRI_E2E_DAEMON".into(), "1".into());
+        });
+        (core, sink)
+    };
+    let (core, _) = held();
+    let info = core
+        .invoke(
+            "session:create",
+            json!({ "profileId": "local:zsh", "kind": "shell", "cols": 80, "rows": 24 }),
+        )
+        .unwrap();
+    let id = info["id"].as_str().unwrap().to_string();
+    let prompt = |core: &Arc<Core>| {
+        core.sessions
+            .get(&id)
+            .is_some_and(|i| i.phase == ShellPhase::Editing)
+    };
+    wait_until("the prompt", || prompt(&core));
+    let submit = |core: &Arc<Core>, command: &str| {
+        core.invoke("session:submit", json!({ "id": id, "command": command }))
+            .unwrap();
+    };
+    submit(&core, "export KEPT=still-here; echo before-$((1+1))");
+    wait_until("the answer", || prompt(&core));
+    let pid = core.sessions.get(&id).unwrap().pid;
+    assert_eq!(
+        core.invoke("shell:busyIds", json!(null)).unwrap(),
+        json!([])
+    );
+    core.invoke("shell:shutdown", json!(null)).unwrap();
+    drop(core);
+
+    let (core, sink) = held();
+    let back = core.sessions.get(&id).expect("the tab is back");
+    assert_eq!((back.pid, back.state), (pid, SessionState::Running));
+    wait_until("its screen", || {
+        sink.data.lock().unwrap().contains("before-2")
+    });
+    submit(&core, "echo $KEPT");
+    wait_until("the same shell", || {
+        sink.data.lock().unwrap().contains("still-here")
+    });
+    core.invoke("shell:shutdown", json!({ "endTerminals": true }))
+        .unwrap();
 }

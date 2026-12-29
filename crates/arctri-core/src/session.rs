@@ -708,6 +708,68 @@ impl SessionManager {
         }
     }
 
+    /// Takes over a terminal that kept running without the app (the background process held it). `attach` follows
+    /// it: what was on its screen comes through the events first, then the output after it.
+    pub fn adopt(
+        self: &Arc<Self>,
+        stored: SessionInfo,
+        attach: impl FnOnce(PtyEvents) -> Option<Box<dyn PtyProcess>>,
+    ) -> Option<SessionInfo> {
+        let id = stored.id.clone();
+        let mut info = stored;
+        if info.state == SessionState::Starting {
+            info.state = SessionState::Running;
+        }
+        let mut sm = ShellStateMachine::default();
+        if matches!(
+            info.integration,
+            IntegrationStatus::Active | IntegrationStatus::Degraded
+        ) {
+            let command = info.running_agent.as_ref().map(|r| r.command.as_str());
+            sm.resume(info.phase, now_ms(), command.unwrap_or_default());
+        }
+        sm.blocks_capable = info.integration == IntegrationStatus::Active;
+        self.lock().sessions.insert(
+            id.clone(),
+            Session {
+                title_base: info.title.clone(),
+                start_cwd: info.cwd.as_ref().map(|c| c.path().to_string()),
+                info,
+                pty: None,
+                tokenizer: OscTokenizer::default(),
+                sm,
+                anomalies: 0,
+                expects_hello: false,
+                exited: Arc::default(),
+                exited_flag: false,
+                closing: false,
+                has_children: false,
+                activity_timer: None,
+                recent: None,
+            },
+        );
+        self.watch_busy();
+        let pty = attach(self.events(&id));
+        let mut inner = self.lock();
+        let Some(pty) = pty else {
+            inner.sessions.shift_remove(&id);
+            return None;
+        };
+        let s = inner.sessions.get_mut(&id)?;
+        if pty.pid() != 0 {
+            s.info.pid = pty.pid();
+        }
+        s.pty = Some(pty.into());
+        inner.emit(&id);
+        inner.sessions.get(&id).map(|s| s.info.clone())
+    }
+
+    /// The app is going away and the terminals stay: nothing is ended, and nobody is told.
+    pub fn detach_all(&self) {
+        self.stop.set();
+        self.flush();
+    }
+
     fn expect_hello(self: &Arc<Self>, id: &str) {
         let weak = Arc::downgrade(self);
         let (id, limit) = (id.to_string(), self.options.hello_timeout);

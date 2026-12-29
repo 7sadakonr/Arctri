@@ -16,6 +16,10 @@ indexmap = "2"
 portable-pty = "0.9"
 regex = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
+tiny_http = "0.12"
+toml = "0.8"
+vt100 = "0.16"
+unicode-normalization = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

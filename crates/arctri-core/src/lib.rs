@@ -13,8 +13,15 @@ use std::sync::Arc;
 
 pub mod agents;
 pub mod attachments;
+pub mod completion;
 pub mod core;
+mod core_agents;
+mod core_daemon;
 mod core_files;
+mod core_spaces;
+#[cfg(unix)]
+pub mod daemon;
+pub use core_agents::install_agent_skills;
 pub mod desktop;
 pub mod detect;
 pub mod env_query;
@@ -30,6 +37,7 @@ pub mod screens;
 pub mod session;
 pub mod shell;
 pub mod shell_state;
+pub mod spaces;
 pub mod store;
 pub mod text;
 pub mod timers;
