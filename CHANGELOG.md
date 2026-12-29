@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta (not released)
+
+- **Rust.** Arctri is rebuilt on Rust and Tauri with the same interface. On a Mac the app is about 24 MB instead of 500 MB.
+- **Terminal.** Tabs in the background are no longer drawn.
+- **Data.** Preferences, history and saved tabs are read from where Arctri 0.7 kept them, and copied to `backup-before-1.0` first.
+- **Fixed:** on Windows, installing Arctri's commands for Codex and Antigravity removed them again at once.
+
 ## 0.7.0-beta
 
 - **Agents.** Each teammate and subagent of a Claude Code agent has its own row with a state dot and what it is doing, under the team's task count. A teammate that asks for approval makes the tab ask and is named in the notification, and the tab is finished when the whole team is. Fixed: a teammate showed twice.
