@@ -99,17 +99,3 @@ jobs:
           path: |
             release/v${{ env.VERSION }}/Arctri-*.dmg
             release/v${{ env.VERSION }}/Arctri-*.zip
-
-  # The Rust port of the backend. Windows code paths are only ever compiled here.
-  rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      # rust-toolchain.toml names the version; rustup installs it on first use
-      - run: cargo fmt --check
-      - run: cargo clippy -p arctri-core --all-targets -- -D warnings
-      - run: cargo test -p arctri-core

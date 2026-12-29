@@ -1,7 +1,7 @@
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['out/**', 'dist/**', 'release/**', 'node_modules/**', 'poc/**'] },
+  { ignores: ['.claude/**', 'out/**', 'dist/**', 'release/**', 'node_modules/**', 'poc/**'] },
   ...tseslint.configs.recommended,
   {
     files: ['src/renderer/**/*.tsx'],

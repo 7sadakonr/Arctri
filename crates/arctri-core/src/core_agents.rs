@@ -117,6 +117,12 @@ impl Core {
         if self.skills_checked.swap(true, Ordering::SeqCst) {
             return;
         }
+        // A development build or a separate profile must not repoint the person's own agents at itself. Tests set
+        // ARCTRI_E2E and give the agents a home of their own.
+        let set = |name: &str| self.env.get(name).is_some_and(|v| !v.is_empty());
+        if (cfg!(debug_assertions) || set("ARCTRI_USER_DATA")) && !set("ARCTRI_E2E") {
+            return;
+        }
         let core = self.me.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(5));
