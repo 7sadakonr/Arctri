@@ -27,7 +27,8 @@ tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tiny_http = { version = "0.12", optional = true }
-ureq = { version = "3", features = ["json"] }
+# the system's TLS: nothing with C code to build, and the machine's own certificates
+ureq = { version = "3", default-features = false, features = ["json", "native-tls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const RELEASES: &str = "https://github.com/7sadakonr/Arctri/releases";
 const FEED: &str = "https://api.github.com/repos/7sadakonr/Arctri/releases?per_page=30";
@@ -75,8 +76,13 @@ fn fetch(current: &str, beta: bool) -> Result<Option<String>, (&'static str, Str
         };
         (code, e.to_string())
     };
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
     let releases: Value = ureq::get(FEED)
         .config()
+        .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .header("User-Agent", "Arctri")
@@ -239,6 +245,13 @@ pub fn start(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs the network: `cargo test -p arctri-shell -- --ignored` checks the TLS setup against GitHub.
+    #[test]
+    #[ignore = "network"]
+    fn the_release_feed_is_readable() {
+        fetch("0.0.1", true).expect("GitHub answers");
+    }
 
     #[test]
     fn the_newest_release_of_the_channel_is_offered() {

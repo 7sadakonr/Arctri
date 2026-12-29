@@ -15,6 +15,7 @@
     "sync:skills": "node scripts/sync-plugin-skills.mjs",
     "preview": "electron-vite preview",
     "tauri": "tauri",
+    "dist:mac:tauri": "npm run sync:skills && node scripts/build-tauri-mac.mjs",
     "tauri:web": "vite build --config vite.tauri.config.ts",
     "icon": "node scripts/make-icon.mjs",
     "dmg:bg": "swift scripts/make-dmg-bg.swift",

@@ -2,7 +2,7 @@
 // from the unpacked `release/.build/mac-<arch>/Arctri.app` produced by `electron-builder --mac --dir`.
 //
 // Usage:
-//   node scripts/build-mac-installer.mjs [--arch arm64|x64]
+//   node scripts/build-mac-installer.mjs [--arch arm64|x64] [--payload <Arctri.app>] [--suffix <added to the dmg name>]
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -37,12 +37,12 @@ if (!['arm64', 'x64'].includes(arch)) {
   process.exit(2);
 }
 
+const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const payload = option('--payload');
 const unpackedCandidates = arch === 'arm64'
   ? ['mac-arm64/Arctri.app', 'mac/Arctri.app']
   : ['mac/Arctri.app', 'mac-x64/Arctri.app'];
-const payloadSource = unpackedCandidates
-  .map((rel) => join(buildDir, rel))
-  .find((p) => existsSync(p));
+const payloadSource = (payload ? [resolve(payload)] : unpackedCandidates.map((rel) => join(buildDir, rel))).find((p) => existsSync(p));
 
 if (!payloadSource) {
   console.error(`Unpacked Arctri.app not found. Checked:\n  ${unpackedCandidates.join('\n  ')}`);
@@ -90,7 +90,7 @@ function buildIcns(pngPath, outIcns) {
 }
 
 const outApp = join(buildDir, 'Install Arctri.app');
-const outDmg = join(versionDir, `Arctri-${version}-${arch}.dmg`);
+const outDmg = join(versionDir, `Arctri-${version}${option('--suffix') ?? ''}-${arch}.dmg`);
 mkdirSync(versionDir, { recursive: true });
 
 rmSync(outApp, { recursive: true, force: true });
@@ -183,7 +183,7 @@ const meta = {
 };
 writeFileSync(join(uiDir, 'installer-meta.json'), JSON.stringify(meta, null, 2) + '\n', 'utf8');
 
-// 5. Embed Arctri.app payload via ditto (preserves Electron symlinks & signatures)
+// 5. Embed Arctri.app payload via ditto (preserves symlinks & signatures)
 console.log(`Embedding payload (${installSizeMB} MB)...`);
 run('/usr/bin/ditto', [payloadSource, join(payloadDir, 'Arctri.app')]);
 
