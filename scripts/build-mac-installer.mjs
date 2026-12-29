@@ -1,5 +1,5 @@
 // Builds a native double-click macOS installer (`Install Arctri.app`) and the `.dmg` it is shared in
-// from the unpacked `release/mac-<arch>/Arctri.app` produced by `electron-builder --mac --dir`.
+// from the unpacked `release/.build/mac-<arch>/Arctri.app` produced by `electron-builder --mac --dir`.
 //
 // Usage:
 //   node scripts/build-mac-installer.mjs [--arch arm64|x64]
@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dmgbuild } from './dmgbuild-bundle.mjs';
+import { buildDir, versionDir } from './release-paths.mjs';
 
 if (process.platform !== 'darwin') {
   console.error('build-mac-installer.mjs only runs on macOS');
@@ -37,10 +38,10 @@ if (!['arm64', 'x64'].includes(arch)) {
 }
 
 const unpackedCandidates = arch === 'arm64'
-  ? ['release/mac-arm64/Arctri.app', 'release/mac/Arctri.app']
-  : ['release/mac/Arctri.app', 'release/mac-x64/Arctri.app'];
+  ? ['mac-arm64/Arctri.app', 'mac/Arctri.app']
+  : ['mac/Arctri.app', 'mac-x64/Arctri.app'];
 const payloadSource = unpackedCandidates
-  .map((rel) => join(ROOT, rel))
+  .map((rel) => join(buildDir, rel))
   .find((p) => existsSync(p));
 
 if (!payloadSource) {
@@ -88,8 +89,9 @@ function buildIcns(pngPath, outIcns) {
   }
 }
 
-const outApp = join(ROOT, 'release', 'Install Arctri.app');
-const outDmg = join(ROOT, 'release', `Arctri-${version}-${arch}.dmg`);
+const outApp = join(buildDir, 'Install Arctri.app');
+const outDmg = join(versionDir, `Arctri-${version}-${arch}.dmg`);
+mkdirSync(versionDir, { recursive: true });
 
 rmSync(outApp, { recursive: true, force: true });
 rmSync(outDmg, { force: true });

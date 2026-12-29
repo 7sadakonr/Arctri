@@ -136,7 +136,7 @@ To build a distributable **Windows x64 installer**:
 npm run dist
 ~~~
 
-The installer is written to `release/Arctri-Setup-<version>-x64.exe`. A packaged/unpacked build can also be generated using `npm run dist:dir`. The repository's GitHub Actions CI builds and uploads an installer artifact.
+The installer is written to `release/v<version>/Arctri-Setup-<version>-x64.exe`. A packaged/unpacked build can also be generated using `npm run dist:dir`. The repository's GitHub Actions CI builds and uploads an installer artifact.
 
 > [!NOTE]
 > MVP 1 installers are **not code-signed**. Windows SmartScreen may display a warning on first launch. Download or build only from a source you trust.

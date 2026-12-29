@@ -16,6 +16,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Name of this version's release folder
+        shell: bash
+        run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
       - run: npm ci
       # npm 12 blocks install scripts; Electron's binary download is run explicitly.
       - run: node node_modules/electron/install.js
@@ -40,7 +43,7 @@ jobs:
           if-no-files-found: ignore
       - run: npm run dist
       - name: Silent install and smoke test of the installer
-        run: node scripts/smoke-installed.mjs --install (Get-ChildItem release/Arctri-Setup-*.exe).FullName
+        run: node scripts/smoke-installed.mjs --install (Get-ChildItem release/v${{ env.VERSION }}/Arctri-Setup-*.exe).FullName
         shell: pwsh
       # Update path on an installed build: N is offered N+1 from a loopback feed, downloads it and restarts into it; a feed
       # with nothing in it and a feed with a damaged installer must leave N running with its data.
@@ -53,7 +56,7 @@ jobs:
       - name: Update test on the installed build
         shell: pwsh
         run: |
-          $old = (Get-ChildItem release/Arctri-Setup-*.exe).FullName
+          $old = (Get-ChildItem release/v${{ env.VERSION }}/Arctri-Setup-*.exe).FullName
           foreach ($s in 'ok', 'missing', 'checksum') {
             node scripts/smoke-update.mjs --old $old --feed release-next --expect $env:NEXT_VERSION --scenario $s
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -61,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: installer
-          path: release/Arctri-Setup-*.exe
+          path: release/v${{ env.VERSION }}/Arctri-Setup-*.exe
 
   macos:
     runs-on: macos-15
@@ -71,6 +74,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Name of this version's release folder
+        shell: bash
+        run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
       - run: npm ci
       # npm 12 blocks install scripts; Electron's binary download is run explicitly.
       - run: node node_modules/electron/install.js
@@ -82,7 +88,7 @@ jobs:
       - run: npm run dist:mac
       - name: Smoke test of the app (opens a real zsh and waits for its prompt)
         run: node scripts/smoke-installed.mjs
-      # The double-click installer, one dmg per architecture. One at a time: both are assembled in release/Install Arctri.app.
+      # The double-click installer, one dmg per architecture. One at a time: both are assembled in release/.build/Install Arctri.app.
       - name: Build the macOS installer
         run: |
           node scripts/build-mac-installer.mjs --arch arm64
@@ -91,5 +97,5 @@ jobs:
         with:
           name: macos
           path: |
-            release/Arctri-*.dmg
-            release/Arctri-*.zip
+            release/v${{ env.VERSION }}/Arctri-*.dmg
+            release/v${{ env.VERSION }}/Arctri-*.zip
