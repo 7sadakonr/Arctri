@@ -133,3 +133,125 @@ fn a_tab_without_hooks_or_agent_is_left_alone() {
         Some("Opus 5")
     );
 }
+
+mod team {
+    use super::*;
+    use crate::agents::team::{MemberState, TeamMember};
+
+    #[derive(Default, Clone)]
+    struct Seen(Arc<Mutex<Vec<String>>>);
+
+    impl StatusDeps for Seen {
+        fn accepts_events(&self, _: &str) -> bool {
+            true
+        }
+        fn transcript_file(&self, _: &str, path: &str) -> Option<PathBuf> {
+            Some(path.into())
+        }
+        fn activity(&self, _: &str, _: Option<&str>) {}
+        fn topic(&self, _: &str, _: Option<&str>) {}
+        fn changed(&self, _: &str, status: Option<&Status>) {
+            if let Some(s) = status {
+                let state = serde_json::to_value(s.event.state).unwrap();
+                let member = s
+                    .member
+                    .as_ref()
+                    .map_or(String::new(), |m| format!(":{}", m.name));
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("{}{member}", state.as_str().unwrap()));
+            }
+        }
+    }
+
+    fn member(state: MemberState) -> Vec<TeamMember> {
+        vec![TeamMember {
+            id: Some("g".into()),
+            name: "gamma".into(),
+            state: Some(state),
+            asked_at: (state == MemberState::NeedsApproval).then_some(1),
+            ..Default::default()
+        }]
+    }
+
+    fn hook(svc: &StatusService, event: &str, extra: serde_json::Value) {
+        let mut payload = serde_json::json!({ "hook_event_name": event, "session_id": "L1" });
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let envelope =
+            serde_json::json!({ "nonce": "n", "agent": "claude", "payload": payload }).to_string();
+        svc.apply(
+            crate::agents::parse::parse_envelope(&envelope, "n", "a", crate::util::now_ms())
+                .unwrap(),
+            None,
+        );
+    }
+
+    fn service() -> (Arc<StatusService>, Seen, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = Seen::default();
+        let svc = StatusService::new(dir.path().into(), Box::new(seen.clone()));
+        (svc, seen, dir)
+    }
+
+    #[test]
+    fn the_notification_after_a_members_request_is_not_the_agents_own() {
+        let (svc, seen, _dir) = service();
+        hook(&svc, "UserPromptSubmit", serde_json::json!({}));
+        svc.set_team("a", &member(MemberState::NeedsApproval));
+        hook(
+            &svc,
+            "Notification",
+            serde_json::json!({ "notification_type": "permission_prompt" }),
+        );
+        svc.set_team("a", &member(MemberState::Working));
+        assert_eq!(
+            *seen.0.lock().unwrap(),
+            ["working", "needs-approval:gamma", "working"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_finished_once_when_the_whole_team_is() {
+        let (svc, seen, _dir) = service();
+        hook(&svc, "UserPromptSubmit", serde_json::json!({}));
+        svc.set_team("a", &member(MemberState::Working));
+        hook(&svc, "Stop", serde_json::json!({}));
+        svc.set_team("a", &member(MemberState::Idle));
+        assert_eq!(svc.state_of("a"), Some(State::Working));
+        crate::core::tests::wait_until("the team to settle", || {
+            svc.state_of("a") == Some(State::Finished)
+        });
+        let finished = seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s == "finished")
+            .count();
+        assert_eq!(finished, 1);
+    }
+
+    #[test]
+    fn finds_the_transcript_of_a_member_next_to_the_sessions() {
+        let (svc, _, _dir) = service();
+        assert!(svc.subagent_transcript_file("a", "a1").is_none());
+        hook(
+            &svc,
+            "UserPromptSubmit",
+            serde_json::json!({ "transcript_path": "/h/.claude/projects/p/S1.jsonl" }),
+        );
+        assert_eq!(
+            svc.subagent_transcript_file("a", "a1"),
+            Some("/h/.claude/projects/p/S1/subagents/agent-a1.jsonl".into())
+        );
+        assert!(svc
+            .subagent_transcript_file("a", "../../etc/passwd")
+            .is_none());
+        assert!(svc.subagent_transcript_file("a", "").is_none());
+    }
+}

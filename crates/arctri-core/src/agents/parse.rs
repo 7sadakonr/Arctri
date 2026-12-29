@@ -1,6 +1,7 @@
 //! `status/parse.ts`: what the hook script writes, turned into status events. Only event names, tool names and ids
 //! are read; anything not listed is not guessed at.
 
+use super::team::{Phase, SubagentEvent, TaskEvent};
 use crate::text::clean_agent_topic;
 use crate::types::AgentId;
 use regex::Regex;
@@ -84,7 +85,13 @@ pub struct Event {
     pub transcript_path: Option<String>,
     /// Something that happened inside a subagent or teammate: it never changes the agent's own state.
     #[serde(skip)]
-    pub member: bool,
+    pub subagent: Option<SubagentEvent>,
+    /// A change to the task list of the agent's team.
+    #[serde(skip)]
+    pub task: Option<TaskEvent>,
+    /// The subagents the agent said are still running (its Stop lists them).
+    #[serde(skip)]
+    pub running: Option<Vec<String>>,
 }
 
 impl Event {
@@ -114,7 +121,9 @@ impl Event {
             activity: None,
             topic: None,
             transcript_path: None,
-            member: false,
+            subagent: None,
+            task: None,
+            running: None,
         }
     }
 
@@ -217,15 +226,16 @@ fn claude(p: &Value, session: &str, now: i64) -> Option<Event> {
         &event,
     );
     ev.agent_session_id = limited(p, "session_id", 200);
-    // whatever happens inside a member concerns the team only
-    if text(p, "agent_id").is_some_and(|s| !s.is_empty())
+    ev.task = task_event(p, &event);
+    // these, and whatever happens inside a member, concern the team only: the state is never reduced
+    let in_member = text(p, "agent_id").is_some_and(|s| !s.is_empty())
         || matches!(
             event.as_str(),
             "SubagentStart" | "SubagentStop" | "TeammateIdle"
-        )
-    {
-        ev.member = true;
-        return Some(ev);
+        );
+    if in_member || event == "TaskCreated" {
+        ev.subagent = in_member.then(|| member_event(p, &event)).flatten();
+        return (ev.subagent.is_some() || ev.task.is_some()).then_some(ev);
     }
     let asks = tool.as_deref() == Some("AskUserQuestion");
     ev.state = match event.as_str() {
@@ -260,7 +270,109 @@ fn claude(p: &Value, session: &str, now: i64) -> Option<Event> {
     }
     ev.model = payload_model(p.get("model"));
     ev.transcript_path = text(p, "transcript_path").and_then(clean_transcript_path);
+    if event == "Stop" {
+        ev.running = p["background_tasks"].as_array().map(|all| {
+            all.iter()
+                .filter(|t| t["type"] == "subagent" && t["status"] == "running")
+                .filter_map(|t| limited(t, "id", 100))
+                .collect()
+        });
+    }
     Some(ev)
+}
+
+fn safe_id(id: &str) -> bool {
+    (1..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A name or subject shown as it is reported: one line, no control characters, cut short.
+fn plain(s: &str, max: usize) -> String {
+    let clean: String = s
+        .split(char::is_control)
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    clean.trim().chars().take(max).collect()
+}
+
+/// The change a hook payload makes to the task list of a team, if it makes one.
+fn task_event(p: &Value, event: &str) -> Option<TaskEvent> {
+    let field = |v: &Value, key: &str, max: usize| {
+        text(v, key)
+            .filter(|s| !s.is_empty())
+            .map(|s| plain(s, max))
+    };
+    if event == "TaskCreated" {
+        return Some(TaskEvent {
+            created: true,
+            id: text(p, "task_id").filter(|i| safe_id(i))?.into(),
+            subject: field(p, "task_subject", 120),
+            owner: field(p, "teammate_name", 60),
+            status: None,
+        });
+    }
+    if event != "PostToolUse" || text(p, "tool_name") != Some("TaskUpdate") {
+        return None;
+    }
+    if p["tool_response"]["success"] == false {
+        return None; // refused, by a check for one
+    }
+    let input = &p["tool_input"];
+    let status = text(input, "status").map(String::from);
+    let known = ["pending", "in_progress", "completed", "deleted"];
+    if status
+        .as_ref()
+        .is_some_and(|s| !known.contains(&s.as_str()))
+    {
+        return None;
+    }
+    Some(TaskEvent {
+        created: false,
+        id: text(input, "taskId").filter(|i| safe_id(i))?.into(),
+        subject: field(input, "subject", 120),
+        owner: field(input, "owner", 60),
+        status,
+    })
+}
+
+/// What an event inside a subagent or teammate says about that member.
+fn member_event(p: &Value, event: &str) -> Option<SubagentEvent> {
+    let id = text(p, "agent_id").filter(|i| safe_id(i))?;
+    let kind: String = text(p, "agent_type")
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " _:.-".contains(*c))
+        .take(60)
+        .collect();
+    let raw = text(p, "tool_name").filter(|s| !s.is_empty());
+    let tool = raw.map(|t| plain(t, 60));
+    let question = tool.as_deref() == Some("AskUserQuestion");
+    let (phase, tool, activity) = match event {
+        "SubagentStart" => (Phase::Start, None, None),
+        "SubagentStop" => (Phase::Stop, None, None),
+        "TeammateIdle" => (Phase::Idle, None, None),
+        "PermissionRequest" if question => (Phase::Waiting, tool, None),
+        "PermissionRequest" => (Phase::NeedsApproval, tool, None),
+        "Elicitation" => (Phase::Waiting, tool, None),
+        "PreToolUse" if question => (Phase::Waiting, tool, None),
+        "PreToolUse" => (
+            Phase::Tool,
+            None,
+            raw.and_then(|t| activity_of(t, p.get("tool_input"))),
+        ),
+        "PostToolUse" | "PostToolUseFailure" | "ElicitationResult" => (Phase::Tool, None, None),
+        _ => return None,
+    };
+    Some(SubagentEvent {
+        phase,
+        id: id.into(),
+        kind,
+        activity,
+        tool,
+    })
 }
 
 /// Codex's `notify` program is told about `agent-turn-complete` only.
@@ -384,7 +496,7 @@ pub fn parse_envelope(envelope: &str, nonce: &str, session: &str, now: i64) -> O
         _ => return None,
     };
     let mut ev = parse(payload, session, now)?;
-    if !ev.member {
+    if ev.subagent.is_none() {
         if let Some(model) = text(&e, "model").and_then(clean_model) {
             ev.model = Some(model);
         }
@@ -419,11 +531,7 @@ mod tests {
         .unwrap();
         assert_eq!(ev.state, State::Waiting);
         assert!(claude(json!({ "hook_event_name": "SessionEnd" })).is_none());
-        assert!(
-            claude(json!({ "hook_event_name": "Stop", "agent_id": "a1" }))
-                .unwrap()
-                .member
-        );
+        assert!(claude(json!({ "hook_event_name": "Stop", "agent_id": "a1" })).is_none());
         assert!(parse_envelope(
             r#"{"nonce":"other","agent":"claude","payload":{}}"#,
             "n",
@@ -431,6 +539,61 @@ mod tests {
             1
         )
         .is_none());
+    }
+
+    #[test]
+    fn reads_what_concerns_the_team_only() {
+        let claude = |p| parse("claude", p);
+        let start = claude(json!({ "hook_event_name": "SubagentStart", "session_id": "L1", "agent_id": "a768", "agent_type": "Explore" }))
+            .unwrap()
+            .subagent
+            .unwrap();
+        assert_eq!(
+            (start.phase, start.id.as_str(), start.kind.as_str()),
+            (Phase::Start, "a768", "Explore")
+        );
+        let ask = claude(json!({ "hook_event_name": "PermissionRequest", "agent_id": "agamma-96f9", "agent_type": "gamma", "tool_name": "Bash" }))
+            .unwrap()
+            .subagent
+            .unwrap();
+        assert_eq!(
+            (ask.phase, ask.tool.as_deref()),
+            (Phase::NeedsApproval, Some("Bash"))
+        );
+        let done = claude(
+            json!({ "hook_event_name": "TaskCompleted", "agent_id": "aa-1", "task_id": "1" }),
+        );
+        assert!(done.is_none_or(|e| e.task.is_none()));
+        let created = claude(json!({ "hook_event_name": "TaskCreated", "task_id": "3", "task_subject": "a\nb", "teammate_name": "alpha" }))
+            .unwrap()
+            .task
+            .unwrap();
+        assert_eq!(
+            (
+                created.created,
+                created.subject.as_deref(),
+                created.owner.as_deref()
+            ),
+            (true, Some("a b"), Some("alpha"))
+        );
+        let update = json!({ "hook_event_name": "PostToolUse", "tool_name": "TaskUpdate",
+            "tool_input": { "taskId": "3", "status": "completed" } });
+        assert_eq!(
+            claude(update.clone())
+                .unwrap()
+                .task
+                .unwrap()
+                .status
+                .as_deref(),
+            Some("completed")
+        );
+        let mut refused = update;
+        refused["tool_response"] = json!({ "success": false });
+        assert!(claude(refused).unwrap().task.is_none());
+        let stop = claude(json!({ "hook_event_name": "Stop", "background_tasks": [
+            { "id": "a1", "type": "subagent", "status": "running" }, { "id": "t9", "type": "teammate", "status": "running" }] }))
+        .unwrap();
+        assert_eq!(stop.running, Some(vec!["a1".to_string()]));
     }
 
     #[test]

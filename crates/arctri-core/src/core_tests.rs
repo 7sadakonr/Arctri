@@ -19,6 +19,18 @@ impl EventSink for Sink {
     }
 }
 
+impl Sink {
+    /// The payloads sent on a channel.
+    pub fn named(&self, channel: &str) -> Vec<Value> {
+        let events = self.events.lock().unwrap();
+        events
+            .iter()
+            .filter(|e| e.0 == channel)
+            .map(|e| e.1.clone())
+            .collect()
+    }
+}
+
 pub fn resources() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../resources")
@@ -280,4 +292,51 @@ fn an_agent_tab_reports_its_status_through_the_hook_script() {
         core.invoke("agentStatus:list", Value::Null).unwrap() == json!([])
     });
     core.invoke("shell:shutdown", Value::Null).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn spaces_channels_and_the_tool_server_work_through_the_core() {
+    use crate::spaces::service::tests::repo;
+    let dir = tempfile::tempdir().unwrap();
+    let sink = Arc::new(Sink::default());
+    let core = test_core(dir.path(), sink.clone());
+    let (_root, project) = repo();
+    let cwd = json!({ "env": "local", "path": project });
+    let ask = |channel: &str, payload| core.invoke(channel, payload).unwrap();
+
+    let made = ask("spaces:ensureProject", json!({ "cwd": cwd }));
+    assert_eq!(made["ok"], true);
+    let id = made["value"]["id"].clone();
+    assert_eq!(ask("spaces:list", json!({}))[0]["name"], "proj");
+    let set = json!({ "spaceId": id, "settings": { "setupCommand": "true", "maxAgentSpaces": 3 } });
+    assert_eq!(ask("spaces:settingsSet", set), json!({ "ok": true }));
+    let got = ask("spaces:settingsGet", json!({ "spaceId": id }));
+    assert_eq!(got["settings"]["maxAgentSpaces"], 3);
+    assert_eq!(
+        ask("spaces:risk", json!({ "id": id })),
+        json!({ "ok": false, "error": "No such Space." })
+    );
+    assert_eq!(ask("spaces:merge", json!({ "id": id }))["reason"], "git");
+    assert_eq!(
+        ask("spaces:rename", json!({ "id": id, "name": "Mine" }))["ok"],
+        true
+    );
+    assert!(!sink.named("spaces:changed").is_empty());
+
+    assert_ne!(core.mcp.port, 0);
+    let token = core.mcp.issue("tab");
+    let out = std::process::Command::new("sh")
+        .arg(resources().join("bin/arctri"))
+        .args(["notify", "Hello"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", dir.path())
+        .env("ARCTRI_MCP_URL", core.mcp.url())
+        .env("ARCTRI_MCP_TOKEN", token)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(sink.named("agent:notify")[0]["title"], "Hello");
+    core.invoke("shell:shutdown", json!({})).unwrap();
 }
