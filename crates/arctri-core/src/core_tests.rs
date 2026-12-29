@@ -192,3 +192,50 @@ fn preferences_history_tabs_and_layouts_survive_a_restart() {
         18
     );
 }
+
+#[test]
+fn the_file_and_git_channels_answer_for_a_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("b.txt"), "hi\n").unwrap();
+    std::fs::create_dir(work.path().join("z")).unwrap();
+    let sink = Arc::new(Sink::default());
+    let core = test_core(dir.path(), sink);
+    let info = core
+        .invoke(
+            "session:create",
+            json!({ "profileId": "local:zsh", "kind": "shell", "cols": 80, "rows": 24,
+                    "cwd": { "env": "local", "path": work.path() } }),
+        )
+        .unwrap();
+    let id = info["id"].as_str().unwrap();
+    wait_until("the folder", || {
+        core.sessions.get(id).unwrap().cwd.is_some()
+    });
+    let ask = |channel: &str, mut payload: Value| {
+        payload["sessionId"] = id.into();
+        core.invoke(channel, payload).unwrap()
+    };
+    let list = ask("fs:list", json!({ "rel": "." }));
+    assert_eq!(list["entries"][0], json!({ "name": "z", "isDir": true }));
+    assert_eq!(ask("fs:read", json!({ "rel": "b.txt" }))["text"], "hi\n");
+    assert_eq!(ask("fs:read", json!({ "rel": "../x" }))["error"], "denied");
+    let copied = ask("fs:copy", json!({ "from": ["b.txt"], "toDir": "" }));
+    assert_eq!(copied["results"][0]["to"], "b copy.txt");
+    let moved = ask("fs:move", json!({ "from": ["b.txt"], "toDir": "z" }));
+    assert_eq!(
+        moved,
+        json!({ "ok": true, "results": [{ "from": "b.txt", "to": "z/b.txt" }] })
+    );
+    assert_eq!(ask("git:changes", json!({})), Value::Null);
+    assert_eq!(ask("git:branchPreflight", json!({}))["ok"], false);
+    let refs = ask(
+        "app:attachPaths",
+        json!({ "paths": [work.path().join("z/b.txt")] }),
+    );
+    assert!(
+        refs[0]["ref"].as_str().unwrap().ends_with("z/b.txt"),
+        "{refs}"
+    );
+    core.invoke("shell:shutdown", Value::Null).unwrap();
+}

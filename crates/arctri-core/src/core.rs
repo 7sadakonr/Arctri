@@ -1,9 +1,15 @@
 //! The running core: what `src/main/index.ts` wires together, and the channels of `src/main/ipc/register.ts`.
 
+use crate::attachments::Attachments;
+use crate::desktop::{Desktop, SystemDesktop};
+use crate::env_query::EnvQuery;
+use crate::file_watcher::FileWatcher;
+use crate::git::sync::{Activity, GitSyncService, SyncDeps};
 use crate::log::Logger;
 use crate::persistence::prefs::PrefsStore;
 use crate::persistence::{backup, db, history, sessions as saved, workspaces};
 use crate::pty::{NativeBackend, PtyBackend};
+use crate::screens::Screens;
 use crate::session::{FinishedCommand, Options, SessionHooks, SessionManager, SubmitError};
 use crate::shell::registry::ProfileRegistry;
 use crate::store::Store;
@@ -20,6 +26,7 @@ use std::time::Duration;
 
 /// The parts of the machine a test replaces.
 pub struct Machine {
+    pub desktop: Arc<dyn Desktop>,
     pub backend: Arc<dyn PtyBackend>,
     pub wsl: Arc<dyn Wsl>,
     /// The environment new shells inherit.
@@ -29,6 +36,7 @@ pub struct Machine {
 impl Default for Machine {
     fn default() -> Self {
         Self {
+            desktop: Arc::new(SystemDesktop),
             backend: Arc::new(NativeBackend),
             wsl: Arc::new(WslManager::default()),
             env: crate::shell::launch::process_env(),
@@ -53,6 +61,14 @@ pub struct Core {
     saved: Vec<saved::SavedSession>,
     /// Once the sessions are being ended, what the page still reports is no longer what the person left.
     frozen: AtomicBool,
+    pub env_query: EnvQuery,
+    pub git_sync: Arc<GitSyncService>,
+    pub file_watcher: FileWatcher,
+    pub attachments: Attachments,
+    pub screens: Screens,
+    pub(crate) desktop: Arc<dyn Desktop>,
+    /// The folder each tab was last connected to git from.
+    attached: Mutex<BTreeMap<String, String>>,
 }
 
 fn open_db(logger: &Logger, file: std::path::PathBuf, migrations: &[&str]) -> rusqlite::Connection {
@@ -77,6 +93,44 @@ fn open_db(logger: &Logger, file: std::path::PathBuf, migrations: &[&str]) -> ru
     }
 }
 
+struct Sync(Weak<Core>);
+
+impl SyncDeps for Sync {
+    fn session(&self, id: &str) -> Option<(EnvRef, String)> {
+        let info = self.0.upgrade()?.sessions.get(id)?;
+        Some((info.env, info.cwd?.path().to_string()))
+    }
+    fn agent_activity(&self, id: &str) -> Activity {
+        let Some(info) = self.0.upgrade().and_then(|c| c.sessions.get(id)) else {
+            return Activity::Idle;
+        };
+        let ended = matches!(info.state, SessionState::Exited | SessionState::Failed);
+        if ended || (info.kind != SessionKind::Agent && info.running_agent.is_none()) {
+            Activity::Idle
+        } else {
+            Activity::Unknown
+        }
+    }
+    fn emit(&self, channel: &str, payload: Value) {
+        if let Some(core) = self.0.upgrade() {
+            core.events.emit(channel, payload);
+        }
+    }
+    fn refresh_branch(&self, id: &str) {
+        if let Some(core) = self.0.upgrade() {
+            core.sessions.refresh_branch(id);
+        }
+    }
+    fn auto_fetch(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|c| c.prefs.bool("gitAutoFetch"))
+    }
+    fn signature(&self, env: &EnvRef, cwd: &str) -> Option<String> {
+        self.0.upgrade()?.env_query.git_signature(env, cwd)
+    }
+}
+
 struct Hooks {
     core: Weak<Core>,
 }
@@ -95,8 +149,15 @@ impl SessionHooks for Hooks {
     }
     fn on_info(&self, info: &SessionInfo) {
         if let Some(core) = self.core.upgrade() {
+            core.follow_repo(info);
             core.emit("session:changed", info);
         }
+    }
+    fn wsl_branch(&self, distro: &str, path: &str) -> Option<String> {
+        let env = EnvRef::Wsl {
+            distro: distro.into(),
+        };
+        self.core.upgrade()?.env_query.git_branch(&env, path)
     }
     fn on_closed(&self, id: &str) {
         if let Some(core) = self.core.upgrade() {
@@ -104,6 +165,9 @@ impl SessionHooks for Hooks {
             if !core.frozen.load(Ordering::SeqCst) {
                 core.report(workspaces::drop_blocks(&core.ui_db(), id));
             }
+            core.file_watcher.clear(id);
+            core.attached.lock().unwrap().remove(id);
+            core.git_sync.detach(id);
             core.emit("session:closed", id);
         }
     }
@@ -180,7 +244,8 @@ impl Core {
         let registry = ProfileRegistry::new(machine.wsl.clone(), store.clone());
         // Windows shells are known at once; WSL is probed in the background so it never delays the window.
         registry.start_background_refresh();
-        let mut options = Options::new(paths.resources.clone());
+        let resources = paths.resources.clone();
+        let mut options = Options::new(resources.clone());
         options.inherited = machine.env;
         Arc::new_cyclic(|weak| Core {
             sessions: SessionManager::new(
@@ -199,7 +264,39 @@ impl Core {
             ui_db: Mutex::new(ui_db),
             saved: startup,
             frozen: AtomicBool::new(false),
+            env_query: EnvQuery::new(resources),
+            git_sync: GitSyncService::new(Box::new(Sync(weak.clone())), true),
+            file_watcher: FileWatcher::new({
+                let weak = weak.clone();
+                move |id, dirs| {
+                    if let Some(core) = weak.upgrade() {
+                        core.emit("fs:changed", json!({ "id": id, "dirs": dirs }));
+                    }
+                }
+            }),
+            attachments: Attachments::default(),
+            screens: Screens::default(),
+            desktop: machine.desktop,
+            attached: Mutex::default(),
         })
+    }
+
+    /// Connects a tab to its git repository when its folder is new or changed, away from the caller: git is asked.
+    fn follow_repo(self: &Arc<Self>, info: &SessionInfo) {
+        let Some(cwd) = &info.cwd else { return };
+        let here = format!("{}:{}", cwd.kind_name(), cwd.path());
+        let mut attached = self.attached.lock().unwrap();
+        if attached.get(&info.id) == Some(&here) {
+            return;
+        }
+        attached.insert(info.id.clone(), here);
+        drop(attached);
+        let (core, id) = (Arc::downgrade(self), info.id.clone());
+        std::thread::spawn(move || {
+            if let Some(core) = core.upgrade() {
+                core.git_sync.attach(&id);
+            }
+        });
     }
 
     pub(crate) fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
@@ -233,8 +330,18 @@ impl Core {
     pub fn invoke(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         match channel.split_once(':').map(|c| c.0) {
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
+            _ if matches!(
+                channel,
+                "app:attachPaths" | "app:attachmentImage" | "app:isHandedOut"
+            ) =>
+            {
+                self.attachment_channel(channel, payload)
+            }
             Some("shell" | "app") => self.app_channel(channel, payload),
             Some("prefs" | "history" | "workspace") => self.data_channel(channel, payload),
+            Some("fs") => self.files_channel(channel, payload),
+            Some("git") => self.git_channel(channel, payload),
+            Some("agent" | "screen") => self.attachment_channel(channel, payload),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -340,14 +447,18 @@ impl Core {
         }
     }
 
-    fn app_channel(&self, channel: &str, _payload: Value) -> Result<Value, CoreError> {
+    fn app_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         match channel {
             "shell:busyIds" => answer(self.sessions.busy_ids()),
             "shell:shutdown" => {
                 self.shutdown();
                 Ok(Value::Null)
             }
-            "shell:focus" | "shell:pageLoaded" => Ok(Value::Null),
+            "shell:focus" => {
+                self.git_sync.set_focused(payload["focused"] != false);
+                Ok(Value::Null)
+            }
+            "shell:pageLoaded" => Ok(Value::Null),
             "app:logTail" => answer(self.logger.tail(200)),
             _ => Err(CoreError::Unknown),
         }

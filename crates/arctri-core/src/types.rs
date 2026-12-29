@@ -390,3 +390,13 @@ pub struct Space {
     pub custom_name: bool,
     pub created_at: i64,
 }
+
+impl EnvRef {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            EnvRef::Windows => "windows",
+            EnvRef::Wsl { .. } => "wsl",
+            EnvRef::Local => "local",
+        }
+    }
+}

@@ -11,22 +11,32 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod attachments;
 pub mod core;
+mod core_files;
+pub mod desktop;
 pub mod detect;
+pub mod env_query;
+pub mod file_watcher;
+pub mod files;
+pub mod git;
 pub mod log;
 pub mod osc;
 pub mod persistence;
 pub mod proc;
 pub mod pty;
+pub mod screens;
 pub mod session;
 pub mod shell;
 pub mod shell_state;
 pub mod store;
 pub mod text;
+pub mod timers;
 pub mod tokenize;
 pub mod types;
 pub mod util;
 pub mod wsl;
+pub mod wsl_helper;
 
 pub use crate::core::Core;
 
