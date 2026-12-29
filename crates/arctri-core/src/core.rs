@@ -4,6 +4,9 @@ use crate::agents::launch::{shell_status_env, ShellStatusInput};
 use crate::agents::manager::{AgentManager, LaunchContext, Settings};
 use crate::agents::parse::{Source, State as AgentState};
 use crate::agents::status::{Status, StatusDeps, StatusService};
+use crate::agents::team::{SubagentEvent, TaskEvent, TeamMember, TeamTask};
+use crate::agents::teams::{read_teams, Tab, TeamDeps, TeamWatcher};
+use crate::agents::transcript::read_transcript_file;
 use crate::attachments::Attachments;
 use crate::desktop::{Desktop, SystemDesktop};
 use crate::env_query::EnvQuery;
@@ -74,6 +77,8 @@ pub struct Core {
     pub agents: AgentManager,
     pub agent_status: Arc<StatusService>,
     pub git_sync: Arc<GitSyncService>,
+    /// The teammates and subagents of the Claude Code sessions in tabs.
+    pub teams: Arc<TeamWatcher>,
     pub file_watcher: FileWatcher,
     pub attachments: Attachments,
     pub screens: Screens,
@@ -176,6 +181,73 @@ impl StatusDeps for StatusLink {
             core.emit("agentStatus:changed", json!({ "id": id, "status": status }));
             core.git_sync.agent_changed(id);
         }
+    }
+    fn subagent(&self, id: &str, event: &SubagentEvent) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.note_subagent(id, event);
+        }
+    }
+    fn task(&self, id: &str, task: &TaskEvent) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.note_task(id, task);
+        }
+    }
+    fn running(&self, id: &str, ids: &[String]) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.note_running(id, ids);
+        }
+    }
+    fn interrupted(&self, id: &str) {
+        if let Some(core) = self.0.upgrade() {
+            core.teams.interrupt(id);
+        }
+    }
+}
+
+struct Teams {
+    core: Weak<Core>,
+    /// `~/.claude/teams`
+    root: Option<std::path::PathBuf>,
+}
+
+impl TeamDeps for Teams {
+    fn tabs(&self) -> Vec<Tab> {
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        core.agent_status
+            .list()
+            .into_iter()
+            .filter_map(|s| {
+                let e = s.event;
+                if e.agent_id != AgentId::ClaudeCode || e.state == AgentState::Exited {
+                    return None;
+                }
+                let transcript = core
+                    .agent_status
+                    .transcript_path_of(&e.session_id)
+                    .and_then(|p| StatusLink(self.core.clone()).transcript_file(&e.session_id, &p));
+                Some(Tab {
+                    agent_session_id: e.agent_session_id?,
+                    id: e.session_id,
+                    transcript,
+                })
+            })
+            .collect()
+    }
+    fn changed(&self, id: &str, members: &[TeamMember]) {
+        if let Some(core) = self.core.upgrade() {
+            core.agent_status.set_team(id, members);
+            core.emit("agent:team", json!({ "sessionId": id, "members": members }));
+        }
+    }
+    fn tasks(&self, id: &str, tasks: &[TeamTask]) {
+        if let Some(core) = self.core.upgrade() {
+            core.emit("agent:tasks", json!({ "sessionId": id, "tasks": tasks }));
+        }
+    }
+    fn read(&self) -> std::collections::HashMap<String, Vec<TeamMember>> {
+        self.root.as_deref().map(read_teams).unwrap_or_default()
     }
 }
 
@@ -382,9 +454,14 @@ impl Core {
         let resources = paths.resources.clone();
         let mut options = Options::new(resources.clone());
         let agent_env = machine.env.clone();
+        // the person's home as their shells see it, which tests replace
+        let home = ["HOME", "USERPROFILE"]
+            .iter()
+            .find_map(|n| machine.env.get(*n))
+            .map(std::path::PathBuf::from);
         options.inherited = machine.env;
         let events_root = paths.user_data.join("agent-events");
-        Arc::new_cyclic(|weak| Core {
+        let core = Arc::new_cyclic(|weak| Core {
             sessions: SessionManager::new(
                 Arc::new(Hooks { core: weak.clone() }),
                 machine.backend,
@@ -415,9 +492,15 @@ impl Core {
             }),
             attachments: Attachments::default(),
             screens: Screens::default(),
+            teams: TeamWatcher::new(Box::new(Teams {
+                core: weak.clone(),
+                root: home.map(|h| h.join(".claude").join("teams")),
+            })),
             desktop: machine.desktop,
             attached: Mutex::default(),
-        })
+        });
+        core.teams.start();
+        core
     }
 
     fn agent_settings(&self) -> Settings {
@@ -528,7 +611,8 @@ impl Core {
             Some("git") => self.git_channel(channel, payload),
             Some("agent" | "screen") => self.attachment_channel(channel, payload),
             Some("agents" | "agentStatus") => self.agent_channel(channel, payload),
-            Some("spaces" | "completion" | "agentTranscript") => Err(CoreError::NotPorted),
+            Some("agentTranscript") => self.transcript_channel(channel, payload),
+            Some("spaces" | "completion") => Err(CoreError::NotPorted),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -647,7 +731,11 @@ impl Core {
                 self.agent_status.set_focused(focused);
                 Ok(Value::Null)
             }
-            "shell:pageLoaded" => Ok(Value::Null),
+            "shell:pageLoaded" => {
+                // a reloaded window starts with no rows
+                self.teams.resend();
+                Ok(Value::Null)
+            }
             "app:logTail" => answer(self.logger.tail(200)),
             _ => Err(CoreError::Unknown),
         }
@@ -699,6 +787,24 @@ impl Core {
             }
             _ => Err(CoreError::Unknown),
         }
+    }
+
+    fn transcript_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct A {
+            session_id: String,
+            agent_id: String,
+            since: Option<f64>,
+        }
+        if channel != "agentTranscript:read" {
+            return Err(CoreError::Unknown);
+        }
+        let a: A = args(payload)?;
+        let file = self
+            .agent_status
+            .subagent_transcript_file(&a.session_id, &a.agent_id);
+        answer(file.and_then(|f| read_transcript_file(&f, a.since)))
     }
 
     fn data_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
@@ -801,4 +907,4 @@ impl Core {
 
 #[cfg(all(test, unix))]
 #[path = "core_tests.rs"]
-mod tests;
+pub(crate) mod tests;

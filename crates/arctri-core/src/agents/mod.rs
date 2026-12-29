@@ -4,3 +4,6 @@ pub mod launch;
 pub mod manager;
 pub mod parse;
 pub mod status;
+pub mod team;
+pub mod teams;
+pub mod transcript;

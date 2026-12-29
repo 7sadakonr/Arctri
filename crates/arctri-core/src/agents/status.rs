@@ -2,6 +2,9 @@
 //! owner of agent status. With no trustworthy signal a tab's state is `unknown`: output is never interpreted.
 
 use super::parse::{clean_model, parse_envelope, sent_at_ms, Confidence, Event, Source, State};
+use super::team::{
+    summarize, with_team, Member, SubagentEvent, TaskEvent, TeamMember, TeamSummary,
+};
 use crate::osc::{AgentReport, ReportedState};
 use crate::timers::Timers;
 use crate::types::AgentId;
@@ -20,6 +23,8 @@ const REPORT_HOLD_MS: i64 = 3000;
 const IDLE_POLL: Duration = Duration::from_millis(1000);
 const FAST_POLL: Duration = Duration::from_millis(250);
 const MAX_PER_PASS: usize = 25;
+/// A teammate that goes idle wakes its lead a moment later: the tab is not called finished in between.
+const SETTLE: Duration = Duration::from_millis(3000);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +37,12 @@ pub struct Status {
     pub turn_since: i64,
     /// The tab was not on screen when it got here, and nobody has looked at it since.
     pub unread: bool,
+    /// The member of the team the state comes from (it is the one asking).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<Member>,
+    /// Decided with the team in view: its times are its own, not the last event's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub from_team: bool,
 }
 
 /// Folds one event into the status of a tab. `None` when the event changes nothing.
@@ -95,6 +106,8 @@ pub fn reduce(prev: Option<&Status>, mut ev: Event, watching: bool) -> Option<St
         since,
         turn_since,
         unread,
+        member: None,
+        from_team: false,
     })
 }
 
@@ -137,6 +150,13 @@ pub trait StatusDeps: Send + Sync {
     fn activity(&self, session: &str, activity: Option<&str>);
     fn topic(&self, session: &str, topic: Option<&str>);
     fn changed(&self, session: &str, status: Option<&Status>);
+    /// A subagent or teammate of the agent in a tab did something.
+    fn subagent(&self, _session: &str, _event: &SubagentEvent) {}
+    fn task(&self, _session: &str, _task: &TaskEvent) {}
+    /// The agent ended a turn and said which of its subagents still run.
+    fn running(&self, _session: &str, _ids: &[String]) {}
+    /// The person pressed Esc or Ctrl+C while a member was asking: the request is gone.
+    fn interrupted(&self, _session: &str) {}
 }
 
 struct Spool {
@@ -153,13 +173,56 @@ struct Transcript {
 
 #[derive(Default)]
 struct Inner {
+    /// What each tab shows.
     status: HashMap<String, Status>,
+    /// What the agent of each tab says about itself, before its team is taken into account.
+    own: HashMap<String, Status>,
+    teams: HashMap<String, TeamSummary>,
+    /// The transcript the agent of each tab last named, as the agent sees it.
+    agent_paths: HashMap<String, String>,
     spools: HashMap<String, Spool>,
     transcripts: HashMap<String, Transcript>,
     hook_tabs: HashSet<String>,
     no_hooks: HashMap<String, &'static str>,
     active: Option<String>,
     focused: bool,
+}
+
+impl Inner {
+    fn watching(&self, id: &str) -> bool {
+        self.focused && self.active.as_deref() == Some(id)
+    }
+
+    /// Puts the agent's own status and its team together and tells what the tab shows now, when that changed.
+    fn publish(&mut self, id: &str, effects: &mut Vec<Effect>) {
+        let Some(own) = self.own.get(id) else {
+            return;
+        };
+        let prev = self.status.get(id);
+        let mixed = with_team(own, self.teams.get(id), prev, self.watching(id), now_ms());
+        let same = match (&mixed, prev) {
+            (Some(n), Some(p)) => {
+                n.event.state == p.event.state
+                    && n.since == p.since
+                    && n.unread == p.unread
+                    && n.event.model == p.event.model
+                    && n.event.message == p.event.message
+            }
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let next = mixed.unwrap_or_else(|| own.clone());
+        effects.push(Effect::Changed(id.into(), Some(Box::new(next.clone()))));
+        self.status.insert(id.into(), next);
+    }
+
+    fn drop_team(&mut self, id: &str) {
+        self.teams.remove(id);
+        self.own.remove(id);
+        self.agent_paths.remove(id);
+    }
 }
 
 /// What a change tells the rest of the core, done after the lock is released, in order.
@@ -355,11 +418,31 @@ impl StatusService {
         if ev.source != Source::Pty && !self.deps.accepts_events(&id) {
             return;
         }
-        if ev.member || ev.event() == "TaskCreated" {
+        if let Some(task) = ev.task.take() {
+            self.deps.task(&id, &task);
+        }
+        if let Some(ids) = ev.running.take() {
+            self.deps.running(&id, &ids);
+        }
+        if let Some(subagent) = ev.subagent.take() {
+            self.deps.subagent(&id, &subagent);
+            return;
+        }
+        if ev.event() == "TaskCreated" {
             return;
         }
         self.with(|state, effects| {
-            let cur = state.status.get(&id);
+            let cur = state.own.get(&id);
+            // a member's own request already shows what Claude notifies for, and a lead that sits idle while
+            // its team works has not gone back to `ready`
+            if ev.event() == "Notification"
+                && state.teams.get(&id).is_some_and(|t| {
+                    (ev.state == State::NeedsApproval && t.asking.is_some())
+                        || (ev.state == State::Ready && t.busy)
+                })
+            {
+                return;
+            }
             // the PostToolUse of the very call that reported a state must not undo what the agent just said
             if cur.is_some_and(|c| {
                 matches!(c.event.source, Source::Osc7501 | Source::McpReport)
@@ -391,6 +474,7 @@ impl StatusService {
                 self.timers.cancel(&format!("start:{id}"));
             }
             if let Some(path) = ev.transcript_path.take() {
+                state.agent_paths.insert(id.clone(), path.clone());
                 if let Some(file) = self.deps.transcript_file(&id, &path) {
                     if state.transcripts.get(&id).is_none_or(|t| t.file != file) {
                         let t = Transcript { file, offset: None };
@@ -406,8 +490,8 @@ impl StatusService {
             }
             let activity = ev.activity.take();
             let tool_done = matches!(ev.event(), "PostToolUse" | "PostToolUseFailure");
-            let watching = state.focused && state.active.as_deref() == Some(id.as_str());
-            let Some(next) = reduce(state.status.get(&id), ev, watching) else {
+            let watching = state.watching(&id);
+            let Some(next) = reduce(state.own.get(&id), ev, watching) else {
                 return;
             };
             // a tool's label lasts as long as the call; after it the tab goes back to the session's name
@@ -422,9 +506,62 @@ impl StatusService {
             } else {
                 effects.push(Effect::Activity(id.clone(), None));
             }
-            effects.push(Effect::Changed(id.clone(), Some(Box::new(next.clone()))));
-            state.status.insert(id.clone(), next);
+            state.own.insert(id.clone(), next);
+            state.publish(&id, effects);
         });
+    }
+
+    /// The members of the team of the agent in a tab, as they are now.
+    pub fn set_team(&self, id: &str, members: &[TeamMember]) {
+        let next = summarize(members);
+        let key = format!("settle:{id}");
+        self.timers.cancel(&key);
+        let was_busy = self
+            .state
+            .lock()
+            .unwrap()
+            .teams
+            .get(id)
+            .is_some_and(|t| t.busy);
+        let now = if was_busy && !next.busy && next.asking.is_none() {
+            let (id, quiet) = (id.to_string(), next);
+            self.later(key, SETTLE, move |s| {
+                s.with(|state, effects| {
+                    state.teams.insert(id.clone(), quiet);
+                    state.publish(&id, effects);
+                });
+            });
+            TeamSummary {
+                busy: true,
+                asking: None,
+            }
+        } else {
+            next
+        };
+        self.with(|state, effects| {
+            state.teams.insert(id.into(), now);
+            state.publish(id, effects);
+        });
+    }
+
+    /// The transcript path the agent of a tab last named, as the agent sees it.
+    pub fn transcript_path_of(&self, id: &str) -> Option<String> {
+        self.state.lock().unwrap().agent_paths.get(id).cloned()
+    }
+
+    /// The transcript of a subagent or teammate, next to the transcript of the session (never a path the page gave).
+    pub fn subagent_transcript_file(&self, id: &str, agent_id: &str) -> Option<PathBuf> {
+        let path = self.transcript_path_of(id)?;
+        let safe = (1..=100).contains(&agent_id.len())
+            && agent_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !safe {
+            return None;
+        }
+        let base = path.strip_suffix(".jsonl").unwrap_or(&path);
+        self.deps
+            .transcript_file(id, &format!("{base}/subagents/agent-{agent_id}.jsonl"))
     }
 
     fn follow_transcript(&self, id: &str) {
@@ -467,6 +604,9 @@ impl StatusService {
             // a model named on its own: the state, its age and its unread mark stay as they are
             if let (Some(model), Some(s)) = (model, state.status.get_mut(id)) {
                 if s.event.model.as_ref() != Some(&model) {
+                    if let Some(own) = state.own.get_mut(id) {
+                        own.event.model = Some(model.clone());
+                    }
                     s.event.model = Some(model);
                     effects.push(Effect::Changed(id.into(), Some(Box::new(s.clone()))));
                 }
@@ -495,7 +635,7 @@ impl StatusService {
             .state
             .lock()
             .unwrap()
-            .status
+            .own
             .get(id)
             .and_then(|s| s.event.agent_session_id.clone());
         self.apply(ev, None);
@@ -526,14 +666,24 @@ impl StatusService {
     }
 
     pub fn user_input(&self, id: &str, interrupt: bool) {
+        let member = self
+            .state
+            .lock()
+            .unwrap()
+            .status
+            .get(id)
+            .is_some_and(|s| s.member.is_some());
+        if interrupt && member {
+            self.deps.interrupted(id);
+        }
         self.with(|state, effects| {
             let next = state
-                .status
+                .own
                 .get(id)
                 .and_then(|s| after_user_input(s, now_ms(), interrupt));
             if let Some(next) = next {
-                effects.push(Effect::Changed(id.into(), Some(Box::new(next.clone()))));
-                state.status.insert(id.into(), next);
+                state.own.insert(id.into(), next);
+                state.publish(id, effects);
             }
         });
     }
@@ -541,6 +691,9 @@ impl StatusService {
     fn mark(state: &mut Inner, id: Option<&str>, effects: &mut Vec<Effect>) {
         for (key, s) in &mut state.status {
             if s.unread && id.is_none_or(|id| id == key) {
+                if let Some(own) = state.own.get_mut(key) {
+                    own.unread = false;
+                }
                 s.unread = false;
                 effects.push(Effect::Changed(key.clone(), Some(Box::new(s.clone()))));
             }
@@ -620,6 +773,7 @@ impl StatusService {
     pub fn clear(&self, id: &str) {
         self.timers.cancel(&format!("clear:{id}"));
         self.timers.cancel(&format!("start:{id}"));
+        self.timers.cancel(&format!("settle:{id}"));
         // a file the ended agent wrote but we have not read yet must not land on the next one
         self.drain(id, true);
         self.with(|state, effects| {
@@ -628,6 +782,7 @@ impl StatusService {
                 spool.last_sent = None;
             }
             state.transcripts.remove(id);
+            state.drop_team(id);
             if state.status.remove(id).is_some() {
                 effects.push(Effect::Changed(id.into(), None));
             }
@@ -650,7 +805,7 @@ impl StatusService {
 
     /// The tab is gone.
     pub fn forget(&self, id: &str) {
-        for kind in ["clear", "start", "spool"] {
+        for kind in ["clear", "start", "spool", "settle"] {
             self.timers.cancel(&format!("{kind}:{id}"));
         }
         let listened = self.state.lock().unwrap().spools.contains_key(id);
@@ -659,6 +814,7 @@ impl StatusService {
             state.hook_tabs.remove(id);
             state.no_hooks.remove(id);
             state.transcripts.remove(id);
+            state.drop_team(id);
             if state.status.remove(id).is_some() {
                 effects.push(Effect::Changed(id.into(), None));
             }
