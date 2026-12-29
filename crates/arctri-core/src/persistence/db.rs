@@ -177,6 +177,7 @@ mod tests {
         let copy = Connection::open(dir.path().join("arctri.db.bak-v1")).unwrap();
         let x: String = copy.query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(x, "before");
+        drop(copy); // Windows cannot delete a file that is open
         drop(open(&file, &V[..3]).unwrap());
         drop(open(&file, &V[..4]).unwrap());
         assert_eq!(
