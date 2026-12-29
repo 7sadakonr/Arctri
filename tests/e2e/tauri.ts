@@ -5,7 +5,7 @@
  *
  * Build first: npm run tauri:web && cargo build -p arctri-shell --features e2e
  */
-import { webkit, type ElectronApplication, type Page } from '@playwright/test';
+import { webkit, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -86,6 +86,16 @@ export async function launchTauri(env: Record<string, string>): Promise<{ app: E
     }
   } as unknown as ElectronApplication;
 
+  // WebKit delivers `dragover` only for moves made after the drag has begun, and the drop zones appear when it
+  // begins; a person's pointer moves many times, a single synthetic move does not
+  const locators = Object.getPrototypeOf(page.locator('body')) as { dragTo: Locator['dragTo']; patched?: boolean };
+  if (!locators.patched) {
+    const dragTo = locators.dragTo;
+    locators.dragTo = function (this: Locator, target, options) {
+      return dragTo.call(this, target, { steps: 8, ...options });
+    };
+    locators.patched = true;
+  }
   await page.goto(url);
   // Electron's first window is well under way when a spec gets it; here the page has only just been asked for
   await page.waitForFunction(() => '__arctriTest' in globalThis, undefined, { timeout: 30_000 });

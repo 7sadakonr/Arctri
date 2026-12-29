@@ -49,6 +49,8 @@ test('a quiet terminal keeps its text while another pane switches tabs', async (
   const screen = left.locator('[data-session][data-active="true"] .xterm-host');
   await expect(screen).toBeVisible();
   await page.waitForTimeout(1500);
+  // the frame round the focused pane lies on the edge of the terminal and leaves with the focus: it is not text
+  await page.addStyleTag({ content: '[data-testid="focus-frame"] { display: none !important }' });
   const before = await litPixels(page, screen, 'left-before');
   expect(before).toBeGreaterThan(500);
 
