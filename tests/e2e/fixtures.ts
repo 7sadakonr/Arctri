@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { launchTauri } from './tauri';
 
 const consoleLog = new WeakMap<Page, string[]>();
 
@@ -12,16 +13,17 @@ export interface AppFixture {
   userData: string;
 }
 
-export async function launch(extraEnv: Record<string, string> = {}, userData?: string): Promise<AppFixture> {
-  const dir = userData ?? mkdtempSync(join(tmpdir(), 'arctri-e2e-'));
+async function launchElectron(env: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
   // ARCTRI_E2E_EXE runs the suite against a built app (e.g. release/.build/mac-arm64/Arctri.app/Contents/MacOS/Arctri)
   const exe = process.env['ARCTRI_E2E_EXE'];
-  const app = await electron.launch({
-    ...(exe ? { executablePath: exe, args: [] } : { args: ['.'] }),
-    cwd: process.cwd(),
-    env: { ...process.env, ARCTRI_USER_DATA: dir, ARCTRI_E2E: '1', ...extraEnv } as Record<string, string>
-  });
-  const page = await app.firstWindow();
+  const app = await electron.launch({ ...(exe ? { executablePath: exe, args: [] } : { args: ['.'] }), cwd: process.cwd(), env });
+  return { app, page: await app.firstWindow() };
+}
+
+export async function launch(extraEnv: Record<string, string> = {}, userData?: string): Promise<AppFixture> {
+  const dir = userData ?? mkdtempSync(join(tmpdir(), 'arctri-e2e-'));
+  const env = { ...process.env, ARCTRI_USER_DATA: dir, ARCTRI_E2E: '1', ...extraEnv } as Record<string, string>;
+  const { app, page } = process.env['ARCTRI_E2E_TAURI'] ? await launchTauri(env) : await launchElectron(env);
   const lines: string[] = [];
   consoleLog.set(page, lines);
   page.on('console', (m) => lines.push(`[${m.type()}] ${m.text()}`.slice(0, 2000)));

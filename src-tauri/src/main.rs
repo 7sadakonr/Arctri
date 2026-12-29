@@ -4,6 +4,8 @@
 
 #[cfg(feature = "bench")]
 mod bench;
+#[cfg(all(feature = "e2e", debug_assertions))]
+mod bridge;
 mod clipboard;
 mod ipc;
 mod menu;
@@ -36,6 +38,10 @@ fn main() {
             state::manage(handle)?;
             menu::install(handle)?;
             platform::init(handle);
+            #[cfg(all(feature = "e2e", debug_assertions))]
+            if bridge::start(handle)? {
+                return Ok(());
+            }
             window::create(handle)?;
             update::start(handle);
             Ok(())
