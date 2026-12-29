@@ -24,6 +24,7 @@ import { inputRegion, isBannerMediaToken, numberOf, placeholdersIn, reconcile, t
 import { insertAttachments } from '../agents/insert';
 import { refreshChanges } from '../agents/useChanges';
 import { BlockTracker } from './block-tracker';
+import { pauseSelectionWithRendering } from './pause-selection';
 import { promptColumns } from './prompt-cols';
 import { ThaiInputTracker } from './thai-input';
 import { registerXtversion } from './xtversion';
@@ -245,6 +246,7 @@ export class TerminalHost {
     if (moved) requestAnimationFrame(() => requestAnimationFrame(() => { this.fitNow(); this.repaint(); }));
     if (!this.term.element) {
       this.term.open(this.element);
+      pauseSelectionWithRendering(this.term);
       this.enableWebgl();
       this.redrawWhenFontsReady();
     }
