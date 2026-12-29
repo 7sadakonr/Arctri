@@ -504,6 +504,16 @@ impl Core {
     /// argument the preload passes, `null` when it passes none. May block: call it off the UI thread.
     pub fn invoke(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         match channel.split_once(':').map(|c| c.0) {
+            _ if matches!(
+                channel,
+                "agents:codexNotifications"
+                    | "agents:agentSkills"
+                    | "agents:antigravityHooks"
+                    | "app:diagnostics"
+            ) =>
+            {
+                Err(CoreError::NotPorted)
+            }
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
             _ if matches!(
                 channel,
