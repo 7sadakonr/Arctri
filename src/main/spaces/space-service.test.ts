@@ -17,6 +17,8 @@ function setup(max = 8, auto = false, setupCommand?: string) {
   // merge commits need an identity; CI runners (Windows) cannot guess one
   git(dir, 'config', 'user.name', 't');
   git(dir, 'config', 'user.email', 't@t');
+  // Git on Windows runners turns LF into CRLF on checkout; the merged files are compared byte for byte
+  git(dir, 'config', 'core.autocrlf', 'false');
   commitFile(dir, 'a.txt', '1\n');
   const cwd: EnvPath = { env: 'local', path: dir as never };
   let n = 0;

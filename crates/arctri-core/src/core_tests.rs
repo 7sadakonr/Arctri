@@ -409,7 +409,7 @@ fn a_tab_held_by_the_background_process_survives_a_restart() {
         });
         (core, sink)
     };
-    let (core, _) = held();
+    let (core, first) = held();
     let info = core
         .invoke(
             "session:create",
@@ -428,7 +428,10 @@ fn a_tab_held_by_the_background_process_survives_a_restart() {
             .unwrap();
     };
     submit(&core, "export KEPT=still-here; echo before-$((1+1))");
-    wait_until("the answer", || prompt(&core));
+    // Enter is sent a moment after the text, so the phase alone would let the app quit before the command ran
+    wait_until("the answer", || {
+        first.data.lock().unwrap().contains("before-2") && prompt(&core)
+    });
     let pid = core.sessions.get(&id).unwrap().pid;
     assert_eq!(
         core.invoke("shell:busyIds", json!(null)).unwrap(),
@@ -440,8 +443,10 @@ fn a_tab_held_by_the_background_process_survives_a_restart() {
     let (core, sink) = held();
     let back = core.sessions.get(&id).expect("the tab is back");
     assert_eq!((back.pid, back.state), (pid, SessionState::Running));
+    // With blocks on, the shell integration clears the screen around every command (the window keeps the output as
+    // blocks), so what comes back is the prompt and its input modes. History is covered by daemon/screen.rs.
     wait_until("its screen", || {
-        sink.data.lock().unwrap().contains("before-2")
+        sink.data.lock().unwrap().contains("\u{1b}[?2004h")
     });
     submit(&core, "echo $KEPT");
     wait_until("the same shell", || {

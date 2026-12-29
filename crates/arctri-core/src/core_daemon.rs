@@ -17,6 +17,7 @@ pub(crate) struct Background {
 
 impl Background {
     /// The setting (or `ARCTRI_E2E_DAEMON=1`) asks for it; `ARCTRI_NO_DAEMON=1` and test runs do without.
+    #[cfg(unix)]
     pub fn wanted(machine: &Machine, prefs: &PrefsStore) -> bool {
         let is_one = |name: &str| machine.env.get(name).is_some_and(|v| v == "1");
         let testing = machine.env.get("ARCTRI_E2E").is_some_and(|v| !v.is_empty());
