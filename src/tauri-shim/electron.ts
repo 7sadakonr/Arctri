@@ -47,6 +47,37 @@ function portOf(id: string): SessionPort {
   return port;
 }
 
+/**
+ * Electron answers `session:create` before it says anything else about the new session. Here the core reports it from
+ * other threads while the answer is still on its way, and the answer, which is older, would then overwrite the news.
+ * So changes of sessions the page has not met wait until the answer is in.
+ */
+const met = new Set<string>();
+let creating = 0;
+let early: { id: string }[] = [];
+
+function releaseEarly(): void {
+  const ready = early.filter((info) => creating === 0 || met.has(info.id));
+  early = early.filter((info) => !ready.includes(info));
+  for (const info of ready) {
+    met.add(info.id);
+    dispatch('session:changed', info);
+  }
+}
+
+async function created(payload: unknown): Promise<unknown> {
+  creating++;
+  try {
+    const info = (await call('session:create', payload)) as { id: string };
+    met.add(info.id);
+    return info;
+  } finally {
+    creating--;
+    // after the caller has taken the answer
+    setTimeout(releaseEarly, 0);
+  }
+}
+
 /** A data frame is `[length of the session id][session id][UTF-8 output]`; everything else is an event. */
 function receive(frame: Frame): void {
   if (frame instanceof ArrayBuffer) {
@@ -56,7 +87,18 @@ function receive(frame: Frame): void {
     if (!closed.has(id)) portOf(id).onmessage?.({ data: decoder.decode(bytes.subarray(end)) });
     return;
   }
-  if (frame.c === 'session:closed') closed.add(frame.p as string);
+  if (frame.c === 'session:closed') {
+    closed.add(frame.p as string);
+    early = early.filter((info) => info.id !== frame.p);
+  }
+  if (frame.c === 'session:changed') {
+    const info = frame.p as { id: string };
+    if (creating > 0 && !met.has(info.id)) {
+      early.push(info);
+      return;
+    }
+    met.add(info.id);
+  }
   dispatch(frame.c, frame.p);
 }
 
@@ -74,7 +116,7 @@ function revive(value: unknown): unknown {
 export const ipcRenderer = {
   async invoke(channel: string, payload?: unknown): Promise<never> {
     try {
-      const answer = await call(channel, payload);
+      const answer = await (channel === 'session:create' ? created(payload) : call(channel, payload));
       return (BINARY.has(channel) ? revive(answer) : answer) as never;
     } catch (e) {
       throw new Error(`Error invoking remote method '${channel}': ${String(e)}`);

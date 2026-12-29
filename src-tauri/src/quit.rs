@@ -7,6 +7,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
+/// How often the native quit dialog would have been shown to a test.
+#[cfg(feature = "e2e")]
+pub static NATIVE_ASKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub fn busy_ids(app: &AppHandle) -> Vec<String> {
     // with a background process, closing the app ends nothing, and nothing is listed unless all is to stop
     let state = app.state::<App>();
@@ -48,6 +52,12 @@ pub fn request(app: &AppHandle) {
 }
 
 fn native_confirm(app: &AppHandle, busy: usize) -> bool {
+    // the test bridge has no window: a dialog would land on the developer's screen, so it is counted and cancelled
+    #[cfg(feature = "e2e")]
+    if std::env::var_os("ARCTRI_E2E_BRIDGE").is_some() {
+        NATIVE_ASKS.fetch_add(1, Ordering::SeqCst);
+        return false;
+    }
     let running = if busy == 1 {
         "1 session is still running.".to_string()
     } else {

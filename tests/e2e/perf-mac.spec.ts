@@ -8,6 +8,7 @@ import { activeEditor, expectNewTabSelected, launch, runCommand, waitForEditor, 
 // Measurements for the macOS performance work. Nothing is asserted: the numbers are printed as PERF lines, the same way
 // tests/integration/perf.test.ts does it, so a change can be compared with the run before it.
 test.skip(process.platform !== 'darwin', 'macOS measurements');
+test.skip(!!process.env['ARCTRI_E2E_TAURI'], 'reads Chromium counters; the Tauri app is measured with its bench build');
 
 const WINDOW_MS = Number(process.env['ARCTRI_PERF_MS'] ?? 15_000);
 

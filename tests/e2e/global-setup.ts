@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const alive = (pid: number): boolean => {
@@ -46,6 +46,24 @@ async function stopDaemons(root: string): Promise<void> {
 }
 
 /**
+ * The run gets a home folder of its own, so that nothing typed into a test's shell, and nothing the app installs for
+ * agents, reaches the home of the person running the tests. The specs and the apps they launch both inherit it. Not on
+ * Windows, where home is not taken from HOME.
+ */
+function isolateHome(root: string): void {
+  if (process.platform === 'win32') return;
+  // the browsers were installed under the real home
+  process.env['PLAYWRIGHT_BROWSERS_PATH'] ??= join(homedir(), process.platform === 'darwin' ? 'Library/Caches/ms-playwright' : '.cache/ms-playwright');
+  const home = join(root, 'home');
+  mkdirSync(home);
+  // without a .zshrc, zsh opens its new user questions instead of a prompt
+  writeFileSync(join(home, '.zshrc'), '');
+  writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Test\n\temail = test@example.invalid\n');
+  process.env['HOME'] = process.env['ZDOTDIR'] = home;
+  delete process.env['HISTFILE'];
+}
+
+/**
  * Everything a run writes to the temporary folder goes into one folder of its own, removed afterwards.
  * ARCTRI_E2E_KEEP=1 keeps it. The name is short because the daemon's socket lives below it (a path limit of about 100 characters).
  */
@@ -53,6 +71,7 @@ export default function globalSetup(): () => Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'ad-'));
   // the workers and the apps they launch inherit these
   for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = root;
+  isolateHome(root);
 
   return async () => {
     try {

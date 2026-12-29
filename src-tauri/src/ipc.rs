@@ -62,6 +62,7 @@ pub fn handle(invoke: Invoke) -> bool {
         return true;
     };
     if channel == "shell:connect" {
+        crate::carry::done(&app.state::<App>().core.paths.user_data);
         match payload
             .as_str()
             .and_then(|s| s.parse::<JavaScriptChannelId>().ok())
@@ -167,6 +168,10 @@ fn core(app: &AppHandle, channel: &str, payload: Value) -> Result<Value, String>
     answer.map_err(|e| match e {
         CoreError::Unknown => format!("No handler registered for '{channel}'"),
         CoreError::NotPorted => format!("'{channel}' is not ported yet"),
+        // the code the Electron app puts in front of a request it cannot read
+        CoreError::Failed(message) if message.starts_with("invalid request") => {
+            format!("E_INVALID_ARGS: {message}")
+        }
         CoreError::Failed(message) => message,
     })
 }

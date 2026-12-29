@@ -20,6 +20,8 @@ arboard = "3"
 base64 = "0.22"
 open = "5"
 png = "0.18"
+# only to read the web storage the Electron app left behind (Chromium's LevelDB)
+rusty-leveldb = "4"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -141,6 +141,23 @@ fn serve(app: &AppHandle, queue: &Arc<Queue>, token: &str, mut request: Request)
                 request,
                 &clipboard::serve("readText", "").unwrap_or_default(),
             ),
+            // a message the app sends its page
+            Some("emit") => {
+                let channel = body["channel"].as_str().unwrap_or_default();
+                app.state::<App>()
+                    .core
+                    .events
+                    .emit(channel, body["payload"].clone());
+                reply_json(request, &Value::Null);
+            }
+            // the window's close button, and how many native dialogs that brought up
+            Some("close") => {
+                let before = quit::NATIVE_ASKS.load(Ordering::SeqCst);
+                quit::request(app);
+                std::thread::sleep(Duration::from_secs(1));
+                let asked = quit::NATIVE_ASKS.load(Ordering::SeqCst) - before;
+                reply_json(request, &json!({ "asked": asked }));
+            }
             _ => reply(request, 400, "text/plain", Vec::new()),
         },
         _ => reply(request, 404, "text/plain", Vec::new()),

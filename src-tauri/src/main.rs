@@ -6,6 +6,7 @@
 mod bench;
 #[cfg(all(feature = "e2e", debug_assertions))]
 mod bridge;
+mod carry;
 mod clipboard;
 mod headless;
 mod ipc;
