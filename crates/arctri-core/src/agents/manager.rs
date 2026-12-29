@@ -324,6 +324,21 @@ impl AgentManager {
         self
     }
 
+    /// Where a command is on this machine (macOS and Linux; Windows tabs have no `arctri` command).
+    pub(crate) fn find_command(&self, command: &str, custom: Option<&str>) -> Option<String> {
+        if cfg!(windows) {
+            return None;
+        }
+        self.find_local(command, custom).map(|found| found.0)
+    }
+
+    /// Runs a command of an agent the way the agent is launched (a login shell, so `node` is found).
+    pub(crate) fn run_in_login_shell(&self, path: &str, args: &[&str], seconds: u64) -> i32 {
+        let mut all = vec!["-lic", "exec \"$0\" \"$@\"", path];
+        all.extend(args);
+        run(&self.shell, &all, &self.env, seconds).code
+    }
+
     fn well_known_dirs(&self) -> Vec<PathBuf> {
         let home = self.env.get("HOME").map(PathBuf::from).unwrap_or_default();
         let mut dirs: Vec<PathBuf> = [".local/bin", ".claude/local", ".bun/bin", ".npm-global/bin"]

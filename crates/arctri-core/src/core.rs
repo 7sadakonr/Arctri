@@ -9,6 +9,7 @@ use crate::agents::teams::{read_teams, Tab, TeamDeps, TeamWatcher};
 use crate::agents::transcript::read_transcript_file;
 use crate::attachments::Attachments;
 use crate::completion::{self, CompletionDeps, CompletionEngine};
+use crate::core_agents::home_of;
 use crate::core_spaces::{SpaceLink, ToolLink};
 use crate::desktop::{Desktop, SystemDesktop};
 use crate::env_query::{DirEntry, EnvQuery};
@@ -66,6 +67,9 @@ pub struct Core {
     pub logger: Arc<Logger>,
     pub store: Arc<Store>,
     pub wsl: Arc<dyn Wsl>,
+    /// The environment new shells inherit (the person's home, for the agents' own files).
+    pub(crate) env: crate::shell::launch::Env,
+    pub(crate) skills_checked: AtomicBool,
     pub registry: Arc<ProfileRegistry>,
     pub sessions: Arc<SessionManager>,
     pub prefs: PrefsStore,
@@ -385,7 +389,7 @@ impl SessionHooks for Hooks {
             mcp: mcp
                 .as_ref()
                 .map(|(url, token)| (url.as_str(), token.as_str(), mcp_file.as_path())),
-            plugin_dir: (core.prefs.bool("claudePluginAuto") && plugin.is_dir())
+            plugin_dir: (core.skills().load_with_tab() && plugin.is_dir())
                 .then_some(plugin.as_path()),
         };
         let env = shell_status_env(&input, &|d, p| core.wsl.to_posix(d, p));
@@ -527,11 +531,8 @@ impl Core {
         let resources = paths.resources.clone();
         let mut options = Options::new(resources.clone());
         let agent_env = machine.env.clone();
-        // the person's home as their shells see it, which tests replace
-        let home = ["HOME", "USERPROFILE"]
-            .iter()
-            .find_map(|n| machine.env.get(*n))
-            .map(std::path::PathBuf::from);
+        let core_env = machine.env.clone();
+        let home = home_of(&machine.env);
         options.inherited = machine.env;
         let events_root = paths.user_data.join("agent-events");
         let core = Arc::new_cyclic(|weak: &Weak<Core>| {
@@ -571,6 +572,8 @@ impl Core {
                 logger,
                 store,
                 wsl: machine.wsl.clone(),
+                env: core_env,
+                skills_checked: AtomicBool::new(false),
                 registry,
                 prefs,
                 db: Mutex::new(db),
@@ -633,7 +636,8 @@ impl Core {
         Settings {
             overrides: self.prefs.map("agentPaths"),
             keep_main_screen: self.prefs.bool("agentNormalBuffer"),
-            load_plugin: self.prefs.bool("claudePluginAuto"),
+            // not a second time while the installed plugin is current
+            load_plugin: self.skills().load_with_tab(),
         }
     }
 
@@ -721,7 +725,7 @@ impl Core {
                     | "app:diagnostics"
             ) =>
             {
-                Err(CoreError::NotPorted)
+                self.agents_extra_channel(channel, payload)
             }
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
             _ if matches!(
@@ -861,6 +865,7 @@ impl Core {
             "shell:pageLoaded" => {
                 // a reloaded window starts with no rows
                 self.teams.resend();
+                self.auto_install_skills();
                 Ok(Value::Null)
             }
             "app:logTail" => answer(self.logger.tail(200)),

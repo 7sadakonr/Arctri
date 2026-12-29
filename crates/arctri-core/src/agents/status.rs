@@ -14,6 +14,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
@@ -233,6 +234,8 @@ enum Effect {
 }
 
 pub struct StatusService {
+    /// Event files that were too large or not ours, for diagnostics.
+    dropped: AtomicU64,
     deps: Box<dyn StatusDeps>,
     me: Weak<StatusService>,
     /// `<userData>/agent-events`
@@ -255,6 +258,7 @@ impl StatusService {
             }),
             order: Mutex::new(()),
             timers: Timers::new(),
+            dropped: AtomicU64::new(0),
         })
     }
 
@@ -362,12 +366,21 @@ impl StatusService {
             let text = small.then(|| std::fs::read_to_string(&file).ok()).flatten();
             let _ = std::fs::remove_file(&file);
             let Some(text) = text.filter(|_| !discard) else {
+                if !discard {
+                    self.dropped.fetch_add(1, Ordering::Relaxed);
+                }
                 continue;
             };
             if let Some(ev) = parse_envelope(&text, &nonce, id, now_ms()) {
                 self.apply(ev, sent_at_ms(&text));
+            } else {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     /// A tab that starts an agent. With hooks it is `starting` until the first event, else `unknown` at once.

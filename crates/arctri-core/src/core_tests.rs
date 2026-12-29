@@ -57,6 +57,10 @@ pub fn test_core(dir: &std::path::Path, sink: Arc<Sink>) -> Arc<Core> {
         machine.env.insert(name.into(), home.clone());
     }
     machine.env.insert("HISTFILE".into(), "/dev/null".into());
+    // settings files of agents are looked for under HOME, never where the person running the tests keeps theirs
+    for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"] {
+        machine.env.remove(name);
+    }
     Core::start(
         Paths {
             user_data: dir.to_path_buf(),
@@ -338,5 +342,35 @@ fn spaces_channels_and_the_tool_server_work_through_the_core() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(sink.named("agent:notify")[0]["title"], "Hello");
+    core.invoke("shell:shutdown", json!({})).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_settings_files_are_edited_under_the_given_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = test_core(dir.path(), Arc::new(Sink::default()));
+    let ask = |channel: &str, payload| core.invoke(channel, payload).unwrap();
+    let env = json!({ "kind": "local" });
+    let off = json!({ "enabled": false, "outdated": false, "available": true });
+    let status = |action: &str| json!({ "env": env, "action": action });
+    assert_eq!(ask("agents:antigravityHooks", status("status")), off);
+    let on = ask("agents:antigravityHooks", status("enable"));
+    assert_eq!(on["enabled"], true);
+    assert_eq!(on["changed"], true);
+    let file = dir.path().join("home/.gemini/config/hooks.json");
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("arctri-hook.sh"));
+    assert_eq!(
+        ask("agents:antigravityHooks", status("disable"))["enabled"],
+        false
+    );
+
+    let none = json!({ "enabled": false, "available": false });
+    let codex = json!({ "sessionId": "gone", "action": "status" });
+    assert_eq!(ask("agents:codexNotifications", codex), none);
+    let got = ask("app:diagnostics", json!({}));
+    assert_eq!(got["agentStatus"]["droppedEvents"], 0);
     core.invoke("shell:shutdown", json!({})).unwrap();
 }
