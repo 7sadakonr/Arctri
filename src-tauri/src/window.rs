@@ -49,7 +49,7 @@ pub fn flush_page(app: &AppHandle) {
     }
 }
 
-fn platform_name() -> &'static str {
+pub fn platform_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "darwin"
     } else if cfg!(windows) {

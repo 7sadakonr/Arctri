@@ -43,6 +43,13 @@ fn fake() -> Option<String> {
     std::env::var("ARCTRI_UPDATE_FAKE").ok()
 }
 
+/// Windows, or a test showing the Windows page.
+fn windows() -> bool {
+    cfg!(windows)
+        || (cfg!(feature = "e2e")
+            && std::env::var("ARCTRI_E2E_PLATFORM").is_ok_and(|p| p == "win32"))
+}
+
 /// The newest release of the channel that is newer than `current`.
 fn newest(releases: &Value, current: &str, beta: bool) -> Option<String> {
     let current = Version::parse(current).ok()?;
@@ -113,7 +120,7 @@ impl Updates {
             "currentVersion": self.current,
             "channel": inner.channel,
             "lastCheckedAt": inner.last_checked,
-            "canAutoInstall": fake().is_some() && cfg!(windows),
+            "canAutoInstall": fake().is_some() && windows(),
         })
     }
 

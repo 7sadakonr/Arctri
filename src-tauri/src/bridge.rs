@@ -147,6 +147,12 @@ fn serve(app: &AppHandle, queue: &Arc<Queue>, token: &str, mut request: Request)
     }
 }
 
+/// Most specs press the Windows keys and use the Windows menu bar; `ARCTRI_E2E_PLATFORM=win32` shows them that page.
+/// Only the page is told: the backend stays what it is.
+pub fn page_platform() -> String {
+    std::env::var("ARCTRI_E2E_PLATFORM").unwrap_or_else(|_| crate::window::platform_name().into())
+}
+
 /// The page and its files, from what is built into the app.
 fn page(app: &AppHandle, queue: &Arc<Queue>, path: &str, request: Request) {
     let index = path == "/" || path == "/index.html";
@@ -162,13 +168,7 @@ fn page(app: &AppHandle, queue: &Arc<Queue>, path: &str, request: Request) {
         state.prompt_ready.store(false, Ordering::SeqCst);
         queue.reset();
         state.sink.connect(queue.clone());
-        let platform = if cfg!(target_os = "macos") {
-            "darwin"
-        } else if cfg!(windows) {
-            "win32"
-        } else {
-            "linux"
-        };
+        let platform = page_platform();
         let head = format!(
             "<head><script>window.__ARCTRI_PLATFORM__ = '{platform}';</script><script src=\"/__bridge.js\"></script>"
         );
