@@ -187,6 +187,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     {
         builder = builder.decorations(false).shadow(true);
     }
+    if let Some(script) = crate::carry::script(&app.state::<App>().core.paths.user_data) {
+        builder = builder.initialization_script(script);
+    }
     // a test or development profile must not share web storage with the installed app
     if crate::paths::custom_profile() {
         let data = app.state::<App>().core.paths.user_data.join("webview");
