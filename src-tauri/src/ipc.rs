@@ -132,9 +132,7 @@ fn serve(app: &AppHandle, channel: &str, payload: Value) -> Result<Value, String
         "app:quitAll" => quit::all(app),
         "app:quitConfirmed" => quit::confirmed(app),
         "app:diagnostics" => {
-            let mut answer = core(app, channel, payload)?;
-            notify::add_to_diagnostics(&mut answer);
-            return Ok(answer);
+            return Ok(diagnostics(app, payload));
         }
         "update:getStatus" => return Ok(state.update.status()),
         "update:check" => return Ok(update::check(app)),
@@ -168,6 +166,26 @@ fn core(app: &AppHandle, channel: &str, payload: Value) -> Result<Value, String>
         CoreError::NotPorted => format!("'{channel}' is not ported yet"),
         CoreError::Failed(message) => message,
     })
+}
+
+/// What the shell knows about the run, completed by what the core knows.
+fn diagnostics(app: &AppHandle, payload: Value) -> Value {
+    let flag = |name: &str| cfg!(feature = "e2e") && std::env::var_os(name).is_some();
+    let mut answer = json!({
+        "app": app.package_info().version.to_string(),
+        "shell": format!("tauri {}", tauri::VERSION),
+        "arch": std::env::consts::ARCH,
+        "e2e": flag("ARCTRI_E2E"),
+        "welcome": flag("ARCTRI_E2E_WELCOME"),
+    });
+    if let (Some(map), Ok(Value::Object(more))) = (
+        answer.as_object_mut(),
+        core(app, "app:diagnostics", payload),
+    ) {
+        map.extend(more);
+    }
+    notify::add_to_diagnostics(&mut answer);
+    answer
 }
 
 /// Only web pages: a link in a terminal must not start whatever else the system knows how to open.
