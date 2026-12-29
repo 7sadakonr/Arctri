@@ -5,7 +5,6 @@
 - **Agents.** Each teammate and subagent of a Claude Code agent has its own row with a state dot and what it is doing, under the team's task count. A teammate that asks for approval makes the tab ask and is named in the notification, and the tab is finished when the whole team is. Fixed: a teammate showed twice.
 - **Agents.** Claude is told at the start of a session that it runs in Arctri and how to share work. Settings can hold a check per project (such as `npm test`) that a teammate's task must pass before it is completed.
 - **Left column.** Drag the line between Workspaces and Agents to share the height (double-click puts it back), or click the Agents heading to fold the list. The workspaces always keep some room.
-- **stili (macOS, Linux).** A card of the local stili board that is working or waiting for you is one row of the Agents list, marked with its key; steps and subagents are read on the board or on hover. Start a worker from a workspace's menu or the command palette. Arctri does not merge or delete stili's own worktrees.
 - **Worktrees.** Merge in a worktree's menu now merges and removes it at once, without an agent; the agent is asked only when there is a conflict. Uncommitted changes on the branch being merged into stop the merge.
 - **Worktrees.** A worktree that an agent opened is merged and removed by itself when its agent finishes. This is on by default and can be switched off in Settings.
 - **Agents list.** Agents are grouped by state, then by workspace, with a worktree under the workspace it was made from. A folded folder stays folded when its agent changes state. Agent rows are named after the session.
@@ -27,8 +26,6 @@
 
 ## 0.6.3-beta
 
-- **stili (macOS, Linux).** The left column shows the cards, steps and agents of the local stili board for the projects open as workspaces; a card opens its worker tab or worktree.
-- **stili.** Start a worker from a workspace's menu or the command palette. `stili work` tabs get the agent bar and come back as `stili work` after a restart. stili's own worktrees cannot be merged or deleted from Arctri.
 - **Agents.** Fixed: Claude Code no longer shows as finished while a background subagent is still running.
 - **macOS.** Install Arctri always shows its own version, never an old one, if its details file cannot be read.
 - **macOS.** Running from source: shells no longer fail to open with `posix_spawnp failed` after `npm ci`; `npm run dev`, `preview`, `test:e2e` and `test:integration` make node-pty's helper executable first.
