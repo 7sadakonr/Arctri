@@ -5,7 +5,8 @@
 //! * `ARCTRI_BENCH_SHOT` writes a picture of the webview there after `ARCTRI_BENCH_SHOT_MS`.
 //! * `ARCTRI_BENCH_MENU` after `ARCTRI_BENCH_MENU_MS` prints the menu bar and then does the `;`-separated steps, one a
 //!   second, inside the app and without the screen: `Menu>Item` chooses that entry, `key:q` presses Cmd+Q on the menus,
-//!   `drag:<path>` puts a file on the drag pasteboard.
+//!   `drag:<path>` puts a file on the drag pasteboard, `wait` does nothing, `crash` kills this window's own web content
+//!   process, `after` runs `ARCTRI_BENCH_JS_AFTER` in the page.
 //! * `ARCTRI_READY <ms since process start>` is printed when the first output of a terminal has been drawn.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +39,16 @@ pub fn from_env(window: &WebviewWindow) {
         later(window, number("ARCTRI_BENCH_MENU_MS", 8000), move |w| {
             let steps = std::iter::once("print").chain(steps.split(';'));
             for step in steps.map(str::to_owned) {
-                let _ = w.run_on_main_thread(move || menu_step(&step));
+                match step.as_str() {
+                    "wait" => {}
+                    "crash" => crash(w),
+                    "after" => {
+                        let _ = w.eval(std::env::var("ARCTRI_BENCH_JS_AFTER").unwrap_or_default());
+                    }
+                    _ => {
+                        let _ = w.run_on_main_thread(move || menu_step(&step));
+                    }
+                }
                 std::thread::sleep(Duration::from_secs(1));
             }
         });
@@ -48,6 +58,24 @@ pub fn from_env(window: &WebviewWindow) {
             shot(w, path)
         });
     }
+}
+
+/// What a crash or Force Quit does to the page: the process that draws this window, and no other, is killed.
+#[cfg(target_os = "macos")]
+fn crash(window: &WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        // SAFETY: `inner` is the WKWebView of this window, on the main thread; WebKit answers with the process id
+        let pid: i32 = unsafe {
+            let view = &*webview.inner().cast::<objc2::runtime::AnyObject>();
+            objc2::msg_send![view, _webProcessIdentifier]
+        };
+        if pid > 0 {
+            let done = std::process::Command::new("/bin/kill")
+                .args(["-9", &pid.to_string()])
+                .status();
+            eprintln!("ARCTRI_INFO killed web process {pid}: {done:?}");
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
