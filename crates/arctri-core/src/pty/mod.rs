@@ -179,6 +179,9 @@ impl PtyBackend for NativeBackend {
             cmd.env(k, v);
         }
         cmd.env("TERM", "xterm-256color");
+        // as node-pty does: a shell in a symlinked folder keeps the path it was started with
+        #[cfg(unix)]
+        cmd.env("PWD", &o.cwd);
         let mut reader = pair.master.try_clone_reader().map_err(|e| fail(&e))?;
         let mut writer = pair.master.take_writer().map_err(|e| fail(&e))?;
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| fail(&e))?;
@@ -343,6 +346,30 @@ mod tests {
             }
         }
         assert_eq!(out, "สวัสดี");
+    }
+
+    #[test]
+    fn a_symlinked_folder_keeps_its_own_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("/usr", &link).unwrap();
+        let mut o = sh("pwd");
+        o.cwd = link.to_str().unwrap().into();
+        let (tx, rx) = mpsc::channel();
+        let _pty = NativeBackend
+            .spawn(
+                o,
+                PtyEvents {
+                    on_data: Box::new(move |d| drop(tx.send(d))),
+                    on_exit: Box::new(|_| {}),
+                },
+            )
+            .unwrap();
+        let mut out = String::new();
+        while !out.contains('\n') {
+            out.push_str(&rx.recv_timeout(Duration::from_secs(10)).unwrap());
+        }
+        assert_eq!(out.trim_end(), link.to_str().unwrap());
     }
 
     #[test]
