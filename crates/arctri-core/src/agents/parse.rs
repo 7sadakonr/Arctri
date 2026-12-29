@@ -213,6 +213,26 @@ pub fn activity_of(tool: &str, input: Option<&Value>) -> Option<String> {
     clean_agent_topic(&label.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// What a Stop says still runs in the background; `None` for an unexpected shape, which is ignored rather than a reason
+/// to drop the event.
+fn background_tasks(p: &Value) -> Option<&Vec<Value>> {
+    let all = p["background_tasks"]
+        .as_array()
+        .filter(|a| a.len() <= 200)?;
+    let fields = [("id", 100), ("type", 40), ("status", 40)];
+    let fits = |t: &Value| {
+        t.is_object()
+            && fields
+                .iter()
+                .all(|&(key, max)| t.get(key).is_none() || limited(t, key, max).is_some())
+    };
+    all.iter().all(fits).then_some(all)
+}
+
+fn runs_a_subagent(task: &Value) -> bool {
+    task["type"] == "subagent" && task["status"] == "running"
+}
+
 fn claude(p: &Value, session: &str, now: i64) -> Option<Event> {
     let event = limited(p, "hook_event_name", 80)?;
     let tool = limited(p, "tool_name", 200);
@@ -254,6 +274,10 @@ fn claude(p: &Value, session: &str, now: i64) -> Option<Event> {
             Some("idle_prompt") => State::Ready,
             _ => return None,
         },
+        // with a subagent still running Claude will answer again, and send another Stop when it is done
+        "Stop" if background_tasks(p).is_some_and(|all| all.iter().any(runs_a_subagent)) => {
+            State::Working
+        }
         "Stop" => State::Finished,
         // SessionEnd also comes with /clear and resume: the process end is known from the PTY
         _ => return None,
@@ -271,9 +295,9 @@ fn claude(p: &Value, session: &str, now: i64) -> Option<Event> {
     ev.model = payload_model(p.get("model"));
     ev.transcript_path = text(p, "transcript_path").and_then(clean_transcript_path);
     if event == "Stop" {
-        ev.running = p["background_tasks"].as_array().map(|all| {
+        ev.running = background_tasks(p).map(|all| {
             all.iter()
-                .filter(|t| t["type"] == "subagent" && t["status"] == "running")
+                .filter(|t| runs_a_subagent(t))
                 .filter_map(|t| limited(t, "id", 100))
                 .collect()
         });
@@ -594,6 +618,37 @@ mod tests {
             { "id": "a1", "type": "subagent", "status": "running" }, { "id": "t9", "type": "teammate", "status": "running" }] }))
         .unwrap();
         assert_eq!(stop.running, Some(vec!["a1".to_string()]));
+    }
+
+    #[test]
+    fn a_stop_is_still_working_while_a_subagent_runs_in_the_background() {
+        let stop = |tasks: Value| {
+            parse(
+                "claude",
+                json!({ "hook_event_name": "Stop", "background_tasks": tasks }),
+            )
+            .unwrap()
+            .state
+        };
+        assert_eq!(
+            stop(
+                json!([{ "type": "shell", "status": "running" }, { "type": "subagent", "status": "running", "id": "x" }])
+            ),
+            State::Working
+        );
+        for quiet in [
+            Value::Null,
+            json!([]),
+            json!([{ "type": "shell", "status": "running" }]),
+            json!([{ "type": "subagent", "status": "completed" }]),
+            // an unexpected shape keeps the event
+            json!("none"),
+            json!([null]),
+            json!([{ "type": 1 }]),
+            json!([{ "type": "subagent", "status": "running" }, null]),
+        ] {
+            assert_eq!(stop(quiet.clone()), State::Finished, "{quiet}");
+        }
     }
 
     #[test]

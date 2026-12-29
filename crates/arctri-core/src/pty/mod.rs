@@ -367,6 +367,17 @@ mod tests {
     }
 
     #[test]
+    fn an_ack_of_everything_resumes_and_a_late_one_counts_nothing() {
+        let flow = Flow::default();
+        flow.sent(HIGH + 1);
+        flow.ack(usize::MAX);
+        flow.wait();
+        flow.ack(200);
+        flow.sent(1);
+        assert_eq!(flow.state.lock().unwrap().0, 1);
+    }
+
+    #[test]
     fn pauses_without_acks_and_resumes_with_them() {
         let (pty, rx) = start("head -c 8000000 /dev/zero; sleep 5");
         let mut got = 0;

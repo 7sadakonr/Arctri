@@ -866,7 +866,14 @@ impl Core {
                     .ack(&a.id, usize::try_from(a.length).unwrap_or(usize::MAX));
                 Ok(Value::Null)
             }
-            "session:list" => answer(self.sessions.list()),
+            "session:list" => {
+                let list = self.sessions.list();
+                // the page may have been reloaded
+                for info in &list {
+                    self.sessions.reset_flow(&info.id);
+                }
+                answer(list)
+            }
             "session:saved" => answer(&self.saved),
             _ => Err(CoreError::Unknown),
         }

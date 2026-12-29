@@ -7,6 +7,7 @@ use crate::util::b64_encode;
 struct FakeState {
     events: Option<PtyEvents>,
     written: Vec<String>,
+    acked: Vec<usize>,
     spawned: Option<SpawnOptions>,
     killed: bool,
 }
@@ -45,7 +46,9 @@ impl PtyProcess for FakeProcess {
         self.0.state.lock().unwrap().written.push(data.into());
     }
     fn resize(&self, _: u16, _: u16) {}
-    fn ack(&self, _: usize) {}
+    fn ack(&self, length: usize) {
+        self.0.state.lock().unwrap().acked.push(length);
+    }
     fn kill(&self) {
         self.0.state.lock().unwrap().killed = true;
         if !self.0.stubborn {
@@ -288,6 +291,15 @@ fn forwards_bytes_unchanged_and_reads_sequences_split_across_chunks() {
     }
     assert_eq!(*r.seen.data.lock().unwrap(), stream);
     assert_eq!(r.info(&id).phase, ShellPhase::Editing);
+}
+
+#[test]
+fn a_reloaded_page_acknowledges_everything_at_once() {
+    let r = rig();
+    let (id, _) = r.shell();
+    r.m.reset_flow(&id);
+    r.m.reset_flow("nope");
+    assert_eq!(r.pty.state.lock().unwrap().acked, [usize::MAX]);
 }
 
 #[test]

@@ -44,33 +44,53 @@ pub struct OscTokenizer {
 impl OscTokenizer {
     pub fn push(&mut self, chunk: &str) -> Vec<OscToken> {
         let mut out = Vec::new();
-        for c in chunk.chars() {
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            // ground and osc skip over ordinary text in one step; this sees every byte of output
             match self.state {
                 State::Ground => {
-                    if c == '\x1b' {
-                        self.state = State::Esc;
-                    }
+                    let Some(esc) = rest.find('\x1b') else {
+                        break;
+                    };
+                    self.state = State::Esc;
+                    rest = &rest[esc + 1..];
                 }
-                State::Esc => match c {
-                    ']' => {
-                        self.state = State::Osc;
-                        self.buf.clear();
-                    }
-                    '\x1b' => {}
-                    _ => self.state = State::Ground,
-                },
-                State::Osc => match c {
-                    '\x07' => self.finish(&mut out),
-                    '\x1b' => self.state = State::OscEsc,
-                    _ => {
-                        self.buf.push(c);
-                        if self.buf.len() > MAX_PAYLOAD {
-                            self.reset();
+                State::Osc => {
+                    let end = rest.find(['\x07', '\x1b']).unwrap_or(rest.len());
+                    let room = MAX_PAYLOAD - self.buf.len();
+                    if end > room {
+                        // the char that overflows is consumed; the rest is read as ground
+                        self.reset();
+                        let mut next = room + 1;
+                        while !rest.is_char_boundary(next) {
+                            next += 1;
                         }
+                        rest = &rest[next..];
+                        continue;
                     }
-                },
-                State::OscEsc => {
-                    if c == '\\' {
+                    self.buf.push_str(&rest[..end]);
+                    let Some(&terminator) = rest.as_bytes().get(end) else {
+                        break;
+                    };
+                    if terminator == b'\x07' {
+                        self.finish(&mut out);
+                    } else {
+                        self.state = State::OscEsc;
+                    }
+                    rest = &rest[end + 1..];
+                }
+                State::Esc | State::OscEsc => {
+                    let mut chars = rest.chars();
+                    let c = chars.next().unwrap_or_default();
+                    rest = chars.as_str();
+                    if self.state == State::Esc {
+                        if c == ']' {
+                            self.state = State::Osc;
+                            self.buf.clear();
+                        } else if c != '\x1b' {
+                            self.state = State::Ground;
+                        }
+                    } else if c == '\\' {
                         self.finish(&mut out);
                     } else {
                         // aborted OSC; ESC starts a new sequence
@@ -309,6 +329,76 @@ mod tests {
         assert!(t.push(&big).is_empty());
         assert!(t.push("\x1b]abc;1\x07").is_empty());
         assert_eq!(t.push("\x1b]7\x07")[0].id, 7);
+    }
+
+    fn feed<'a>(chunks: impl IntoIterator<Item = &'a str>) -> Vec<(u32, String)> {
+        let mut t = OscTokenizer::default();
+        chunks
+            .into_iter()
+            .flat_map(|c| t.push(c))
+            .map(|o| (o.id, o.payload))
+            .collect()
+    }
+
+    #[test]
+    fn whole_per_character_and_split_chunks_agree() {
+        const MAX: usize = MAX_PAYLOAD;
+        let osc = |body: &str| format!("\x1b]{body}\x07");
+        let tail = osc("133;B");
+        let fill = |n: usize| format!("1;{}", "x".repeat(n - 2));
+        let b = || vec![(133, "B".to_string())];
+        let cases: Vec<(String, Vec<(u32, String)>)> = vec![
+            ("just some text\r\n".into(), vec![]),
+            ("a\x1b\x1b\x1b]133;B\x07".into(), b()),
+            ("\x1b[31mred\x1b]133;B\x07".into(), b()),
+            (format!("\x1b]133;A\x1b[0m\x07{tail}"), b()),
+            // the "]" that aborts restarts an OSC with an empty buffer
+            ("\x1b]133;A\x1b]133;B\x07".into(), b()),
+            (format!("\x1b]133;A\x1b\x1b]9;no\x07{tail}"), b()),
+            (format!("\x1b]133;A\x1b\x07{tail}"), b()),
+            (
+                format!("\x1b]0;t\x1b\\x\x07{tail}"),
+                vec![(0, "t".into()), (133, "B".into())],
+            ),
+            (
+                format!("{}{}{}", osc(""), osc("x;1"), osc("7")),
+                vec![(7, String::new())],
+            ),
+            ("\x1b]133;A".into(), vec![]),
+            (osc(&fill(MAX)), vec![(1, "x".repeat(MAX - 2))]),
+            (osc(&fill(MAX + 1)) + &tail, b()),
+            // the char that overflows is consumed; what follows it is read as ground
+            (format!("\x1b]{}{tail}", fill(MAX + 1)), b()),
+            (format!("\x1b]{}ก{tail}", fill(MAX)), b()),
+            (format!("\x1b]{}\x1b]133;B\x07", fill(MAX)), b()),
+            (format!("\x1b]{}{tail}", fill(MAX + 500)), b()),
+        ];
+        for (data, expected) in &cases {
+            assert_eq!(feed([data.as_str()]), *expected);
+            let chars: Vec<String> = data.chars().map(String::from).collect();
+            assert_eq!(feed(chars.iter().map(String::as_str)), *expected);
+            // splitting everywhere is too slow for the 64KB cases; probe the edges
+            let splits: Vec<usize> = if data.len() < 200 {
+                (0..data.len()).collect()
+            } else {
+                let len = data.len();
+                vec![
+                    1,
+                    2,
+                    3,
+                    MAX - 1,
+                    MAX,
+                    MAX + 1,
+                    MAX + 2,
+                    MAX + 3,
+                    len - 2,
+                    len - 1,
+                ]
+            };
+            for i in splits.into_iter().filter(|&i| data.is_char_boundary(i)) {
+                assert_eq!(feed([&data[..i], &data[i..]]), *expected, "split at {i}");
+            }
+        }
     }
 
     #[test]

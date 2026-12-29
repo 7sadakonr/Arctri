@@ -954,6 +954,12 @@ impl SessionManager {
         }
     }
 
+    /// The window was reloaded: output sent to the old page will never be acknowledged, so a terminal paused for it
+    /// reads on. An acknowledgement of everything says the same to the background process.
+    pub fn reset_flow(&self, id: &str) {
+        self.ack(id, usize::MAX);
+    }
+
     pub fn resize(&self, id: &str, cols: u16, rows: u16) {
         if let Some(pty) = self.pty_of(id) {
             pty.resize(cols, rows);

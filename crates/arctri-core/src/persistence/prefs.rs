@@ -13,7 +13,7 @@ pub fn defaults() -> Map<String, Value> {
     let Value::Object(map) = json!({
         "language": "auto", "theme": "dark", "fontSize": 14, "cursorStyle": "bar", "uiScale": 1.1,
         "sidebarOpen": true, "sidebarView": "files", "filePanelWidth": 280, "spacesRailOpen": true,
-        "spacesRailWidth": 220, "viewerWidth": 560, "scrollback": 10000, "agentNormalBuffer": false,
+        "spacesRailWidth": 220, "spacesRailAgents": 40, "viewerWidth": 560, "scrollback": 10000, "agentNormalBuffer": false,
         "claudePluginAuto": true, "autoMergeWorktrees": true, "taskGates": {}, "skillsInstalled": "",
         "backgroundDaemon": false, "conptyMode": "bundled", "osc52": false, "historyLimit": 10000,
         "agentPaths": {}, "agentNotifications": true, "agentSoundAttention": true,
@@ -98,6 +98,8 @@ pub fn clean(key: &str, v: &Value, fill: bool) -> Option<Value> {
         "sidebarView" => one_of(&["files", "changes", "branches", "history"]),
         "filePanelWidth" => int(v, 200, 600),
         "spacesRailWidth" => int(v, 160, 400),
+        // the most of the left column, in percent, that the Agents list takes from the workspaces
+        "spacesRailAgents" => int(v, 15, 75),
         "viewerWidth" => int(v, 280, 1600),
         "scrollback" => int(v, 1000, 200_000),
         "historyLimit" => int(v, 100, 200_000),
@@ -303,17 +305,19 @@ mod tests {
             json!({ "fontSize": 3 }),
             json!({ "uiScale": 3 }),
             json!({ "filePanelWidth": 100 }),
+            json!({ "spacesRailAgents": 90 }),
         ] {
             assert!(p.set(&bad).is_err(), "{bad}");
         }
         let next = p
-            .set(&json!({ "theme": "light", "migrations": [], "junk": 1 }))
+            .set(&json!({ "theme": "light", "spacesRailAgents": 15, "migrations": [], "junk": 1 }))
             .unwrap();
         assert_eq!(
             (next["theme"].clone(), next["language"].clone()),
             (json!("light"), json!("th"))
         );
         assert!(next.get("junk").is_none());
+        assert_eq!(next["spacesRailAgents"], json!(15));
         assert_eq!(next["migrations"].as_array().unwrap().len(), 2);
         assert_eq!(
             (next["uiScale"].clone(), next["viewerWidth"].clone()),
