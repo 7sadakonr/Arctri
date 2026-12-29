@@ -3,6 +3,10 @@ import { expect, launch, runCommand, test, waitForEditor } from './fixtures';
 
 test.skip(process.platform === 'win32', 'the commands here are written for zsh and bash, and the renderer is crashed with a signal');
 
+// Killing the renderer needs the real webview of the Tauri app, which the test bridge does not have (it was checked there
+// by hand with `_killWebContentProcess`, see the bench build).
+const noRenderer = !!process.env['ARCTRI_E2E_TAURI'];
+
 /** Playwright's Page is unusable once its renderer has crashed, even after a reload: ask the new page through the main process. */
 const inPage = <T>(app: ElectronApplication, code: string): Promise<T> =>
   app.evaluate(({ BrowserWindow }, js) => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(js), code) as Promise<T>;
@@ -10,6 +14,7 @@ const inPage = <T>(app: ElectronApplication, code: string): Promise<T> =>
 const ACTIVE_PHASE = `(() => { const t = window.__arctriTest; return t?.sessions().find((s) => s.id === t.activeId())?.phase ?? ''; })()`;
 
 test('after the renderer crashes, a terminal that was flooding output keeps working', async ({ ad }) => {
+  test.skip(noRenderer, 'no renderer process to kill behind the test bridge');
   test.setTimeout(180_000);
   const { app, page } = ad;
   await waitForEditor(page);
@@ -53,6 +58,7 @@ test('after the renderer crashes, a terminal that was flooding output keeps work
 });
 
 test('after the renderer is killed, the page reloads itself and the terminal takes commands', async ({ ad }) => {
+  test.skip(noRenderer, 'no renderer process to kill behind the test bridge');
   test.setTimeout(180_000);
   const { app, page } = ad;
   await waitForEditor(page);
@@ -108,7 +114,7 @@ test('a render error shows the fallback page, quitting then asks with the system
       let count = 0;
       const real = dialog.showMessageBoxSync;
       dialog.showMessageBoxSync = (() => (count++, 1)) as typeof real;
-      BrowserWindow.getAllWindows()[0]!.close();
+      await BrowserWindow.getAllWindows()[0]!.close();
       dialog.showMessageBoxSync = real;
       return count;
     });

@@ -6,9 +6,12 @@
  * Build first: npm run tauri:web && cargo build -p arctri-shell --features e2e
  */
 import { webkit, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
 /** The window of a fresh profile (1100 x 700) seen through the default interface zoom of 110%. */
 const SCALE = 1.1;
@@ -19,6 +22,29 @@ function executable(): string {
   const exe = process.env['ARCTRI_E2E_EXE'] ?? join(target, 'debug', process.platform === 'win32' ? 'Arctri.exe' : 'Arctri');
   if (!existsSync(exe)) throw new Error(`no app at ${exe}; build it with: cargo build -p arctri-shell --features e2e`);
   return exe;
+}
+
+/** The one window a spec makes itself prints a PDF, which WebKit cannot do for a test: the project's Electron does. */
+async function printWithElectron(html: string): Promise<Buffer> {
+  const dir = mkdtempSync(join(tmpdir(), 'arctri-print-'));
+  const script = join(dir, 'print.cjs');
+  const out = join(dir, 'out.pdf');
+  writeFileSync(join(dir, 'page.html'), html);
+  writeFileSync(
+    script,
+    `const { app, BrowserWindow } = require('electron');
+app.setPath('userData', ${JSON.stringify(join(dir, 'profile'))});
+app.dock?.hide();
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ show: false });
+  await win.loadFile(${JSON.stringify(join(dir, 'page.html'))});
+  require('node:fs').writeFileSync(${JSON.stringify(out)}, await win.webContents.printToPDF({}));
+  app.quit();
+});`
+  );
+  const electron = createRequire(resolve(process.cwd(), 'package.json'))('electron') as string;
+  await promisify(execFile)(electron, [script], { timeout: 30_000 });
+  return readFileSync(out);
 }
 
 const bridgeUrl = (child: ChildProcess): Promise<string> =>
@@ -50,21 +76,41 @@ export async function launchTauri(env: Record<string, string>): Promise<{ app: E
     }, JSON.parse(readFileSync(stored, 'utf8')) as Record<string, string>);
   }
 
-  const control = async (op: 'quit' | 'clipboard'): Promise<unknown> => {
+  const control = async (op: 'quit' | 'clipboard' | 'emit' | 'close', more?: object): Promise<unknown> => {
     const to = new URL(url);
     const response = await fetch(new URL('/__control', to), {
       method: 'POST',
       headers: { 'x-arctri-token': to.searchParams.get('token')! },
-      body: JSON.stringify({ op })
+      body: JSON.stringify({ op, ...more })
     });
     return response.json();
   };
   const resize = (width: number, height: number) => page.setViewportSize(view(width, height));
-  const window = { setSize: resize, setContentSize: resize };
+  const dialog = { showMessageBoxSync: (): number => 1 };
+  const window = {
+    setSize: resize,
+    setContentSize: resize,
+    webContents: { send: (channel: string, payload: unknown) => control('emit', { channel, payload }) },
+    // the app decides about the native dialog; each one it wanted is put to the test's `dialog`
+    close: async () => {
+      const { asked } = (await control('close')) as { asked: number };
+      for (let i = 0; i < asked; i++) dialog.showMessageBoxSync();
+    }
+  };
+  // the only windows a spec makes print a PDF, which the app's engine cannot do from a test
+  function PrintWindow(): object {
+    let html = '';
+    return {
+      loadURL: async (to: string) => void (html = decodeURIComponent(to.slice(to.indexOf(',') + 1))),
+      webContents: { printToPDF: async () => printWithElectron(html) },
+      destroy: () => undefined
+    };
+  }
   const electron = {
     app: { quit: () => control('quit') },
     clipboard: { readText: () => control('clipboard') },
-    BrowserWindow: { getAllWindows: () => [window] }
+    BrowserWindow: Object.assign(PrintWindow, { getAllWindows: () => [window] }),
+    dialog
   };
 
   const app = {
