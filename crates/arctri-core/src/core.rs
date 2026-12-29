@@ -986,7 +986,12 @@ impl Core {
                 }
                 Ok(Value::Null)
             }
-            "workspace:load" => answer(workspaces::load_all(&self.ui_db()).map_err(failed)?),
+            "workspace:load" => {
+                // layouts of Spaces that no longer exist are forgotten
+                let keep = self.spaces.list().into_iter().map(|s| s.id).collect();
+                workspaces::prune(&self.ui_db(), &keep).map_err(failed)?;
+                answer(workspaces::load_all(&self.ui_db()).map_err(failed)?)
+            }
             "workspace:loadBlocks" => {
                 answer(workspaces::load_blocks(&self.ui_db()).map_err(failed)?)
             }

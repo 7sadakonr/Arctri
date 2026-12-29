@@ -171,8 +171,15 @@ fn preferences_history_tabs_and_layouts_survive_a_restart() {
         (next["fontSize"].clone(), next["theme"].clone()),
         (json!(18), json!("light"))
     );
-    core.invoke("workspace:save", json!({ "snapshots": { "s1": "{}" } }))
-        .unwrap();
+    // a layout is kept for a Space that exists
+    let project = json!({ "cwd": { "env": "local", "path": dir.path() } });
+    let made = core.invoke("spaces:ensureProject", project).unwrap();
+    let space = made["value"]["id"].as_str().unwrap().to_string();
+    core.invoke(
+        "workspace:save",
+        json!({ "snapshots": { space.as_str(): "{}" } }),
+    )
+    .unwrap();
     core.invoke(
         "workspace:saveBlocks",
         json!({ "blocks": { "gone": "[]" } }),
@@ -205,7 +212,7 @@ fn preferences_history_tabs_and_layouts_survive_a_restart() {
     let saved = core.invoke("session:saved", Value::Null).unwrap();
     assert_eq!(saved[0]["id"], id.as_str());
     let layouts = core.invoke("workspace:load", Value::Null).unwrap();
-    assert_eq!(layouts, json!({ "s1": "{}" }));
+    assert_eq!(layouts, json!({ space.as_str(): "{}" }));
     assert_eq!(
         core.invoke("prefs:get", Value::Null).unwrap()["fontSize"],
         18
@@ -327,6 +334,12 @@ fn spaces_channels_and_the_tool_server_work_through_the_core() {
         true
     );
     assert!(!sink.named("spaces:changed").is_empty());
+
+    // a layout stays only while its Space exists
+    let key = id.as_str().unwrap();
+    let snapshots = json!({ "snapshots": { key: "{}", "gone": "{}" } });
+    ask("workspace:save", snapshots);
+    assert_eq!(ask("workspace:load", json!({})), json!({ key: "{}" }));
 
     assert_ne!(core.mcp.port, 0);
     let token = core.mcp.issue("tab");
