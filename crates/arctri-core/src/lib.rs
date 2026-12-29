@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod agents;
 pub mod attachments;
 pub mod core;
 mod core_files;

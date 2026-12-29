@@ -1,0 +1,6 @@
+//! `src/main/agents`: the agent CLIs Arctri knows, how they are started, and what they report about themselves.
+
+pub mod launch;
+pub mod manager;
+pub mod parse;
+pub mod status;
