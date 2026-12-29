@@ -7,3 +7,6 @@ pub mod status;
 pub mod team;
 pub mod teams;
 pub mod transcript;
+
+pub mod config_edits;
+pub mod skills;

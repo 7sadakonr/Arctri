@@ -8,9 +8,11 @@ use crate::agents::team::{SubagentEvent, TaskEvent, TeamMember, TeamTask};
 use crate::agents::teams::{read_teams, Tab, TeamDeps, TeamWatcher};
 use crate::agents::transcript::read_transcript_file;
 use crate::attachments::Attachments;
+use crate::completion::{self, CompletionDeps, CompletionEngine};
+use crate::core_agents::home_of;
 use crate::core_spaces::{SpaceLink, ToolLink};
 use crate::desktop::{Desktop, SystemDesktop};
-use crate::env_query::EnvQuery;
+use crate::env_query::{DirEntry, EnvQuery};
 use crate::file_watcher::FileWatcher;
 use crate::git::sync::{Activity, GitSyncService, SyncDeps};
 use crate::log::Logger;
@@ -65,6 +67,9 @@ pub struct Core {
     pub logger: Arc<Logger>,
     pub store: Arc<Store>,
     pub wsl: Arc<dyn Wsl>,
+    /// The environment new shells inherit (the person's home, for the agents' own files).
+    pub(crate) env: crate::shell::launch::Env,
+    pub(crate) skills_checked: AtomicBool,
     pub registry: Arc<ProfileRegistry>,
     pub sessions: Arc<SessionManager>,
     pub prefs: PrefsStore,
@@ -85,6 +90,7 @@ pub struct Core {
     pub file_watcher: FileWatcher,
     pub attachments: Attachments,
     pub screens: Screens,
+    completion: CompletionEngine,
     pub spaces: Arc<SpaceService>,
     /// The server agents hand work over through (MCP and the `arctri` command).
     pub mcp: McpServer,
@@ -264,6 +270,52 @@ struct Hooks {
     core: Weak<Core>,
 }
 
+/// Where suggestions come from.
+struct CompletionLink(Weak<Core>);
+
+impl CompletionDeps for CompletionLink {
+    fn history(
+        &self,
+        key: &str,
+        prefix: &str,
+        limit: u32,
+        cwd: &str,
+    ) -> Vec<history::HistoryEntry> {
+        let Some(core) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        let found = history::search(&core.db(), key, prefix, limit, Some(cwd));
+        found.unwrap_or_default()
+    }
+    fn list_dir(&self, env: &EnvRef, dir: &str) -> Vec<DirEntry> {
+        self.0
+            .upgrade()
+            .and_then(|c| c.env_query.list_dir(env, dir))
+            .unwrap_or_default()
+    }
+    fn read_small_text(&self, env: &EnvRef, file: &str, max: u64) -> Option<String> {
+        self.0.upgrade()?.env_query.read_small_text(env, file, max)
+    }
+    fn git_branches(&self, env: &EnvRef, cwd: &str) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.git_branches(env, cwd))
+            .unwrap_or_default()
+    }
+    fn list_executables(&self, env: &EnvRef) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.list_executables(env))
+            .unwrap_or_default()
+    }
+    fn home_dir(&self, env: &EnvRef) -> String {
+        self.0
+            .upgrade()
+            .map(|c| c.env_query.home_dir(env))
+            .unwrap_or_default()
+    }
+}
+
 impl SessionHooks for Hooks {
     fn profile(&self, id: &str) -> Option<ShellProfile> {
         self.core.upgrade()?.registry.get(id)
@@ -337,7 +389,7 @@ impl SessionHooks for Hooks {
             mcp: mcp
                 .as_ref()
                 .map(|(url, token)| (url.as_str(), token.as_str(), mcp_file.as_path())),
-            plugin_dir: (core.prefs.bool("claudePluginAuto") && plugin.is_dir())
+            plugin_dir: (core.skills().load_with_tab() && plugin.is_dir())
                 .then_some(plugin.as_path()),
         };
         let env = shell_status_env(&input, &|d, p| core.wsl.to_posix(d, p));
@@ -479,11 +531,8 @@ impl Core {
         let resources = paths.resources.clone();
         let mut options = Options::new(resources.clone());
         let agent_env = machine.env.clone();
-        // the person's home as their shells see it, which tests replace
-        let home = ["HOME", "USERPROFILE"]
-            .iter()
-            .find_map(|n| machine.env.get(*n))
-            .map(std::path::PathBuf::from);
+        let core_env = machine.env.clone();
+        let home = home_of(&machine.env);
         options.inherited = machine.env;
         let events_root = paths.user_data.join("agent-events");
         let core = Arc::new_cyclic(|weak: &Weak<Core>| {
@@ -509,6 +558,10 @@ impl Core {
                 mcp,
                 last_notify: Mutex::default(),
                 me: weak.clone(),
+                completion: CompletionEngine::new(
+                    Arc::new(CompletionLink(weak.clone())),
+                    Duration::from_millis(1500),
+                ),
                 sessions: SessionManager::new(
                     Arc::new(Hooks { core: weak.clone() }),
                     machine.backend,
@@ -519,6 +572,8 @@ impl Core {
                 logger,
                 store,
                 wsl: machine.wsl.clone(),
+                env: core_env,
+                skills_checked: AtomicBool::new(false),
                 registry,
                 prefs,
                 db: Mutex::new(db),
@@ -567,11 +622,22 @@ impl Core {
         });
     }
 
+    fn completion_channel(&self, payload: Value) -> Result<Value, CoreError> {
+        let req: completion::Request = args(payload)?;
+        check(
+            req.line.len() <= 40_000 && req.cursor <= 10_000,
+            "completion line",
+        )?;
+        let info = self.sessions.get(&req.session_id);
+        answer(self.completion.query(&req, info))
+    }
+
     fn agent_settings(&self) -> Settings {
         Settings {
             overrides: self.prefs.map("agentPaths"),
             keep_main_screen: self.prefs.bool("agentNormalBuffer"),
-            load_plugin: self.prefs.bool("claudePluginAuto"),
+            // not a second time while the installed plugin is current
+            load_plugin: self.skills().load_with_tab(),
         }
     }
 
@@ -659,7 +725,7 @@ impl Core {
                     | "app:diagnostics"
             ) =>
             {
-                Err(CoreError::NotPorted)
+                self.agents_extra_channel(channel, payload)
             }
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
             _ if matches!(
@@ -677,7 +743,7 @@ impl Core {
             Some("agents" | "agentStatus") => self.agent_channel(channel, payload),
             Some("agentTranscript") => self.transcript_channel(channel, payload),
             Some("spaces") => self.spaces_channel(channel, payload),
-            Some("completion") => Err(CoreError::NotPorted),
+            Some("completion") => self.completion_channel(payload),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -799,6 +865,7 @@ impl Core {
             "shell:pageLoaded" => {
                 // a reloaded window starts with no rows
                 self.teams.resend();
+                self.auto_install_skills();
                 Ok(Value::Null)
             }
             "app:logTail" => answer(self.logger.tail(200)),
@@ -919,7 +986,12 @@ impl Core {
                 }
                 Ok(Value::Null)
             }
-            "workspace:load" => answer(workspaces::load_all(&self.ui_db()).map_err(failed)?),
+            "workspace:load" => {
+                // layouts of Spaces that no longer exist are forgotten
+                let keep = self.spaces.list().into_iter().map(|s| s.id).collect();
+                workspaces::prune(&self.ui_db(), &keep).map_err(failed)?;
+                answer(workspaces::load_all(&self.ui_db()).map_err(failed)?)
+            }
             "workspace:loadBlocks" => {
                 answer(workspaces::load_blocks(&self.ui_db()).map_err(failed)?)
             }

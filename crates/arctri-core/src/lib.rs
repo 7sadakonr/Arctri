@@ -13,9 +13,12 @@ use std::sync::Arc;
 
 pub mod agents;
 pub mod attachments;
+pub mod completion;
 pub mod core;
+mod core_agents;
 mod core_files;
 mod core_spaces;
+pub use core_agents::install_agent_skills;
 pub mod desktop;
 pub mod detect;
 pub mod env_query;
