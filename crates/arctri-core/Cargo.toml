@@ -8,6 +8,9 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+notify = "6"
+trash = "5"
 getrandom = "0.2"
 indexmap = "2"
 portable-pty = "0.9"
