@@ -1,4 +1,5 @@
 import { expect, test, waitForEditor } from './fixtures';
+import { shortcut } from './helpers';
 
 // Closing a tab must never show it again, not even for a moment ("The process ended (code 1)" flashing up).
 test('a closed tab does not come back for a moment', async ({ ad }) => {
@@ -20,11 +21,11 @@ test('a closed tab does not come back for a moment', async ({ ad }) => {
     new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
   // the other tab goes first: the one in question is then the last, and a ghost of it would take the whole window
-  await page.keyboard.press('Control+1');
-  await page.keyboard.press('Control+Shift+W');
+  await page.keyboard.press(shortcut.gotoTab(1));
+  await page.keyboard.press(shortcut.closeTab);
   await expect(page.locator('[data-session]')).toHaveCount(1);
   await page.evaluate(() => ((window as unknown as { __seen: { max: number } }).__seen.max = 0));
-  await page.keyboard.press('Control+Shift+W');
+  await page.keyboard.press(shortcut.closeTab);
   await expect(page.locator('[data-session]')).toHaveCount(0);
   await page.waitForTimeout(4000);
   const seen = await page.evaluate(() => (window as unknown as { __seen: { max: number; ended: boolean } }).__seen);

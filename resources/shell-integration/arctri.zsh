@@ -12,7 +12,7 @@ __ad_preexec() {
   # $3 is the command with aliases filled in. It goes along only where it names an agent, so that an alias such as
   # `claude-work` is recognised; cut short, so that the report of a long command stays readable.
   local x=
-  [[ "$3" != "$1" && ( "$3" == *claude* || "$3" == *codex* || "$3" == *agy* ) ]] && x=";$(printf '%s' "${3[1,4096]}" | __ad_b64)"
+  [[ "$3" != "$1" && ( "$3" == *claude* || "$3" == *codex* || "$3" == *agy* || "$3" == *stili* ) ]] && x=";$(printf '%s' "${3[1,4096]}" | __ad_b64)"
   printf '\033]6973;%s;cmd;%s;%s%s\007' "$ARCTRI_NONCE" "$__ad_id" "$(printf '%s' "$1" | __ad_b64)" "$x"
   # Block mode: wipe the echoed command so the output always starts at row 0 (see arctri.bash).
   [[ "$ARCTRI_BLOCKS" == 1 ]] && printf '\033[H\033[2J\033[3J'

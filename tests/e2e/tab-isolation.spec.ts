@@ -1,6 +1,6 @@
 import { expect, launchWithFakeAgent, waitForEditor } from './fixtures';
 import { test as base } from '@playwright/test';
-import { waitScreen } from './helpers';
+import { waitScreen, shortcut } from './helpers';
 
 const test = base;
 
@@ -14,7 +14,7 @@ test.skip('a hidden tab never paints over the active one (agent running in tab 1
     await expect(page.locator('[role="tab"][data-tab-kind="session"]')).toHaveCount(2);
     await waitScreen(page, 'FAKE-AGENT ready', 30_000);
 
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press(shortcut.newTab);
     await expect(page.locator('[role="tab"][data-tab-kind="session"]')).toHaveCount(3);
     await expect(page.locator('[role="tab"][data-tab-kind="session"]').nth(2)).toHaveAttribute('aria-selected', 'true');
 
@@ -26,9 +26,9 @@ test.skip('a hidden tab never paints over the active one (agent running in tab 1
       });
 
     for (let i = 0; i < 10; i++) {
-      await page.keyboard.press('Control+2'); // the agent tab
+      await page.keyboard.press(shortcut.gotoTab(2)); // the agent tab
       await expect.poll(owner).toMatchObject({ active: 'true' });
-      await page.keyboard.press('Control+3'); // the new shell tab
+      await page.keyboard.press(shortcut.gotoTab(3)); // the new shell tab
       await expect.poll(owner).toMatchObject({ active: 'true', hiddenAttr: 'false' });
     }
     // every session root that is not the active one is hidden from users and from hit testing

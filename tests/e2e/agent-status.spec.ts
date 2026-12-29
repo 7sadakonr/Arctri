@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launch, waitForEditor } from './fixtures';
+import { shortcut } from './helpers';
 
 const fixtures = join(process.cwd(), 'tests', 'fixtures');
 
@@ -95,7 +96,7 @@ test('structured events drive the tab, the attention center and the palette; pla
     await expect(agentTab.locator('[data-status]')).toHaveAttribute('data-unread', 'true');
 
     // the palette: Ctrl+Shift+P, find the session by agent name, Enter switches to it
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press(shortcut.palette);
     await page.getByTestId('palette-input').fill('claude');
     await expect(page.getByTestId(`palette-session-${a.id}`)).toBeVisible();
     await page.keyboard.press('Enter');
@@ -132,7 +133,7 @@ test('structured events drive the tab, the attention center and the palette; pla
     await expect(agentTab.locator('[data-status]')).toHaveAttribute('data-status', 'working', { timeout: 10_000 });
 
     // a command runs from the palette as well
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press(shortcut.palette);
     await page.getByTestId('palette-input').fill('zoom in');
     await expect(page.getByTestId('palette-cmd-view.zoomIn')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -146,8 +147,8 @@ test('pinned tabs stay at the left, are as wide as the others, show a filled pin
   const { app, page } = await launch();
   try {
     await waitForEditor(page);
-    await page.keyboard.press('Control+Shift+T');
-    await page.keyboard.press('Control+Shift+T');
+    await page.keyboard.press(shortcut.newTab);
+    await page.keyboard.press(shortcut.newTab);
     await expect(page.locator('[role="tab"][data-tab-kind="session"]')).toHaveCount(3);
     const third = page.locator('[role="tab"][data-tab-kind="session"]').nth(2);
     await third.click({ button: 'right' });

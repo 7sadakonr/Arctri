@@ -1,5 +1,6 @@
 import type { AgentState, AgentStatus } from '@shared/types/agent-status';
 import type { AgentId, SessionInfo } from '@shared/types/session';
+import type { StiliCard } from '@shared/types/stili';
 
 /** Lower comes first: what needs the user before what is merely running. */
 export function urgency(state: AgentState | undefined, unread: boolean): number {
@@ -16,6 +17,8 @@ export function urgency(state: AgentState | undefined, unread: boolean): number 
 }
 
 export interface AgentRow {
+  /** The stili card this agent works on; a card with no tab is a row of its own (its `sessionId` starts with `stili:`). */
+  card?: StiliCard;
   sessionId: string;
   spaceId: string | undefined;
   /** Position of the tab among its Space's tabs, from 1. */

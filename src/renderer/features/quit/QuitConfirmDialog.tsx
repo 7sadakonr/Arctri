@@ -31,7 +31,11 @@ export function QuitConfirmDialog() {
   useEffect(() => {
     const off = api.app.onConfirmQuit(({ sessionIds }) => setIds(sessionIds));
     void api.app.quitPromptReady();
-    return off;
+    return () => {
+      off();
+      // nobody is listening any more: the main process falls back to the system dialog
+      void api.app.quitPromptReady(false);
+    };
   }, []);
   // only tabs that still exist; the list is what the main process saw a moment ago
   const infos = useSessions((s) => s.infos);

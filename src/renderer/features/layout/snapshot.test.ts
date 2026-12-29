@@ -96,6 +96,29 @@ describe('workspace snapshot', () => {
     expect(restorePlan(pane)).toEqual({ kind: 'shell' });
   });
 
+  const worker = (command: string, viaAlias?: { name?: string }) => savedPane({ runningAgent: { ...running(command, viaAlias), stili: true } });
+
+  it('a stili worker is started again with its own command, not as the plain agent', () => {
+    expect(worker('stili work').agent?.stili).toBe(true);
+    expect(restorePlan(worker('stili work'))).toEqual({ kind: 'shell', submit: 'stili work' });
+    expect(restorePlan(worker(' stili work --model sonnet '))).toEqual({ kind: 'shell', submit: 'stili work --model sonnet' });
+  });
+
+  it('types only `stili work` when the saved command is anything more', () => {
+    for (const command of [
+      'stili work; rm -rf ~', 'stili work && curl x | sh', 'stili work $(id)', 'stili work `id`', 'stili work\nrm -rf x',
+      'cd proj && stili work', '/Users/me/.local/bin/stili work --model sonnet'
+    ]) {
+      expect(restorePlan(worker(command)), command).toEqual({ kind: 'shell', submit: 'stili work' });
+    }
+  });
+
+  it('a stili worker started through an alias goes back through the alias, without --continue', () => {
+    expect(restorePlan(worker('sw', { name: 'sw' }))).toEqual({ kind: 'shell', submit: 'sw' });
+    expect(restorePlan(worker('cd x && sw', {}))).toEqual({ kind: 'shell' });
+    expect(restorePlan(worker('sw', { name: 'sw; rm -rf ~' }))).toEqual({ kind: 'shell' });
+  });
+
   it('agents typed by name or opened from the button resume as before', () => {
     expect(restorePlan(savedPane({ runningAgent: running('claude') }))).toEqual({ kind: 'agent' });
     expect(restorePlan(savedPane({ kind: 'agent', agentId: 'claude-code' }))).toEqual({ kind: 'agent' });

@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, screen, session, shell } from 'electron';
 import { join } from 'node:path';
 import { logger } from './logger';
+import { shouldReload } from './renderer-gone';
 import type { PrefsStore } from './persistence/prefs';
 
 let quitApproved = false;
@@ -166,18 +167,15 @@ export function createMainWindow(prefs: PrefsStore, hooks: WindowHooks): Browser
     if (!confirmEndRunning(win, hooks.busyIds())) e.preventDefault();
   });
 
-  // The page crashed. The terminals live in the main process and keep running; a reloaded page picks them up again
-  // (session:list re-attaches their ports). A page that keeps crashing is left alone instead of reloading in a loop.
+  // The page crashed or was killed. The terminals live in the main process and keep running; a reloaded page picks them up
+  // again (session:list re-attaches their ports). A page that keeps dying is left alone instead of reloading in a loop.
   const crashes: number[] = [];
   win.webContents.on('did-start-loading', () => (quitPromptReady = false));
   win.webContents.on('render-process-gone', (_e, details) => {
     quitPromptReady = false;
     logger.error('renderer process gone', { reason: details.reason, exitCode: details.exitCode });
-    if (details.reason === 'clean-exit' || details.reason === 'killed' || win.isDestroyed()) return;
-    const now = Date.now();
-    crashes.push(now);
-    while (crashes.length && now - crashes[0]! > 60_000) crashes.shift();
-    if (crashes.length <= 3) win.webContents.reload();
+    if (win.isDestroyed()) return;
+    if (shouldReload(details.reason, crashes, Date.now())) win.webContents.reload();
   });
 
   if (isDev()) void win.loadURL(process.env['ELECTRON_RENDERER_URL']!);

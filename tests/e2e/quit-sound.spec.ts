@@ -1,4 +1,5 @@
 import { launch, expect, test, activeEditor, waitForEditor } from './fixtures';
+import { shortcut } from './helpers';
 
 test('quitting with running work asks in the app: Cancel keeps it, Quit ends it', async () => {
   // end-to-end runs normally skip the question; this switches it back on
@@ -28,8 +29,7 @@ test('quitting with running work asks in the app: Cancel keeps it, Quit ends it'
 test('settings: the sound switch and the test button', async ({ ad }) => {
   const { page } = ad;
   await waitForEditor(page);
-  await page.keyboard.press('Meta+,');
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press(shortcut.settings);
   const dlg = page.getByRole('dialog');
   await expect(dlg).toBeVisible();
   await dlg.getByRole('button', { name: 'Test' }).click();

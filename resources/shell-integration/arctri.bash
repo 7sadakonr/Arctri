@@ -33,7 +33,7 @@ __ad_expanded() {
   case "$word" in ''|*[!A-Za-z0-9_.-]*) return ;; esac
   [ -n "${BASH_ALIASES[$word]+x}" ] || return 0
   full="${BASH_ALIASES[$word]}${1#"$word"}"
-  case "$full" in *claude*|*codex*|*agy*) printf '%s' "${full:0:4096}" ;; esac
+  case "$full" in *claude*|*codex*|*agy*|*stili*) printf '%s' "${full:0:4096}" ;; esac
 }
 
 __ad_ps0() {

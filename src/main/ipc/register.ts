@@ -39,6 +39,7 @@ import type { EnvironmentRef, EnvPath } from '@shared/types/env';
 import type { RepoSpaceSettings } from '@shared/types/space';
 import type { SpaceService } from '../spaces/space-service';
 import type { ScreenReader } from '../spaces/screen-reader';
+import type { StiliService } from '../stili/stili-service';
 
 export interface Services {
   sessions: SessionManager;
@@ -65,6 +66,7 @@ export interface Services {
   update: UpdateService;
   spaces: SpaceService;
   screens: ScreenReader;
+  stili: StiliService;
   spaceSettings: { get(repo: EnvPath): RepoSpaceSettings; set(repo: EnvPath, v: RepoSpaceSettings): void };
   getWindow: () => BrowserWindow | undefined;
   origins: () => string[];
@@ -96,7 +98,11 @@ export function registerIpc(s: Services, hub: PortHub): void {
   r.handle('session:submit', ({ id, command }) => s.sessions.submitCommand(id, command));
   r.handle('session:list', () => {
     const list = s.sessions.list();
-    for (const i of list) hub.attach(i.id); // the page may have been reloaded
+    for (const i of list) {
+      // The page may have been reloaded.
+      s.sessions.resetFlow(i.id);
+      hub.attach(i.id);
+    }
     return list;
   });
   r.handle('session:saved', () => s.savedSessions());
@@ -152,7 +158,7 @@ export function registerIpc(s: Services, hub: PortHub): void {
   r.handle('spaces:list', () => s.spaces.list());
   r.handle('spaces:create', ({ fromSpaceId, branch }) => s.spaces.create({ fromSpaceId, open: 'shell', ...(branch ? { branch } : {}) }));
   r.handle('spaces:checkouts', ({ id }) => s.spaces.listCheckouts(id));
-  r.handle('spaces:openCheckout', ({ id, path }) => s.spaces.openCheckout(id, path));
+  r.handle('spaces:openCheckout', ({ id, path, name }) => s.spaces.openCheckout(id, path, name));
   r.handle('spaces:ensureProject', ({ cwd }) => s.spaces.ensureProject(cwd as EnvPath));
   r.handle('spaces:addWorkspace', ({ cwd }) => s.spaces.addWorkspace(cwd as EnvPath));
   r.handle('spaces:duplicate', ({ id }) => s.spaces.duplicate(id));
@@ -177,6 +183,10 @@ export function registerIpc(s: Services, hub: PortHub): void {
     s.spaceSettings.set(repo, settings);
     return { ok: true as const };
   });
+
+  // The stili board, read-only. The snapshot carries no token; opening the board happens in the main process.
+  r.handle('stili:get', () => s.stili.get());
+  r.handle('stili:openBoard', () => s.stili.openBoard());
 
   r.handle('git:changes', async ({ sessionId }) => {
     const info = s.sessions.get(sessionId);
@@ -557,7 +567,7 @@ export function registerIpc(s: Services, hub: PortHub): void {
     n.show();
   });
 
-  r.handle('app:quitPromptReady', () => setQuitPromptReady(true));
+  r.handle('app:quitPromptReady', (v) => setQuitPromptReady(v !== false));
   r.handle('app:quitAll', () => s.quitAll());
   r.handle('app:quitConfirmed', () => {
     approveQuit();

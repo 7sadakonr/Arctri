@@ -8,15 +8,18 @@ import { useBlocks } from '@/stores/blocks';
 import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
 import { setSidebar } from '@/stores/sidebar-state';
-import { useSpaces } from '@/stores/spaces';
+import { spaceById, useSpaces } from '@/stores/spaces';
+import { useStili } from '@/stores/stili';
 import { useUpdate } from '@/stores/update';
 import { useUi } from '@/stores/ui';
 import { TOGGLE_RICH_EVENT } from '../features/agents/AgentBar';
 import { closeActiveTab, splitActive } from '../features/layout/actions';
 import { openSimilarTab, pickAndOpenProject, restartSession } from '../features/launcher/actions';
 import { toggleSidebar } from '../features/sidebar/toggle';
+import { isStiliWorktree } from '@shared/stili';
 import { newSpace, stepSpace, tabsOf, toggleRail } from '../features/spaces/actions';
 import { reopenClosedWorkspace } from '../features/spaces/restore';
+import { openBoard, startWorker } from '../features/stili/actions';
 import { matchKey, type PlatformKeys } from './keys';
 
 export interface CommandCtx {
@@ -81,6 +84,21 @@ function frontTabs(): string[] {
   return space ? tabsOf(space) : useSessions.getState().order;
 }
 
+/** The workspace in front, when stili can be used with it. */
+function stiliSpace() {
+  if (useStili.getState().snapshot.state === 'absent') return undefined;
+  const space = spaceById(useSpaces.getState().activeSpaceId);
+  return space?.path.env === 'local' ? space : undefined;
+}
+
+/** The same, when a worker can be started there: a repository that is not one of stili's own worktrees. */
+function workerSpace() {
+  const space = stiliSpace();
+  if (!space || isStiliWorktree(space.path.path)) return undefined;
+  const branch = useSpaces.getState().where[space.id]?.branch ?? space.branch;
+  return space.kind === 'worktree' || branch ? space : undefined;
+}
+
 const gotoTab = (n: number): Command => ({
   id: `tab.goto${n}`,
   title: 'menu.gotoTab',
@@ -133,6 +151,14 @@ export const COMMANDS: Command[] = [
   },
   { id: 'space.next', title: 'cmd.space.next', shortcut: 'Ctrl+Alt+Down', keys: { key: 'arrowdown', ctrl: true, alt: true }, run: () => stepSpace(1) },
   { id: 'space.prev', title: 'cmd.space.prev', shortcut: 'Ctrl+Alt+Up', keys: { key: 'arrowup', ctrl: true, alt: true }, run: () => stepSpace(-1) },
+  {
+    id: 'stili.worker', title: 'cmd.stili.worker', keywords: 'stili agent card board', when: () => !!workerSpace(),
+    run: () => {
+      const space = workerSpace();
+      if (space) void startWorker(space);
+    }
+  },
+  { id: 'stili.board', title: 'cmd.stili.board', keywords: 'stili kanban tasks cards', when: () => !!stiliSpace(), run: () => void openBoard(stiliSpace()) },
   { id: 'view.sidebar', title: 'menu.filesPanel', shortcut: 'Ctrl+Shift+E', keys: { key: 'e', mod: true, shift: true }, run: () => toggleSidebar() },
   { id: 'changes.open', title: 'cmd.openChanges', keywords: 'git diff modified', when: (c) => c.hasFolder, run: () => showSidebar('changes') },
   {

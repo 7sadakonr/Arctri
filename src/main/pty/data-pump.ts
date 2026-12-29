@@ -49,6 +49,15 @@ export class DataPump {
     }
   }
 
+  /** Forget what was sent but not acknowledged: the page that would acknowledge it is gone. */
+  reset(): void {
+    this.outstanding = 0;
+    if (this.paused) {
+      this.paused = false;
+      this.resume();
+    }
+  }
+
   dispose(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;

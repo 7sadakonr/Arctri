@@ -246,6 +246,7 @@ export const en = {
   'team.task.pending': 'Not started',
   'team.task.in_progress': 'In progress',
   'team.task.completed': 'Done',
+  'spaces.resizeAgents': 'Height of the Agents list',
   'spaces.folder.collapse': 'Collapse',
   'spaces.folder.expand': 'Expand',
   'spaces.noAgents': 'No agents running',
@@ -651,7 +652,25 @@ export const en = {
   'sync.preCancel': 'Cancel',
   'sync.passiveBehind': '{branch} is {n} commits behind {upstream}. The agent works on older files.',
   'sync.passiveDiverged': '{branch} and {upstream} have diverged.',
-  'viewer.externalGitChange': 'This file may not match the new branch. Your unsaved edits are kept.'
+  'crash.title': 'Something went wrong on this screen',
+  'crash.body': 'Your terminals are still running. Press Reload to get back to them.',
+  'crash.reload': 'Reload',
+  'viewer.externalGitChange': 'This file may not match the new branch. Your unsaved edits are kept.',
+  'stili.openBoard': 'Open stili board',
+  'stili.menu.worker': 'Start a stili worker',
+  'stili.menu.goToWorker': 'Go to the worker tab',
+  'stili.menu.openPr': 'Open pull request',
+  'stili.notRunning': 'stili is not running. Run `stili open` in a terminal.',
+  'stili.status.backlog': 'backlog',
+  'stili.status.queued': 'queued',
+  'stili.status.running': 'running',
+  'stili.status.done': 'done',
+  'stili.status.pr': 'pull request open',
+  'stili.status.escalated': 'needs you',
+  'stili.status.stopped': 'stopped',
+  'stili.status.closed': 'closed',
+  'cmd.stili.worker': 'Start a stili Worker',
+  'cmd.stili.board': 'Open stili Board'
 } as const;
 
 export type MessageKey = keyof typeof en;
