@@ -7,6 +7,7 @@ mod bench;
 #[cfg(all(feature = "e2e", debug_assertions))]
 mod bridge;
 mod clipboard;
+mod headless;
 mod ipc;
 mod menu;
 mod notify;
@@ -23,7 +24,9 @@ use tauri::{Manager, RunEvent};
 fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     // Tests and development runs have a profile of their own and may run beside the installed app.
-    let builder = if paths::custom_profile() {
+    let installing = std::env::args().any(|a| a == headless::INSTALL_SKILLS_FLAG);
+    // the installer's run neither takes the single-instance lock nor opens anything
+    let builder = if installing || paths::custom_profile() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -33,9 +36,15 @@ fn main() {
     let app = builder
         .invoke_handler(ipc::handle)
         .on_menu_event(|app, event| menu::clicked(app, event.id().as_ref()))
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle();
             state::manage(handle)?;
+            if installing {
+                #[cfg(target_os = "macos")]
+                handle.set_activation_policy(tauri::ActivationPolicy::Prohibited)?;
+                headless::install_skills(handle);
+                return Ok(());
+            }
             menu::install(handle)?;
             platform::init(handle);
             #[cfg(all(feature = "e2e", debug_assertions))]
@@ -44,6 +53,7 @@ fn main() {
             }
             window::create(handle)?;
             update::start(handle);
+            headless::smoke(handle);
             Ok(())
         })
         .build(tauri::generate_context!())
