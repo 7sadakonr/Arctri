@@ -15,6 +15,7 @@ pub mod core;
 pub mod detect;
 pub mod log;
 pub mod osc;
+pub mod persistence;
 pub mod proc;
 pub mod pty;
 pub mod session;

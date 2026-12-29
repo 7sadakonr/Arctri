@@ -333,3 +333,60 @@ impl SessionInfo {
         self.kind == SessionKind::Agent || self.running_agent.is_some()
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceKind {
+    Project,
+    Worktree,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceState {
+    Creating,
+    Ready,
+    Merged,
+    Discarded,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CreatedBy {
+    User,
+    Agent,
+}
+
+/// A project folder (`project`) or a git worktree + branch made from one (`worktree`). See GLOSSARY.md.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Space {
+    pub id: String,
+    pub kind: SpaceKind,
+    /// The repository's top folder; Spaces of one repository share it.
+    pub repo_root: EnvPath,
+    pub name: String,
+    /// Empty for a folder that is not a git repository.
+    pub branch: String,
+    pub base_branch: String,
+    /// Worktree folder.
+    pub path: EnvPath,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub created_by: CreatedBy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
+    pub session_ids: Vec<String>,
+    pub state: SpaceState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Worktree Spaces: a small number, free within the repository, that gives the Space its own port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub custom_name: bool,
+    pub created_at: i64,
+}

@@ -1,6 +1,8 @@
 //! The running core: what `src/main/index.ts` wires together, and the channels of `src/main/ipc/register.ts`.
 
 use crate::log::Logger;
+use crate::persistence::prefs::PrefsStore;
+use crate::persistence::{backup, db, history, sessions as saved, workspaces};
 use crate::pty::{NativeBackend, PtyBackend};
 use crate::session::{FinishedCommand, Options, SessionHooks, SessionManager, SubmitError};
 use crate::shell::registry::ProfileRegistry;
@@ -11,7 +13,9 @@ use crate::{CoreError, EventSink, Paths};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::{Arc, Weak};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 /// The parts of the machine a test replaces.
@@ -40,6 +44,37 @@ pub struct Core {
     pub wsl: Arc<dyn Wsl>,
     pub registry: Arc<ProfileRegistry>,
     pub sessions: Arc<SessionManager>,
+    pub prefs: PrefsStore,
+    /// `arctri.db`: history, saved tabs, Spaces.
+    db: Mutex<rusqlite::Connection>,
+    /// `ui.db`: layouts, closed workspaces, command blocks.
+    ui_db: Mutex<rusqlite::Connection>,
+    /// The shell tabs the previous run left.
+    saved: Vec<saved::SavedSession>,
+    /// Once the sessions are being ended, what the page still reports is no longer what the person left.
+    frozen: AtomicBool,
+}
+
+fn open_db(logger: &Logger, file: std::path::PathBuf, migrations: &[&str]) -> rusqlite::Connection {
+    match db::open(&file, migrations) {
+        Ok((conn, recovered)) => {
+            if recovered {
+                logger.warn(
+                    "database was corrupt and has been recreated",
+                    json!({ "file": file }),
+                );
+            }
+            conn
+        }
+        Err(e) => {
+            // the app still works, it just keeps nothing this time
+            logger.error(
+                "database could not be opened",
+                json!({ "file": file, "error": e.to_string() }),
+            );
+            db::memory(migrations).expect("an in-memory database")
+        }
+    }
 }
 
 struct Hooks {
@@ -65,10 +100,34 @@ impl SessionHooks for Hooks {
     }
     fn on_closed(&self, id: &str) {
         if let Some(core) = self.core.upgrade() {
+            // a tab closed by hand takes its history with it; the ones ended by quitting keep theirs
+            if !core.frozen.load(Ordering::SeqCst) {
+                core.report(workspaces::drop_blocks(&core.ui_db(), id));
+            }
             core.emit("session:closed", id);
         }
     }
-    fn on_command(&self, _command: &FinishedCommand) {}
+    fn on_command(&self, c: &FinishedCommand) {
+        let Some(core) = self.core.upgrade() else {
+            return;
+        };
+        let Some(p) = core.registry.get(&c.profile_id) else {
+            return;
+        };
+        let limit = core.prefs.int("historyLimit");
+        let cwd = c.cwd.as_ref().map(EnvPath::path);
+        let key = env_key_of(&p.env, p.shell);
+        let db = core.db();
+        core.report(history::record(
+            &db,
+            limit,
+            &key,
+            &c.command,
+            cwd,
+            c.exit_code,
+            c.ended_at,
+        ));
+    }
     fn log(&self, level: &str, msg: &str, detail: Value) {
         if let Some(core) = self.core.upgrade() {
             core.logger.write(level, msg, detail);
@@ -100,7 +159,24 @@ pub(crate) struct Id {
 impl Core {
     pub fn start(paths: Paths, events: Arc<dyn EventSink>, machine: Machine) -> Arc<Self> {
         let logger = Arc::new(Logger::new(&paths.user_data));
+        match backup::backup_once(&paths.user_data) {
+            Ok(Some(at)) => logger.info("kept a copy of the data", json!({ "at": at })),
+            Ok(None) => {}
+            Err(e) => logger.error(
+                "backing up the data failed",
+                json!({ "error": e.to_string() }),
+            ),
+        }
         let store = Arc::new(Store::open(&paths.user_data));
+        let prefs = PrefsStore::open(store.clone());
+        let db = open_db(
+            &logger,
+            paths.user_data.join("arctri.db"),
+            &db::APP_MIGRATIONS,
+        );
+        let ui_db = open_db(&logger, paths.user_data.join("ui.db"), &db::UI_MIGRATIONS);
+        let mut startup = saved::load(&db).unwrap_or_default();
+        startup.retain(|s| s.kind == "shell");
         let registry = ProfileRegistry::new(machine.wsl.clone(), store.clone());
         // Windows shells are known at once; WSL is probed in the background so it never delays the window.
         registry.start_background_refresh();
@@ -118,7 +194,28 @@ impl Core {
             store,
             wsl: machine.wsl,
             registry,
+            prefs,
+            db: Mutex::new(db),
+            ui_db: Mutex::new(ui_db),
+            saved: startup,
+            frozen: AtomicBool::new(false),
         })
+    }
+
+    pub(crate) fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ui_db(&self) -> MutexGuard<'_, rusqlite::Connection> {
+        self.ui_db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// For writes nobody waits on: a failure goes to the log.
+    fn report<T>(&self, result: rusqlite::Result<T>) {
+        if let Err(e) = result {
+            self.logger
+                .warn("database write failed", json!({ "error": e.to_string() }));
+        }
     }
 
     pub(crate) fn emit(&self, channel: &str, payload: impl serde::Serialize) {
@@ -137,6 +234,7 @@ impl Core {
         match channel.split_once(':').map(|c| c.0) {
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
             Some("shell" | "app") => self.app_channel(channel, payload),
+            Some("prefs" | "history" | "workspace") => self.data_channel(channel, payload),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -237,7 +335,7 @@ impl Core {
                 Ok(Value::Null)
             }
             "session:list" => answer(self.sessions.list()),
-            "session:saved" => Ok(json!([])),
+            "session:saved" => answer(&self.saved),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -255,8 +353,100 @@ impl Core {
         }
     }
 
-    /// The app is quitting: the sessions are ended and waited for.
+    fn data_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
+        let failed = |e: rusqlite::Error| CoreError::Failed(e.to_string());
+        let now = crate::util::now_ms();
+        match channel {
+            "prefs:get" => Ok(self.prefs.get()),
+            "prefs:set" => self.prefs.set(&payload).map_err(CoreError::Failed),
+            "history:search" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct A {
+                    session_id: String,
+                    prefix: String,
+                    limit: u32,
+                }
+                let a: A = args(payload)?;
+                check((1..=500).contains(&a.limit), "limit")?;
+                check(a.prefix.len() <= 4000, "prefix")?;
+                let Some(info) = self.sessions.get(&a.session_id) else {
+                    return Ok(json!([]));
+                };
+                let key = env_key_of(&info.env, info.shell);
+                let cwd = info.cwd.as_ref().map(EnvPath::path);
+                answer(history::search(&self.db(), &key, &a.prefix, a.limit, cwd).map_err(failed)?)
+            }
+            "history:clear" => {
+                history::clear(&self.db()).map_err(failed)?;
+                Ok(Value::Null)
+            }
+            "workspace:save" | "workspace:saveBlocks" => {
+                #[derive(Deserialize)]
+                struct A {
+                    #[serde(alias = "snapshots")]
+                    blocks: BTreeMap<String, String>,
+                }
+                let a: A = args(payload)?;
+                if !self.frozen.load(Ordering::SeqCst) {
+                    let mut db = self.ui_db();
+                    if channel == "workspace:save" {
+                        check(a.blocks.values().all(|j| j.len() <= 4_000_000), "snapshot")?;
+                        workspaces::save(&mut db, &a.blocks, now).map_err(failed)?;
+                    } else {
+                        check(a.blocks.values().all(|j| j.len() <= 32_000_000), "blocks")?;
+                        workspaces::save_blocks(&mut db, &a.blocks, now).map_err(failed)?;
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "workspace:load" => answer(workspaces::load_all(&self.ui_db()).map_err(failed)?),
+            "workspace:loadBlocks" => {
+                answer(workspaces::load_blocks(&self.ui_db()).map_err(failed)?)
+            }
+            "workspace:close" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct A {
+                    space_id: String,
+                    name: String,
+                    path: EnvPath,
+                }
+                let a: A = args(payload)?;
+                if !self.frozen.load(Ordering::SeqCst) {
+                    workspaces::close(&mut self.ui_db(), &a.space_id, &a.name, &a.path, now)
+                        .map_err(failed)?;
+                }
+                Ok(Value::Null)
+            }
+            "workspace:closed" => answer(workspaces::list_closed(&self.ui_db()).map_err(failed)?),
+            "workspace:reopen" => {
+                #[derive(Deserialize, Default)]
+                struct A {
+                    id: Option<i64>,
+                }
+                let a: Option<A> = args(payload)?;
+                let found =
+                    workspaces::take(&self.ui_db(), a.unwrap_or_default().id).map_err(failed)?;
+                Ok(match found {
+                    Some(c) => {
+                        json!({ "id": c.id, "name": c.name, "path": c.path, "json": c.json })
+                    }
+                    None => Value::Null,
+                })
+            }
+            _ => Err(CoreError::Unknown),
+        }
+    }
+
+    /// The app is quitting: the tabs are saved, the sessions are ended and waited for.
     pub fn shutdown(&self) {
+        if self.frozen.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let list = self.sessions.list();
+        let result = saved::save_all(&mut self.db(), &list);
+        self.report(result);
         self.sessions.close_all(Duration::from_secs(5));
     }
 }
