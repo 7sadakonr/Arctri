@@ -7,7 +7,7 @@
  */
 import { webkit, type ElectronApplication, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 /** The window of a fresh profile (1100 x 700) seen through the default interface zoom of 110%. */
@@ -41,6 +41,14 @@ export async function launchTauri(env: Record<string, string>): Promise<{ app: E
   const exited = new Promise<void>((done) => child.once('exit', () => done()));
   const browser = await webkit.launch();
   const page = await browser.newPage({ viewport: view(1100, 700) });
+  // A real window keeps the page's web storage between runs. Here each run has a new browser and a new port, so it is
+  // carried over beside the profile.
+  const stored = join(env['ARCTRI_USER_DATA']!, 'bridge-web-storage.json');
+  if (existsSync(stored)) {
+    await page.addInitScript((items: Record<string, string>) => {
+      for (const [key, value] of Object.entries(items)) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    }, JSON.parse(readFileSync(stored, 'utf8')) as Record<string, string>);
+  }
 
   const control = async (op: 'quit' | 'clipboard'): Promise<unknown> => {
     const to = new URL(url);
@@ -67,6 +75,8 @@ export async function launchTauri(env: Record<string, string>): Promise<{ app: E
       if (child.exitCode === null) {
         // closing a real window unloads the page, which saves what it holds
         await page.evaluate(() => globalThis.dispatchEvent(new Event('pagehide'))).catch(() => undefined);
+        const items = await page.evaluate(() => JSON.stringify(localStorage)).catch(() => undefined);
+        if (items) writeFileSync(stored, items);
         await control('quit').catch(() => undefined);
         const hard = setTimeout(() => child.kill('SIGKILL'), 10_000);
         await exited;
@@ -77,5 +87,7 @@ export async function launchTauri(env: Record<string, string>): Promise<{ app: E
   } as unknown as ElectronApplication;
 
   await page.goto(url);
+  // Electron's first window is well under way when a spec gets it; here the page has only just been asked for
+  await page.waitForFunction(() => '__arctriTest' in globalThis, undefined, { timeout: 30_000 });
   return { app, page };
 }
