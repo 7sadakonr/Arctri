@@ -22,6 +22,11 @@ mod window;
 use tauri::{Manager, RunEvent};
 
 fn main() {
+    // the copy of this program that holds the terminals while the app is closed: no window, nothing of the app
+    #[cfg(unix)]
+    if std::env::args().any(|a| a == arctri_core::daemon::DAEMON_FLAG) {
+        std::process::exit(arctri_core::daemon::run());
+    }
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     // Tests and development runs have a profile of their own and may run beside the installed app.
     let installing = std::env::args().any(|a| a == headless::INSTALL_SKILLS_FLAG);

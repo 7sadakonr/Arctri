@@ -8,7 +8,9 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 pub fn busy_ids(app: &AppHandle) -> Vec<String> {
-    let busy = app.state::<App>().ask("shell:busyIds", Value::Null);
+    // with a background process, closing the app ends nothing, and nothing is listed unless all is to stop
+    let state = app.state::<App>();
+    let busy = state.ask("shell:busyIds", json!({ "all": state.stopping_all() }));
     let ids = busy.as_array().into_iter().flatten();
     ids.filter_map(Value::as_str).map(str::to_owned).collect()
 }
@@ -71,8 +73,9 @@ pub fn confirmed(app: &AppHandle) {
     request(app);
 }
 
-/// "Quit and stop everything". The background daemon is the core's and is ended by its shutdown.
+/// "Quit and stop everything": the terminals of the background process end too.
 pub fn all(app: &AppHandle) {
+    app.state::<App>().stop_all();
     request(app);
 }
 
