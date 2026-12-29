@@ -1,0 +1,84 @@
+/* The terminal fonts, declared as in src/renderer/styles/globals.css. */
+@import '@fontsource/cascadia-mono/400.css';
+@import '@fontsource/cascadia-mono/600.css';
+
+@font-face {
+  font-family: 'Arctri Thai';
+  font-weight: 400;
+  src: url(../../../../node_modules/@fontsource/ibm-plex-sans-thai-looped/files/ibm-plex-sans-thai-looped-thai-400-normal.woff2) format('woff2');
+  unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+@font-face {
+  font-family: 'Arctri Thai';
+  font-weight: 600;
+  src: url(../../../../node_modules/@fontsource/ibm-plex-sans-thai-looped/files/ibm-plex-sans-thai-looped-thai-600-normal.woff2) format('woff2');
+  unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+@font-face {
+  font-family: 'Arctri Symbols';
+  src: url(../../../../src/renderer/assets/fonts/SymbolsNerdFontMono-Regular.woff2) format('woff2');
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0a0a0a;
+  color: #ededed;
+  font: 13px -apple-system, system-ui, sans-serif;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 4px 8px;
+  background: #121212;
+  border-bottom: 1px solid #262626;
+}
+.tabs button {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 14px;
+  background: none;
+  color: #8e8e8e;
+  font: inherit;
+}
+.tabs button[aria-selected='true'] {
+  background: #1a1a1a;
+  color: #ededed;
+}
+.views {
+  position: relative;
+  flex: 1;
+}
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  gap: 1px;
+  background: #262626;
+}
+.pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #0a0a0a;
+}
+.xterm-host {
+  position: absolute;
+  inset: 6px 0 0 8px;
+}
