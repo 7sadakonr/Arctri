@@ -20,7 +20,10 @@ impl EventSink for Sink {
 }
 
 pub fn resources() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../resources")
+        .canonicalize()
+        .expect("the resources folder")
 }
 
 pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
@@ -237,5 +240,44 @@ fn the_file_and_git_channels_answer_for_a_tab() {
         refs[0]["ref"].as_str().unwrap().ends_with("z/b.txt"),
         "{refs}"
     );
+    core.invoke("shell:shutdown", Value::Null).unwrap();
+}
+
+#[test]
+fn an_agent_tab_reports_its_status_through_the_hook_script() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("claude");
+    let hook = resources().join("agent-hooks/arctri-hook.sh");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in --version) echo 9.9.9; exit;; --help) echo '  --settings <f>  --model <m>'; exit;; esac\n\
+         echo '{{\"hook_event_name\":\"Stop\"}}' | sh '{}' claude\nsleep 30\n",
+        hook.display()
+    );
+    std::fs::write(&fake, script).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sink = Arc::new(Sink::default());
+    let core = test_core(dir.path(), sink);
+    core.invoke(
+        "prefs:set",
+        json!({ "agentPaths": { "claude-code:local": fake } }),
+    )
+    .unwrap();
+    let info = core
+        .invoke(
+            "session:create",
+            json!({ "profileId": "local:zsh", "kind": "agent", "cols": 80, "rows": 24,
+                    "cwd": { "env": "local", "path": dir.path() },
+                    "agent": { "adapterId": "claude-code", "options": {} } }),
+        )
+        .unwrap();
+    let id = info["id"].as_str().unwrap();
+    wait_until("the finished status", || {
+        core.invoke("agentStatus:list", Value::Null).unwrap()[0]["state"] == "finished"
+    });
+    core.invoke("session:close", json!({ "id": id })).unwrap();
+    wait_until("the status to go", || {
+        core.invoke("agentStatus:list", Value::Null).unwrap() == json!([])
+    });
     core.invoke("shell:shutdown", Value::Null).unwrap();
 }

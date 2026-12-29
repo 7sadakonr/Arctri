@@ -1,16 +1,25 @@
 //! The running core: what `src/main/index.ts` wires together, and the channels of `src/main/ipc/register.ts`.
 
+use crate::agents::launch::{shell_status_env, ShellStatusInput};
+use crate::agents::manager::{AgentManager, LaunchContext, Settings};
+use crate::agents::parse::{Source, State as AgentState};
+use crate::agents::status::{Status, StatusDeps, StatusService};
 use crate::attachments::Attachments;
 use crate::desktop::{Desktop, SystemDesktop};
 use crate::env_query::EnvQuery;
 use crate::file_watcher::FileWatcher;
 use crate::git::sync::{Activity, GitSyncService, SyncDeps};
 use crate::log::Logger;
+use crate::osc::AgentReport;
 use crate::persistence::prefs::PrefsStore;
 use crate::persistence::{backup, db, history, sessions as saved, workspaces};
 use crate::pty::{NativeBackend, PtyBackend};
 use crate::screens::Screens;
-use crate::session::{FinishedCommand, Options, SessionHooks, SessionManager, SubmitError};
+use crate::session::{
+    AgentLaunch, FinishedCommand, Options, SessionHooks, SessionManager, ShellStatusContext,
+    SubmitError,
+};
+use crate::shell::launch::Env;
 use crate::shell::registry::ProfileRegistry;
 use crate::store::Store;
 use crate::types::*;
@@ -62,6 +71,8 @@ pub struct Core {
     /// Once the sessions are being ended, what the page still reports is no longer what the person left.
     frozen: AtomicBool,
     pub env_query: EnvQuery,
+    pub agents: AgentManager,
+    pub agent_status: Arc<StatusService>,
     pub git_sync: Arc<GitSyncService>,
     pub file_watcher: FileWatcher,
     pub attachments: Attachments,
@@ -106,9 +117,14 @@ impl SyncDeps for Sync {
         };
         let ended = matches!(info.state, SessionState::Exited | SessionState::Failed);
         if ended || (info.kind != SessionKind::Agent && info.running_agent.is_none()) {
-            Activity::Idle
-        } else {
-            Activity::Unknown
+            return Activity::Idle;
+        }
+        match self.0.upgrade().and_then(|c| c.agent_status.state_of(id)) {
+            None | Some(AgentState::Unknown) => Activity::Unknown,
+            Some(AgentState::Working | AgentState::NeedsApproval | AgentState::Starting) => {
+                Activity::Active
+            }
+            Some(_) => Activity::Idle,
         }
     }
     fn emit(&self, channel: &str, payload: Value) {
@@ -131,6 +147,38 @@ impl SyncDeps for Sync {
     }
 }
 
+struct StatusLink(Weak<Core>);
+
+impl StatusDeps for StatusLink {
+    fn accepts_events(&self, id: &str) -> bool {
+        let info = self.0.upgrade().and_then(|c| c.sessions.get(id));
+        info.is_some_and(|i| i.kind == SessionKind::Agent || i.running_agent.is_some())
+    }
+    fn transcript_file(&self, id: &str, path: &str) -> Option<std::path::PathBuf> {
+        match self.0.upgrade()?.sessions.get(id)?.env {
+            EnvRef::Wsl { distro } => Some(crate::files::unc_of(&distro, path).into()),
+            EnvRef::Local => Some(path.into()),
+            EnvRef::Windows => None,
+        }
+    }
+    fn activity(&self, id: &str, activity: Option<&str>) {
+        if let Some(core) = self.0.upgrade() {
+            core.sessions.set_activity(id, activity);
+        }
+    }
+    fn topic(&self, id: &str, topic: Option<&str>) {
+        if let Some(core) = self.0.upgrade() {
+            core.sessions.set_topic(id, topic);
+        }
+    }
+    fn changed(&self, id: &str, status: Option<&Status>) {
+        if let Some(core) = self.0.upgrade() {
+            core.emit("agentStatus:changed", json!({ "id": id, "status": status }));
+            core.git_sync.agent_changed(id);
+        }
+    }
+}
+
 struct Hooks {
     core: Weak<Core>,
 }
@@ -149,8 +197,94 @@ impl SessionHooks for Hooks {
     }
     fn on_info(&self, info: &SessionInfo) {
         if let Some(core) = self.core.upgrade() {
+            core.follow_status(info);
             core.follow_repo(info);
             core.emit("session:changed", info);
+        }
+    }
+    fn agent_launch(
+        &self,
+        spec: &SessionSpec,
+        id: &str,
+        nonce: &str,
+    ) -> Result<AgentLaunch, String> {
+        let core = self.core.upgrade().ok_or("Arctri is quitting")?;
+        let profile = core
+            .registry
+            .get(&spec.profile_id)
+            .ok_or_else(|| format!("Unknown profile: {}", spec.profile_id))?;
+        let events_dir = core.agent_status.watch(id, nonce);
+        let context = LaunchContext {
+            id,
+            nonce,
+            events_dir: &events_dir,
+            settings_path: &core.agent_status.settings_path(id),
+            mcp: None,
+        };
+        match core
+            .agents
+            .launch(spec, &profile, &context, &core.agent_settings())
+        {
+            Ok(l) => {
+                core.agent_status.begin(id, l.launch.agent_id, l.no_hooks);
+                Ok(l.launch)
+            }
+            Err(e) => {
+                core.agent_status.forget(id);
+                Err(e)
+            }
+        }
+    }
+    fn shell_status_env(&self, c: ShellStatusContext) -> Option<Env> {
+        let core = self.core.upgrade()?;
+        let events_dir = core.agent_status.watch(c.id, c.nonce);
+        let resources = &core.paths.resources;
+        let plugin = resources.join("plugin-marketplace").join("plugin");
+        let input = ShellStatusInput {
+            env: c.env,
+            shell: c.shell,
+            nonce: c.nonce,
+            events_dir: &events_dir,
+            settings_path: &core.agent_status.settings_path(c.id),
+            agy_settings_path: &core.agent_status.agy_settings_path(c.id),
+            keep_main_screen: core.prefs.bool("agentNormalBuffer"),
+            script: &resources.join("agent-hooks").join("arctri-hook.sh"),
+            mcp: None,
+            plugin_dir: (core.prefs.bool("claudePluginAuto") && plugin.is_dir())
+                .then_some(plugin.as_path()),
+        };
+        let env = shell_status_env(&input, &|d, p| core.wsl.to_posix(d, p));
+        if env.is_some() {
+            core.agent_status.expect_hooks(c.id);
+        } else {
+            core.agent_status.forget(c.id);
+            let reason = if *c.env == EnvRef::Windows {
+                "no-hooks-windows"
+            } else {
+                "no-hooks-shell"
+            };
+            core.agent_status.no_hooks(c.id, reason);
+        }
+        env
+    }
+    fn extra_shell_env(&self) -> Env {
+        let normal = self
+            .core
+            .upgrade()
+            .is_some_and(|c| c.prefs.bool("agentNormalBuffer"));
+        let names = [
+            "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN",
+            "ARCTRI_NO_ALT_SCREEN",
+        ];
+        names
+            .iter()
+            .filter(|_| normal)
+            .map(|n| (n.to_string(), "1".to_string()))
+            .collect()
+    }
+    fn on_agent_report(&self, id: &str, agent: AgentId, report: &AgentReport) {
+        if let Some(core) = self.core.upgrade() {
+            core.agent_status.report(id, agent, report, Source::Osc7501);
         }
     }
     fn wsl_branch(&self, distro: &str, path: &str) -> Option<String> {
@@ -165,6 +299,7 @@ impl SessionHooks for Hooks {
             if !core.frozen.load(Ordering::SeqCst) {
                 core.report(workspaces::drop_blocks(&core.ui_db(), id));
             }
+            core.agent_status.forget(id);
             core.file_watcher.clear(id);
             core.attached.lock().unwrap().remove(id);
             core.git_sync.detach(id);
@@ -246,7 +381,9 @@ impl Core {
         registry.start_background_refresh();
         let resources = paths.resources.clone();
         let mut options = Options::new(resources.clone());
+        let agent_env = machine.env.clone();
         options.inherited = machine.env;
+        let events_root = paths.user_data.join("agent-events");
         Arc::new_cyclic(|weak| Core {
             sessions: SessionManager::new(
                 Arc::new(Hooks { core: weak.clone() }),
@@ -257,13 +394,15 @@ impl Core {
             events,
             logger,
             store,
-            wsl: machine.wsl,
+            wsl: machine.wsl.clone(),
             registry,
             prefs,
             db: Mutex::new(db),
             ui_db: Mutex::new(ui_db),
             saved: startup,
             frozen: AtomicBool::new(false),
+            agents: AgentManager::new(machine.wsl.clone(), resources.clone(), agent_env),
+            agent_status: StatusService::new(events_root, Box::new(StatusLink(weak.clone()))),
             env_query: EnvQuery::new(resources),
             git_sync: GitSyncService::new(Box::new(Sync(weak.clone())), true),
             file_watcher: FileWatcher::new({
@@ -279,6 +418,42 @@ impl Core {
             desktop: machine.desktop,
             attached: Mutex::default(),
         })
+    }
+
+    fn agent_settings(&self) -> Settings {
+        Settings {
+            overrides: self.prefs.map("agentPaths"),
+            keep_main_screen: self.prefs.bool("agentNormalBuffer"),
+            load_plugin: self.prefs.bool("claudePluginAuto"),
+        }
+    }
+
+    /// The status of a tab follows its process and the agent typed into it.
+    fn follow_status(&self, info: &SessionInfo) {
+        let status = &self.agent_status;
+        match (info.kind, info.agent_id) {
+            (SessionKind::Agent, Some(agent))
+                if matches!(info.state, SessionState::Exited | SessionState::Failed) =>
+            {
+                let code = if info.state == SessionState::Failed {
+                    Some(-1)
+                } else {
+                    info.exit.as_ref().and_then(|e| e.code)
+                };
+                status.exited(&info.id, agent, code);
+            }
+            (SessionKind::Shell, _) => match &info.running_agent {
+                None => status.clear_soon(&info.id),
+                Some(running) => {
+                    status.cancel_clear(&info.id);
+                    if !status.has(&info.id) {
+                        let reason = status.no_hooks_reason(&info.id);
+                        status.begin(&info.id, running.agent_id, reason);
+                    }
+                }
+            },
+            _ => {}
+        }
     }
 
     /// Connects a tab to its git repository when its folder is new or changed, away from the caller: git is asked.
@@ -329,6 +504,16 @@ impl Core {
     /// argument the preload passes, `null` when it passes none. May block: call it off the UI thread.
     pub fn invoke(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         match channel.split_once(':').map(|c| c.0) {
+            _ if matches!(
+                channel,
+                "agents:codexNotifications"
+                    | "agents:agentSkills"
+                    | "agents:antigravityHooks"
+                    | "app:diagnostics"
+            ) =>
+            {
+                Err(CoreError::NotPorted)
+            }
             Some("session" | "profiles") => self.sessions_channel(channel, payload),
             _ if matches!(
                 channel,
@@ -342,6 +527,8 @@ impl Core {
             Some("fs") => self.files_channel(channel, payload),
             Some("git") => self.git_channel(channel, payload),
             Some("agent" | "screen") => self.attachment_channel(channel, payload),
+            Some("agents" | "agentStatus") => self.agent_channel(channel, payload),
+            Some("spaces" | "completion" | "agentTranscript") => Err(CoreError::NotPorted),
             _ => Err(CoreError::Unknown),
         }
     }
@@ -455,11 +642,61 @@ impl Core {
                 Ok(Value::Null)
             }
             "shell:focus" => {
-                self.git_sync.set_focused(payload["focused"] != false);
+                let focused = payload["focused"] != false;
+                self.git_sync.set_focused(focused);
+                self.agent_status.set_focused(focused);
                 Ok(Value::Null)
             }
             "shell:pageLoaded" => Ok(Value::Null),
             "app:logTail" => answer(self.logger.tail(200)),
+            _ => Err(CoreError::Unknown),
+        }
+    }
+
+    fn agent_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
+        #[derive(Deserialize, Default)]
+        #[serde(rename_all = "camelCase", default)]
+        struct A {
+            session_id: Option<String>,
+            kind: String,
+            refresh: bool,
+        }
+        let a: Option<A> = args(payload)?;
+        let a = a.unwrap_or_default();
+        let id = a.session_id.as_deref();
+        match channel {
+            "agents:detect" => Ok(self.agents.detect(a.refresh, &self.agent_settings())),
+            "agentStatus:list" => answer(self.agent_status.list()),
+            "agentStatus:markRead" => {
+                self.agent_status.mark_read(id.filter(|i| *i != "all"));
+                Ok(Value::Null)
+            }
+            "agentStatus:active" => {
+                self.agent_status.set_active(id);
+                Ok(Value::Null)
+            }
+            "agentStatus:input" => {
+                check(matches!(a.kind.as_str(), "interrupt" | "submit"), "kind")?;
+                if let Some(id) = id {
+                    self.agent_status.user_input(id, a.kind == "interrupt");
+                }
+                Ok(Value::Null)
+            }
+            "agentStatus:signal" => {
+                // only a tab that runs an agent may raise a signal
+                let info = id.and_then(|id| self.sessions.get(id));
+                if let Some(info) = info {
+                    let agent = if info.kind == SessionKind::Agent {
+                        info.agent_id
+                    } else {
+                        info.running_agent.as_ref().map(|r| r.agent_id)
+                    };
+                    if let Some(agent) = agent {
+                        self.agent_status.terminal_signal(&info.id, agent);
+                    }
+                }
+                Ok(Value::Null)
+            }
             _ => Err(CoreError::Unknown),
         }
     }

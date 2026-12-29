@@ -400,3 +400,12 @@ impl EnvRef {
         }
     }
 }
+
+/// How an environment is named to a person.
+pub fn env_label(env: &EnvRef) -> String {
+    match env {
+        EnvRef::Windows => "Windows".into(),
+        EnvRef::Local => "macOS".into(),
+        EnvRef::Wsl { distro } => distro.clone(),
+    }
+}
