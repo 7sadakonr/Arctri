@@ -128,3 +128,67 @@ fn unknown_channels_are_left_to_the_shell() {
         Err(CoreError::Failed(_))
     ));
 }
+
+#[test]
+fn preferences_history_tabs_and_layouts_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("preferences.json"),
+        r#"{"prefs":{"theme":"light"},"wslZsh":{}}"#,
+    )
+    .unwrap();
+    let sink = Arc::new(Sink::default());
+    let core = test_core(dir.path(), sink.clone());
+    assert_eq!(
+        core.invoke("prefs:get", Value::Null).unwrap()["theme"],
+        "light"
+    );
+    assert!(dir
+        .path()
+        .join("backup-before-1.0/preferences.json")
+        .exists());
+    let next = core.invoke("prefs:set", json!({ "fontSize": 18 })).unwrap();
+    assert_eq!(
+        (next["fontSize"].clone(), next["theme"].clone()),
+        (json!(18), json!("light"))
+    );
+    core.invoke("workspace:save", json!({ "snapshots": { "s1": "{}" } }))
+        .unwrap();
+    core.invoke(
+        "workspace:saveBlocks",
+        json!({ "blocks": { "gone": "[]" } }),
+    )
+    .unwrap();
+    let info = core
+        .invoke(
+            "session:create",
+            json!({ "profileId": "local:zsh", "kind": "shell", "cols": 80, "rows": 24 }),
+        )
+        .unwrap();
+    let id = info["id"].as_str().unwrap().to_string();
+    wait_until("the prompt", || {
+        core.sessions.get(&id).unwrap().phase == ShellPhase::Editing
+    });
+    core.invoke("session:submit", json!({ "id": id, "command": "true" }))
+        .unwrap();
+    let search = || {
+        core.invoke(
+            "history:search",
+            json!({ "sessionId": id, "prefix": "tr", "limit": 5 }),
+        )
+        .unwrap()
+    };
+    wait_until("the history entry", || search()[0]["command"] == "true");
+    core.invoke("shell:shutdown", Value::Null).unwrap();
+    drop(core);
+
+    let core = test_core(dir.path(), Arc::default());
+    let saved = core.invoke("session:saved", Value::Null).unwrap();
+    assert_eq!(saved[0]["id"], id.as_str());
+    let layouts = core.invoke("workspace:load", Value::Null).unwrap();
+    assert_eq!(layouts, json!({ "s1": "{}" }));
+    assert_eq!(
+        core.invoke("prefs:get", Value::Null).unwrap()["fontSize"],
+        18
+    );
+}

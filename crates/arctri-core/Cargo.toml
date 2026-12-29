@@ -12,6 +12,7 @@ getrandom = "0.2"
 indexmap = "2"
 portable-pty = "0.9"
 regex = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
