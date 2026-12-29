@@ -53,6 +53,7 @@ async function bootstrap(): Promise<void> {
   if (diag['e2e']) {
     (window as unknown as Record<string, unknown>)['__arctriTest'] = {
       screen: (id?: string) => screenText(id ?? useSessions.getState().activeId ?? ''),
+      renders: (id: string) => peekHost(id)?.renders,
       activeId: () => useSessions.getState().activeId,
       sessions: () => Object.values(useSessions.getState().infos),
       setPrefs: (p: import('@shared/prefs').Prefs) => useUi.getState().setPrefs(p),
