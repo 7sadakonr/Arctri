@@ -29,9 +29,13 @@ struct Flow {
 }
 
 impl Flow {
+    /// Counts a batch before it is handed over, so an ack that comes back at once is not lost.
     fn sent(&self, len: usize) {
+        self.state.lock().unwrap().0 += len;
+    }
+    /// Holds the pump while the UI is too far behind.
+    fn wait(&self) {
         let mut s = self.state.lock().unwrap();
-        s.0 += len;
         if s.0 > HIGH {
             while s.0 >= LOW && !s.1 {
                 s = self.changed.wait(s).unwrap();
@@ -100,9 +104,9 @@ impl Pty {
                         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                let len = batch.len();
+                pump.sent(batch.len());
                 on_data(batch);
-                pump.sent(len);
+                pump.wait();
             }
             on_exit(child.wait().map(|s| s.exit_code()).unwrap_or(1));
         });
@@ -185,6 +189,15 @@ mod tests {
             }
         }
         assert_eq!(String::from_utf8(out).unwrap(), "สวัสดี");
+    }
+
+    #[test]
+    fn counts_an_ack_that_arrives_during_delivery() {
+        let flow = Flow::default();
+        flow.sent(HIGH + 1);
+        flow.ack(HIGH + 1);
+        flow.wait();
+        assert_eq!(flow.state.lock().unwrap().0, 0);
     }
 
     #[test]
