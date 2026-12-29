@@ -26,3 +26,6 @@ test-results/
 
 # Rust
 target/
+
+# Written by tauri-build
+src-tauri/gen/

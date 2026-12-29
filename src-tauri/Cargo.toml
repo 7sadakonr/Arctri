@@ -1,0 +1,45 @@
+[package]
+name = "arctri-shell"
+version = "1.0.0-beta"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "Arctri"
+path = "src/main.rs"
+
+[features]
+# A way for end-to-end tests to drive the app; it does nothing without debug assertions.
+e2e = ["dep:tiny_http"]
+# Environment variables for measuring and photographing a release build.
+bench = []
+
+[dependencies]
+arctri-core = { path = "../crates/arctri-core" }
+arboard = "3"
+base64 = "0.22"
+open = "5"
+png = "0.18"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tiny_http = { version = "0.12", optional = true }
+ureq = { version = "3", features = ["json"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+objc2-user-notifications = "0.3"
+objc2-web-kit = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

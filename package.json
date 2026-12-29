@@ -14,6 +14,8 @@
     "build": "electron-vite build",
     "sync:skills": "node scripts/sync-plugin-skills.mjs",
     "preview": "electron-vite preview",
+    "tauri": "tauri",
+    "tauri:web": "vite build --config vite.tauri.config.ts",
     "icon": "node scripts/make-icon.mjs",
     "dmg:bg": "swift scripts/make-dmg-bg.swift",
     "dist": "npm run icon && electron-vite build && electron-builder --win --x64 --publish never && node scripts/collect-release.mjs",
@@ -85,6 +87,8 @@
   "devDependencies": {
     "@playwright/test": "^1.64.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.20.5",
     "@types/react": "^19.2.0",

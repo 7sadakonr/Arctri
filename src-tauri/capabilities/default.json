@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The page only calls the shell's own `ipc` command; it gets no plugin permissions.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

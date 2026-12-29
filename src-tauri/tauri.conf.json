@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Arctri",
+  "mainBinaryName": "Arctri",
+  "version": "../package.json",
+  "identifier": "dev.arctri.app",
+  "build": {
+    "frontendDist": "../out/tauri",
+    "beforeBuildCommand": "npm run tauri:web"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "DeveloperTool",
+    "copyright": "Copyright (c) Arctri contributors",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "../resources/agent-hooks": "agent-hooks",
+      "../resources/bin": "bin",
+      "../resources/plugin-marketplace": "plugin-marketplace",
+      "../resources/shell-integration": "shell-integration",
+      "../node_modules/pdfjs-dist/cmaps": "pdfjs/cmaps",
+      "../node_modules/pdfjs-dist/standard_fonts": "pdfjs/standard_fonts",
+      "../node_modules/pdfjs-dist/wasm": "pdfjs/wasm"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}
