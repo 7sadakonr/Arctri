@@ -2,6 +2,20 @@
 
 Tick an item only when it runs in the Tauri app and a test or a written manual check says so. Note what is not verified.
 
+## Status, 2026-12-30 (macOS)
+
+Every channel below is served by `arctri-core` or the shell; the items are left unticked because they were not checked
+one by one. What was checked:
+
+- End to end: no test fails on the Tauri app while passing on Electron (Electron 62/30 failed/14 skipped, Tauri 60/27/19).
+  The failures shared by both are Windows specs. Eight specs that only run with the page shown as Windows are not verified.
+- Data from a copy of a real 0.7 profile: tabs, spaces, layouts, blocks, history, recent projects and preferences read back;
+  backup made; a second start harmless; the two web-storage keys are carried over.
+- Real window: Cmd+Q prompt, menu bar, file drop path.
+
+Not verified: a real Thai input method, paste and a drag from Finder in the real window, OS notifications, installing from
+the dmg, auto-update and upgrading over the Electron build, any use on Windows or WSL (CI only compiles, tests and builds).
+
 ## Channels (110)
 
 ### agent
