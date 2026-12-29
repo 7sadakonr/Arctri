@@ -2,6 +2,8 @@
 
 ## 0.7.0-beta
 
+- **Agents.** Each teammate and subagent of a Claude Code agent has its own row with a state dot and what it is doing, under the team's task count. A teammate that asks for approval makes the tab ask and is named in the notification, and the tab is finished when the whole team is. Fixed: a teammate showed twice.
+- **Agents.** Claude is told at the start of a session that it runs in Arctri and how to share work. Settings can hold a check per project (such as `npm test`) that a teammate's task must pass before it is completed.
 - **Terminal.** Only one block is open at a time: opening a block folds the one that was open.
 - **Agents list.** The "<1m" age is gone; a working agent shows how long it has been working, counted live.
 - **Agents.** An agent can tell Arctri what it is doing: the `agent_report_status` tool (working, blocked, done, with a one-line message shown under its name) and the same report as an escape sequence (OSC 7501) for CLIs that cannot use MCP. A `notify` tool raises a desktop notification when you are not looking at its tab.

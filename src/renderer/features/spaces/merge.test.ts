@@ -33,6 +33,13 @@ describe('mergeSpace', () => {
     expect(toast).toHaveBeenCalledWith('spaces.mergeQueued', undefined);
   });
 
+  it('only says so when the merge was done at once', async () => {
+    requestMerge.mockResolvedValue({ ok: true, value: { opened: false, queued: false, merged: true } });
+    await mergeSpace(space);
+    expect(toast).toHaveBeenCalledWith('spaces.merged', undefined);
+    expect(switchSpace).not.toHaveBeenCalled();
+  });
+
   it('brings a just-started agent forward once its tab arrives', async () => {
     delete infos['ag'];
     requestMerge.mockResolvedValue({ ok: true, value: { opened: true, queued: true } });

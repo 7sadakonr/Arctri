@@ -81,6 +81,17 @@ describe('the automatic step', () => {
     return { home, p, svc, put, log };
   }
 
+  it('for the installer: installs for the agents that are here, and touches nothing when none is', async () => {
+    const none = setup({});
+    expect(Object.values(await none.svc.installForInstaller()).every((v) => v === 'not-found')).toBe(true);
+    expect(none.p.skillsInstalled).toBe('');
+    expect(none.log.length).toBe(0);
+    const some = setup({ codex: true, agy: true });
+    const out = await some.svc.installForInstaller();
+    expect(out).toEqual({ claude: 'not-found', codex: 'installed', antigravity: 'installed' });
+    expect(existsSync(join(skillsRoot('codex', some.home), 'arctri-help/SKILL.md'))).toBe(true);
+  });
+
   it('installs only for the agents that are here, once, and again when a skill text changes at the same app version', async () => {
     const { home, p, svc, put, log } = setup({ codex: true });
     // claude is pointed at a path that does not exist, so no real `claude plugin` runs here (that step is in claude-plugin.test.ts)

@@ -26,7 +26,7 @@ export function notifyStatus(_prev: AgentStatus | undefined, next: AgentStatus):
   const sound = soundFor(n.kind);
   if (sound === 'done' ? prefs.agentSoundDone : prefs.agentSoundAttention) playAlert(sound, false, next.sessionId);
   const info = useSessions.getState().infos[next.sessionId];
-  const name = AGENT_META[next.agentId].name;
+  const name = next.member?.name ?? AGENT_META[next.agentId].name; // a teammate that asks is named
   const title =
     n.kind === 'hint' ? `${name}: ${tNow('agent.needsAttention')}`
     : n.kind === 'error' ? `${name}: ${tNow('agent.state.error')}`

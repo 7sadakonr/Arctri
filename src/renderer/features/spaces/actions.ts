@@ -66,6 +66,7 @@ async function addAndShow(make: () => Promise<{ ok: true; value: Space } | { ok:
 export async function mergeSpace(space: Space): Promise<void> {
   const r = await api.spaces.requestMerge(space.id);
   if (!r.ok) return toast(tNow('spaces.failed', { error: r.error }), 'error');
+  if (r.value.merged) return toast(tNow('spaces.merged'));
   const agent = agentTabOf(space.id);
   switchSpace(space.id, agent);
   if (!r.value.opened) toast(tNow('spaces.mergeQueued'));

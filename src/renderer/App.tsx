@@ -145,6 +145,7 @@ export function App() {
     const offClosed = api.sessions.onClosed((id) => {
       forgetNotified(id);
       useAgentTeams.getState().set(id, []);
+      useAgentTeams.getState().setTasks(id, []);
       useSessions.getState().remove(id);
       useGitSyncStore.getState().forget(id);
     });
@@ -158,6 +159,7 @@ export function App() {
     });
     const offNotify = api.agentStatus.onNotifyRequest(notifyFromAgent);
     const offTeam = api.agentStatus.onTeam(({ sessionId, members }) => useAgentTeams.getState().set(sessionId, members));
+    const offTasks = api.agentStatus.onTasks(({ sessionId, tasks }) => useAgentTeams.getState().setTasks(sessionId, tasks));
     // an agent reads another agent: the main process asks what that tab shows
     const offScreen = api.screen.onRequest(({ requestId, sessionId, lines }) => {
       if (!peekHost(sessionId)) return void api.screen.reply(requestId, null);
@@ -188,6 +190,7 @@ export function App() {
       offStatus();
       offNotify();
       offTeam();
+      offTasks();
       offSpaces();
       offScreen();
       offUpdate();

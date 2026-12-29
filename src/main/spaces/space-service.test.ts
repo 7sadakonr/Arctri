@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ import type { Space } from '@shared/types/space';
 import { commitFile, git } from '../git/sync-test-repos';
 import { SpaceService, dupName } from './space-service';
 
-function setup(max = 8) {
+function setup(max = 8, auto = false) {
   const root = mkdtempSync(join(tmpdir(), 'arctri-svc-'));
   const dir = join(root, 'proj');
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
@@ -25,6 +25,8 @@ function setup(max = 8) {
   const infos = new Map<string, SessionInfo>();
   let saved: Space[] = [];
   const created: SessionSpec[] = [];
+  const alerts: string[] = [];
+  const sentinel = { auto };
   const svc = new SpaceService({
     store: { save: (s) => void (saved = [...saved.filter((x) => x.id !== s.id), s]), delete: (id) => void (saved = saved.filter((x) => x.id !== id)), load: () => saved },
     settings: () => ({ maxAgentSpaces: max }),
@@ -44,9 +46,12 @@ function setup(max = 8) {
     statusOf: (id) => status.get(id),
     profileFor: () => 'p',
     lastAgent: () => 'claude-code',
-    emit: () => undefined
+    emit: () => undefined,
+    alert: (_id, title, body) => void alerts.push(`${title}: ${body}`),
+    autoMerge: () => sentinel.auto,
+    autoMergeWaitMs: 30
   });
-  return { svc, cwd, dir, written, status, infos, created };
+  return { svc, cwd, dir, written, status, infos, created, alerts, sentinel };
 }
 
 describe('SpaceService', () => {
@@ -167,12 +172,15 @@ describe('SpaceService', () => {
     expect((again as { error: string }).error).toMatch(/Limit reached/);
   });
 
-  it('asks the Space\'s own agent to merge, or starts one when none is running', async () => {
-    const { svc, cwd, written, status, infos } = setup();
+  it('asks the Space\'s own agent to merge when there is a conflict, or starts one when none is running', async () => {
+    const { svc, cwd, dir, written, status, infos } = setup();
     const p = await svc.ensureProject(cwd);
     if (!p.ok) throw new Error('no project');
     const w = await svc.create({ fromSpaceId: p.value.id, open: 'shell' });
     if (!w.ok) throw new Error('create failed');
+    // a conflict is what needs an agent: the worktree and main change the same line
+    commitFile(w.value.path.path, 'a.txt', 'from the worktree\n');
+    commitFile(dir, 'a.txt', 'from main\n');
     // no agent yet: one is started with the merge instructions
     const first = await svc.requestMerge(w.value.id);
     expect(first).toMatchObject({ ok: true, value: { opened: true } });
@@ -185,6 +193,104 @@ describe('SpaceService', () => {
     const second = await svc.requestMerge(w.value.id);
     expect(second).toMatchObject({ ok: true, value: { opened: false } });
     expect(svc.get(w.value.id)!.sessionIds.length).toBe(before);
+  });
+
+  it('merges and removes a worktree by itself on the Merge button, saving what was not committed', async () => {
+    const { svc, cwd, dir } = setup();
+    const p = await svc.ensureProject(cwd);
+    if (!p.ok) throw new Error('no project');
+    const w = await svc.create({ fromSpaceId: p.value.id, open: 'shell' });
+    if (!w.ok) throw new Error('create failed');
+    writeFileSync(join(w.value.path.path, 'new.txt'), 'hello\n');
+    commitFile(dir, 'b.txt', 'main moved\n');
+    expect(await svc.requestMerge(w.value.id)).toMatchObject({ ok: true, value: { merged: true, opened: false } });
+    expect(svc.get(w.value.id)).toBeUndefined();
+    expect(readFileSync(join(dir, 'new.txt'), 'utf8')).toBe('hello\n');
+    expect(existsSync(w.value.path.path)).toBe(false);
+    expect(git(dir, 'branch', '--list', w.value.branch).trim()).toBe('');
+  });
+
+  it('touches nothing when the base branch has uncommitted work', async () => {
+    const { svc, cwd, dir } = setup();
+    const p = await svc.ensureProject(cwd);
+    if (!p.ok) throw new Error('no project');
+    const w = await svc.create({ fromSpaceId: p.value.id, open: 'shell' });
+    if (!w.ok) throw new Error('create failed');
+    writeFileSync(join(w.value.path.path, 'new.txt'), 'hello\n');
+    writeFileSync(join(dir, 'a.txt'), 'edited, not committed\n');
+    const r = await svc.requestMerge(w.value.id);
+    expect(r).toMatchObject({ ok: false });
+    expect(svc.get(w.value.id)).toBeDefined();
+    expect(git(w.value.path.path, 'status', '--porcelain')).toContain('new.txt'); // not committed on the way
+  });
+
+  describe('when its agent finishes', () => {
+    const agentSpace = async (auto: boolean) => {
+      const t = setup(8, auto);
+      const a = await t.svc.create({ cwd: t.cwd, name: 'task', prompt: 'go', caller: { sessionId: 'boss' } });
+      if (!a.ok) throw new Error('create failed');
+      const tab = a.value.sessionIds[0]!;
+      writeFileSync(join(a.value.path.path, 'done.txt'), 'x\n');
+      return { ...t, a: a.value, tab };
+    };
+    const wait = (ms = 1200) => new Promise((r) => setTimeout(r, ms));
+
+    it('merges and removes the worktree an agent opened', async () => {
+      const { svc, status, tab, a, dir } = await agentSpace(true);
+      status.set(tab, 'working');
+      svc.onStatus(tab);
+      status.set(tab, 'finished');
+      svc.onStatus(tab);
+      await wait();
+      expect(svc.get(a.id)).toBeUndefined();
+      expect(readFileSync(join(dir, 'done.txt'), 'utf8')).toBe('x\n');
+    });
+
+    it('does nothing when the agent starts again, when the setting is off, or when there is nothing to merge', async () => {
+      const again = await agentSpace(true);
+      again.status.set(again.tab, 'working');
+      again.svc.onStatus(again.tab);
+      again.status.set(again.tab, 'finished');
+      again.svc.onStatus(again.tab);
+      again.status.set(again.tab, 'working');
+      again.svc.onStatus(again.tab);
+      await wait();
+      expect(again.svc.get(again.a.id)).toBeDefined();
+
+      const off = await agentSpace(false);
+      off.status.set(off.tab, 'working');
+      off.svc.onStatus(off.tab);
+      off.status.set(off.tab, 'finished');
+      off.svc.onStatus(off.tab);
+      await wait();
+      expect(off.svc.get(off.a.id)).toBeDefined();
+
+      const empty = setup(8, true);
+      const e = await empty.svc.create({ cwd: empty.cwd, name: 'empty', prompt: 'go', caller: { sessionId: 'boss' } });
+      if (!e.ok) throw new Error('create failed');
+      empty.status.set(e.value.sessionIds[0]!, 'working');
+      empty.svc.onStatus(e.value.sessionIds[0]!);
+      empty.status.set(e.value.sessionIds[0]!, 'finished');
+      empty.svc.onStatus(e.value.sessionIds[0]!);
+      await wait();
+      expect(empty.svc.get(e.value.id)).toBeDefined();
+    }, 20_000);
+
+    it('tells the person, once, when it cannot merge', async () => {
+      const { svc, status, tab, a, dir, alerts } = await agentSpace(true);
+      writeFileSync(join(dir, 'a.txt'), 'uncommitted on main\n');
+      status.set(tab, 'working');
+      svc.onStatus(tab);
+      status.set(tab, 'finished');
+      svc.onStatus(tab);
+      await wait();
+      expect(svc.get(a.id)).toBeDefined();
+      expect(alerts).toHaveLength(1);
+      status.set(tab, 'finished');
+      svc.onStatus(tab);
+      await wait();
+      expect(alerts).toHaveLength(1); // not again until the agent works again
+    });
   });
 
   it('lets the agent working in a Space merge its own work but not a sibling\'s', async () => {

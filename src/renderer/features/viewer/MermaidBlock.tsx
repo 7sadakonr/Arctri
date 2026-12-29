@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Copy } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { copyText } from '@/lib/clipboard';
 import { useT } from '@/lib/i18n';
 
@@ -111,7 +111,7 @@ function renderDiagram(id: string, code: string, theme: 'dark' | 'light'): Promi
   return next;
 }
 
-export function MermaidBlock({ code }: { code: string }) {
+export const MermaidBlock = memo(function MermaidBlock({ code }: { code: string }) {
   const t = useT();
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, '');
   const hostRef = useRef<HTMLDivElement>(null);
@@ -201,4 +201,4 @@ export function MermaidBlock({ code }: { code: string }) {
       )}
     </div>
   );
-}
+});

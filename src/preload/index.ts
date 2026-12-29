@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { TeamMember, TeamTask } from '@shared/types/team';
 import type { Prefs } from '@shared/prefs';
 import type { EnvironmentRef } from '@shared/types/env';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
@@ -230,7 +231,7 @@ const api = {
     diffText: (id: string): Promise<{ ok: true; value: string } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:diffText', { id }),
     risk: (id: string): Promise<{ ok: true; value: { dirty: boolean; unmerged: number } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:risk', { id }),
     merge: (id: string): Promise<SpaceMergeResult> => ipcRenderer.invoke('spaces:merge', { id }),
-    requestMerge: (id: string): Promise<{ ok: true; value: { opened: boolean; queued: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:requestMerge', { id }),
+    requestMerge: (id: string): Promise<{ ok: true; value: { opened: boolean; queued: boolean; merged: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:requestMerge', { id }),
     remove: (id: string, force: boolean): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:remove', { id, force }),
     send: (id: string, message: string): Promise<{ ok: true; value: { queued: boolean } } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:send', { id, message }),
     getSettings: (spaceId: string): Promise<{ ok: true; root: string; settings: RepoSpaceSettings } | { ok: false }> => ipcRenderer.invoke('spaces:settingsGet', { spaceId }),
@@ -261,7 +262,9 @@ const api = {
     /** `null` status: the tab no longer has one. */
     onChanged: (cb: (v: { id: SessionId; status: AgentStatus | null }) => void): Unsub => subscribe('agentStatus:changed', cb),
     /** The teammates of a Claude Code agent team led from this tab (empty when the team ended). */
-    onTeam: (cb: (v: { sessionId: SessionId; members: Array<{ id?: string; name: string; kind: string }> }) => void): Unsub => subscribe('agent:team', cb),
+    onTeam: (cb: (v: { sessionId: SessionId; members: TeamMember[] }) => void): Unsub => subscribe('agent:team', cb),
+    /** The task list of that team (empty when it has none). */
+    onTasks: (cb: (v: { sessionId: SessionId; tasks: TeamTask[] }) => void): Unsub => subscribe('agent:tasks', cb),
     /** An agent asked for a notification with the `notify` tool. */
     onNotifyRequest: (cb: (v: { sessionId: SessionId; title: string; body: string }) => void): Unsub => subscribe('agent:notify', cb)
   },

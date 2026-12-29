@@ -14,6 +14,7 @@ import { useUpdate } from '@/stores/update';
 import { playAlert } from '../attention/sound';
 import { updateSummary } from '../update/summary';
 import { blockProfiles } from '../launcher/actions';
+import { TaskGateRow } from './TaskGateRow';
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -265,6 +266,12 @@ export function SettingsDialog() {
               </Row>
             );
           })}
+
+        <TaskGateRow gates={prefs.taskGates} save={(taskGates) => void save({ taskGates })} />
+
+        <Row label={t('settings.autoMerge')} hint={t('settings.autoMergeHint')}>
+          <Switch checked={prefs.autoMergeWorktrees} onCheckedChange={(v) => void save({ autoMergeWorktrees: v })} />
+        </Row>
 
         {skills && (
           <Row label={t('settings.agentSkills')} hint={t('settings.agentSkillsHint')}>

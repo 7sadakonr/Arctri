@@ -29,6 +29,7 @@ function PaneGroup({ id }: { id: string }) {
   const group = useLayout((s) => s.groups[id]);
   const focused = useLayout((s) => s.focused === id);
   const tabs = useLayout((s) => s.tabs);
+  const multi = useLayout((s) => Object.keys(s.groups).length > 1);
   const goingAway = useDrag((s) => !!s.info?.sourceAlone && s.info.sourceGroup === id);
   const isNew = useRef(seenGroups.size > 0 && !seenGroups.has(id));
   seenGroups.add(id);
@@ -64,6 +65,9 @@ function PaneGroup({ id }: { id: string }) {
           );
         })}
       </div>
+      {multi && focused && (
+        <div aria-hidden data-testid="focus-frame" className="pointer-events-none absolute inset-0 z-20 border border-[var(--ad-focus-ring)]" />
+      )}
     </div>
   );
 }

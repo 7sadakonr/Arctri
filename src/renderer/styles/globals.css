@@ -94,6 +94,7 @@
   --ad-radius-lg: 12px;
   --ad-drop-fill: color-mix(in srgb, var(--ad-accent) 12%, transparent);
   --ad-drop-ring: color-mix(in srgb, var(--ad-accent) 55%, transparent);
+  --ad-focus-ring: color-mix(in srgb, var(--ad-accent) 55%, transparent);
   --ad-shadow-float: 0 8px 28px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
   color-scheme: dark;
 }

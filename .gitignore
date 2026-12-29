@@ -19,3 +19,7 @@ docs/
 .claude/
 CLAUDE.md
 test-results/
+
+# Local secrets: only .env.example is committed
+.env
+.env.local

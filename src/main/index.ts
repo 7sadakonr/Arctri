@@ -30,6 +30,7 @@ import { WslManager } from './wsl/wsl-manager';
 import { AgentManager } from './agents/agent-manager';
 import { AgentStatusService } from './agents/status-service';
 import { TeamWatcher } from './agents/teams';
+import { gateFolder } from '@shared/agents/task-gate';
 import { buildShellStatusEnv } from './agents/status/shell-env';
 import { antigravityHooksStatus } from './agents/antigravity-hooks';
 import type { EnvironmentRef } from '@shared/types/env';
@@ -59,6 +60,8 @@ else if (!app.isPackaged) {
   app.setPath('userData', `${app.getPath('userData')}-dev${space ? `-${space}` : ''}`);
 }
 
+const INSTALL_SKILLS_FLAG = '--install-agent-skills';
+
 if (process.argv.includes(DAEMON_FLAG)) {
   // The background copy of the app: no window, no Dock icon, no single-instance lock (the app itself holds it). Its own Chromium
   // profile keeps it from touching the app's.
@@ -82,6 +85,30 @@ if (process.argv.includes(DAEMON_FLAG)) {
   app.on('did-become-active', wake);
   void app.whenReady().then(async () => {
     held = await runDaemon((code) => app.exit(code));
+  });
+} else if (process.argv.includes(INSTALL_SKILLS_FLAG)) {
+  // Run by the installer right after it copies the app: puts Arctri's commands in the agents found on this computer, prints how each
+  // one ended as JSON, and leaves. No window, no single-instance lock; the profile is the app's own, so Settings shows the same state.
+  app.dock?.hide();
+  app.on('window-all-closed', () => undefined);
+  void app.whenReady().then(async () => {
+    const timer = setTimeout(() => app.exit(1), 150_000);
+    try {
+      if (app.isPackaged) setResourcesDir(process.resourcesPath);
+      const store = new Store<{ prefs: unknown }>({ name: 'preferences' });
+      const prefs = new PrefsStore({ get: () => store.get('prefs'), set: (v) => store.set('prefs', v) });
+      const service = new AgentSkillsService({
+        marketplaceDir: pluginMarketplaceDir,
+        override: (who) => prefs.get().agentPaths[AgentManager.overrideKey(who === 'claude' ? 'claude-code' : who, { kind: 'local' })],
+        prefs, log: (m, extra) => logger.info(m, extra)
+      });
+      process.stdout.write(`${JSON.stringify(await service.installForInstaller())}\n`);
+      clearTimeout(timer);
+      app.exit(0);
+    } catch (e) {
+      logger.warn('installer skills step failed', e);
+      app.exit(1);
+    }
   });
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -227,6 +254,9 @@ async function start(): Promise<void> {
   const teamRef: { watcher?: TeamWatcher } = {};
   const agentStatus = new AgentStatusService({
     onSubagent: (id, sub) => teamRef.watcher?.noteSubagent(id, sub),
+    onTask: (id, task) => teamRef.watcher?.noteTask(id, task),
+    onRunning: (id, ids) => teamRef.watcher?.noteRunning(id, ids),
+    onInterrupt: (id) => teamRef.watcher?.interrupt(id),
     root: join(app.getPath('userData'), 'agent-events'),
     log: (message, extra) => logger.info(message, extra),
     acceptsEvents: (id) => {
@@ -388,6 +418,8 @@ async function start(): Promise<void> {
     onSession: (info) => hub.attach(info.id),
     emit: (list) => send('spaces:changed', list),
     notify: (message) => logger.info(message),
+    alert: (id, title, body) => send('agent:notify', { sessionId: id, title, body }),
+    autoMerge: () => prefs.get().autoMergeWorktrees,
     runGh,
     screenOf: async (id, lines) => (await screens.request(id, lines)) ?? sessions.recentText(id, lines)
   });
@@ -399,13 +431,22 @@ async function start(): Promise<void> {
       const transcript = agentPath ? transcriptFileOf(a.sessionId, agentPath) : null;
       return [{ id: a.sessionId, agentSessionId: a.agentSessionId, ...(transcript ? { transcript } : {}) }];
     }),
-    onChanged: (sessionId, members) => send('agent:team', { sessionId, members })
+    onChanged: (sessionId, members) => {
+      agentStatus.setTeam(sessionId, members);
+      send('agent:team', { sessionId, members });
+    },
+    onTasks: (sessionId, tasks) => send('agent:tasks', { sessionId, tasks })
   });
   teamRef.watcher = teamWatcher;
   teamWatcher.start();
   const lastAgentNotify = new Map<string, number>();
   const spacesMcp = new SpaceMcpServer({
     service: spaces,
+    taskGate: (_id, dir) => {
+      const gates = prefs.get().taskGates;
+      const folder = gateFolder(gates, dir);
+      return folder ? gates[folder]! : '';
+    },
     cwdOf: (id) => sessions.get(id)?.cwd,
     statusOf: (id) => agentStatus.list().find((a) => a.sessionId === id)?.state,
     report: (id, report) => {

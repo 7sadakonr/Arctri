@@ -1,6 +1,5 @@
 import type { AgentState, AgentStatus } from '@shared/types/agent-status';
 import type { AgentId, SessionInfo } from '@shared/types/session';
-import { tabLabel } from '../attention/status-view';
 
 /** Lower comes first: what needs the user before what is merely running. */
 export function urgency(state: AgentState | undefined, unread: boolean): number {
@@ -27,6 +26,8 @@ export interface AgentRow {
   title: string;
   /** When the state last changed (ms). */
   since: number;
+  /** When the turn began (see AgentStatus.turnSince); the clock of a working agent counts from here. */
+  turnSince: number;
   state: AgentState | undefined;
   unread: boolean;
   /** The one line the agent said about itself (OSC 7501 / agent_report_status), while it is current. */
@@ -37,6 +38,9 @@ export interface AgentRow {
 const AGENT_LABEL: Record<AgentId, string> = { 'claude-code': 'claude', codex: 'codex', antigravity: 'antigravity' };
 const agentIdOf = (i: SessionInfo): AgentId => i.agentId ?? i.runningAgent?.agentId ?? 'claude-code';
 const agentName = (i: SessionInfo): string => AGENT_LABEL[agentIdOf(i)];
+
+/** The name of the session (what the person called it, or the conversation's topic), never the tool it runs right now (`Bash`, `Edit`). */
+const sessionName = (i: SessionInfo): string => (i.titleSource === 'user' ? i.title : (i.agentTopic ?? i.title));
 
 /** Every agent running in any Space (an agent tab, or a shell where one was typed), most urgent first; ties keep tab order. */
 export function agentRows(input: {
@@ -57,7 +61,7 @@ export function agentRows(input: {
     if (info.state === 'exited' || info.state === 'failed') return;
     const st = input.status[id];
     const aid = agentIdOf(info);
-    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, title: (tabLabel(info) || '').trim() || agentName(info), since: st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, ...(st?.message ? { message: st.message } : {}), rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
+    rows.push({ sessionId: id, spaceId: space, n, agent: agentName(info), agentId: aid, title: (sessionName(info) || '').trim() || agentName(info), since: st?.since ?? info.createdAt, turnSince: st?.turnSince ?? st?.since ?? info.createdAt, state: st?.state, unread: !!st?.unread, ...(st?.message ? { message: st.message } : {}), rank: urgency(st?.state, !!st?.unread) * 10_000 + index });
   });
   return rows.sort((a, b) => a.rank - b.rank);
 }
@@ -116,3 +120,41 @@ export function bySpace(rows: AgentRow[], spaceOrder: string[]): Array<{ spaceId
   }
   return out.sort((a, b) => at(a.spaceId) - at(b.spaceId));
 }
+
+export interface SpaceNode {
+  spaceId: string | undefined;
+  /** 0 for a workspace, 1 for a worktree made from one. */
+  depth: number;
+  /** Ids of the workspaces above it, nearest first, so a folded parent can hide it. */
+  ancestors: string[];
+  /** The agents that run in this very Space. */
+  rows: AgentRow[];
+  /** Its own agents plus those of every worktree below it. */
+  allRows: AgentRow[];
+}
+
+/**
+ * Like `bySpace`, but a worktree comes right under the workspace it was made from (the order of the workspaces column: `tree`).
+ * A parent with no agent of its own is still listed when a worktree below it has one, so the worktree never looks like a project.
+ */
+export function bySpaceTree(rows: AgentRow[], tree: Array<{ id: string; depth: number }>): SpaceNode[] {
+  const nodes: SpaceNode[] = [];
+  const stack: Array<{ id: string; depth: number }> = [];
+  for (const t of tree) {
+    while (stack.length > 0 && stack[stack.length - 1]!.depth >= t.depth) stack.pop();
+    nodes.push({ spaceId: t.id, depth: t.depth, ancestors: stack.map((s) => s.id).reverse(), rows: rows.filter((r) => r.spaceId === t.id), allRows: [] });
+    stack.push(t);
+  }
+  for (const n of nodes) n.allRows = nodes.filter((m) => m.spaceId === n.spaceId || m.ancestors.includes(n.spaceId!)).flatMap((m) => m.rows);
+  const known = new Set(tree.map((t) => t.id));
+  const out = nodes.filter((n) => n.allRows.length > 0);
+  const loose = rows.filter((r) => !r.spaceId || !known.has(r.spaceId));
+  if (loose.length > 0) out.push({ spaceId: undefined, depth: 0, ancestors: [], rows: loose, allRows: loose });
+  return out;
+}
+
+/**
+ * The key a folder in the Agents list is folded under. It names the Space only: an agent moves between the state groups as it works,
+ * and a folder the person folded must stay folded in whichever group it turns up in next.
+ */
+export const spaceFoldKey = (spaceId: string): string => `space:${spaceId}`;

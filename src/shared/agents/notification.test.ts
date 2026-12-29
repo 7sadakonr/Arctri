@@ -54,3 +54,13 @@ describe('sound choice', () => {
     for (const k of ['needs-approval', 'waiting', 'hint', 'error'] as const) expect(soundFor(k)).toBe('attention');
   });
 });
+
+describe('a member that asks', () => {
+  it('is announced once each, also when an earlier request comes back to the front', () => {
+    const ledger = new NotificationLedger();
+    const ask = (id: string, askedAt: number) => notificationFor(st({ state: 'needs-approval', since: askedAt, member: { id, name: id, askedAt } }))!.key;
+    expect(ledger.claim('s', ask('a', 1))).toBe(true);
+    expect(ledger.claim('s', ask('b', 2))).toBe(true);
+    expect(ledger.claim('s', notificationFor(st({ state: 'needs-approval', since: 3, member: { id: 'a', name: 'a', askedAt: 1 } }))!.key)).toBe(false);
+  });
+});

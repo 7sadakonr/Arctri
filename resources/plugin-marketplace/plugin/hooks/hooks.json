@@ -1,0 +1,11 @@
+{
+  "description": "Tells Claude it runs inside Arctri, and runs the project's check before a teammate's task is completed. Both do nothing outside Arctri.",
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"", "timeout": 10 }] }
+    ],
+    "TaskCompleted": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/task-completed.sh\"", "timeout": 600 }] }
+    ]
+  }
+}

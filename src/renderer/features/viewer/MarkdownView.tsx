@@ -1,5 +1,5 @@
 import { Check, Copy, ExternalLink, Image as ImageIcon } from 'lucide-react';
-import { isValidElement, useEffect, useMemo, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { isValidElement, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -159,11 +159,16 @@ export function MarkdownView({
   const { meta, body } = useMemo(() => parseFrontmatter(text), [text]);
   const isEmpty = meta.length === 0 && body.trim().length === 0;
 
-  // Fresh slugger on every render pass so heading IDs match `extractHeadings(text)` 1:1.
-  const slug = createSlugger();
+  // Fresh slugger on every render pass so heading IDs match `extractHeadings(text)` 1:1. It is read through a ref because the
+  // components below are made once: new component functions on every render would make React rebuild every heading, image and
+  // diagram below (a Mermaid diagram would blink back to "loading" each time the viewer re-rendered).
+  const slugRef = useRef(createSlugger());
+  slugRef.current = createSlugger();
+  const scrollRefRef = useRef(scrollRef);
+  scrollRefRef.current = scrollRef;
   const makeHeading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
     function Heading({ children }: { children?: ReactNode }) {
-      const id = slug(nodeText(children));
+      const id = slugRef.current(nodeText(children));
       return (
         <Tag id={id} data-heading-id={id}>
           {children}
@@ -178,7 +183,7 @@ export function MarkdownView({
     } catch {
       /* keep raw */
     }
-    const root = scrollRef?.current ?? document;
+    const root = scrollRefRef.current?.current ?? document;
     const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(target) : target.replace(/"/g, '\\"');
     const el =
       root.querySelector(`#${escaped}`) ??
@@ -186,7 +191,7 @@ export function MarkdownView({
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const components: Components = {
+  const components: Components = useMemo(() => ({
     h1: makeHeading('h1'),
     h2: makeHeading('h2'),
     h3: makeHeading('h3'),
@@ -253,7 +258,16 @@ export function MarkdownView({
         </a>
       );
     }
-  };
+  }), [sessionId, rel]);
+
+  const rendered = useMemo(
+    () => (
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+        {body}
+      </ReactMarkdown>
+    ),
+    [body, components]
+  );
 
   if (isEmpty) {
     return (
@@ -275,9 +289,7 @@ export function MarkdownView({
           ))}
         </div>
       )}
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-        {body}
-      </ReactMarkdown>
+      {rendered}
     </div>
   );
 }

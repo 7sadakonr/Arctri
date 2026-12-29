@@ -73,6 +73,24 @@ export async function mergeInto(env: EnvironmentRef, spaceWorktree: string, base
   return { ok: false, reason: conflict ? 'conflict' : 'git', message: conflict ? 'Merge conflict. The merge was aborted; ask the Space\'s agent to rebase.' : errorText(r) };
 }
 
+/** Commits everything not committed yet in a worktree (nothing to commit is fine). */
+export async function commitAll(env: EnvironmentRef, cwd: string, message: string): Promise<Op> {
+  if (!(await isDirty(env, cwd))) return { ok: true, value: undefined };
+  const add = await runGit(env, cwd, ['add', '-A']);
+  if (add.code !== 0) return fail(errorText(add));
+  const r = await runGit(env, cwd, ['-c', 'user.useConfigOnly=false', 'commit', '-m', message], { timeoutMs: 120_000 });
+  return r.code === 0 ? { ok: true, value: undefined } : fail(errorText(r));
+}
+
+/** Brings the latest of `base` into the Space's branch, inside the Space, so a conflict never touches the base. A conflict is aborted. */
+export async function mergeBaseInto(env: EnvironmentRef, spaceWorktree: string, base: string): Promise<SpaceMergeResult> {
+  const r = await runGit(env, spaceWorktree, ['-c', 'user.useConfigOnly=false', 'merge', '--no-edit', base], { timeoutMs: 120_000 });
+  if (r.code === 0) return { ok: true };
+  await runGit(env, spaceWorktree, ['merge', '--abort']);
+  const conflict = /conflict/i.test(r.stdout + r.stderr);
+  return { ok: false, reason: conflict ? 'conflict' : 'git', message: conflict ? 'Merge conflict while bringing in the base branch. The merge was aborted.' : errorText(r) };
+}
+
 /** Removes the worktree folder, then the branch. `force` discards uncommitted and unmerged work. */
 export async function removeWorktree(env: EnvironmentRef, repoRoot: string, path: string, branch: string, force: boolean): Promise<Op> {
   const rm = await runGit(env, repoRoot, ['worktree', 'remove', ...(force ? ['--force'] : []), path], { timeoutMs: 60_000 });

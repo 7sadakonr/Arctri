@@ -3,6 +3,7 @@ import { activityOf } from '@shared/agents/activity';
 import { cleanAgentTopic } from '@shared/agents/topic';
 import type { AgentId } from '@shared/types/agent';
 import type { AgentState, AgentStatusEvent } from '@shared/types/agent-status';
+import type { TeamTaskEvent } from '@shared/types/team';
 
 /** What the hook script writes: the session secret plus the CLI's own payload, untouched. */
 export const envelopeSchema = z.object({
@@ -22,10 +23,72 @@ const claudePayload = z.object({
   /** SessionStart names the model: an id, or an object with `id` / `display_name`. */
   model: z.unknown().optional(),
   transcript_path: z.string().max(1000).optional(),
-  /** SubagentStart / SubagentStop: which subagent. */
+  /** Set on every event that happens inside a subagent or teammate. */
   agent_id: z.string().max(100).optional(),
-  agent_type: z.string().max(100).optional()
+  agent_type: z.string().max(100).optional(),
+  /** PostToolUse: what the tool answered. */
+  tool_response: z.unknown().optional(),
+  /** TaskCreated. */
+  task_id: z.string().max(40).optional(),
+  task_subject: z.string().max(2000).optional(),
+  teammate_name: z.string().max(100).optional(),
+  /** Stop: what still runs in the background. */
+  background_tasks: z.array(z.object({ id: z.string().max(100), type: z.string().max(40), status: z.string().max(40) }).passthrough()).max(200).optional()
 });
+
+const taskUpdateInput = z.object({
+  taskId: z.string().max(40),
+  status: z.enum(['pending', 'in_progress', 'completed', 'deleted']).optional(),
+  owner: z.string().max(200).optional(),
+  subject: z.string().max(2000).optional()
+});
+
+const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+/** A name or subject shown as it is reported: one line, no control characters, cut short. */
+const plain = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, max);
+
+/** The change a hook payload makes to the task list of a team, if it makes one. */
+function taskEvent(p: z.infer<typeof claudePayload>): TeamTaskEvent | undefined {
+  const event = p.hook_event_name;
+  if (event === 'TaskCreated') {
+    if (!p.task_id || !SAFE_ID.test(p.task_id)) return undefined;
+    return {
+      op: 'created', id: p.task_id,
+      ...(p.task_subject ? { subject: plain(p.task_subject, 120) } : {}), ...(p.teammate_name ? { owner: plain(p.teammate_name, 60) } : {})
+    };
+  }
+  if (event !== 'PostToolUse' || p.tool_name !== 'TaskUpdate') return undefined;
+  if ((p.tool_response as { success?: unknown } | undefined)?.success === false) return undefined; // refused, by a check for one
+  const u = taskUpdateInput.safeParse(p.tool_input);
+  if (!u.success || !SAFE_ID.test(u.data.taskId)) return undefined;
+  const { taskId, status, owner, subject } = u.data;
+  return { op: 'update', id: taskId, ...(status ? { status } : {}), ...(owner ? { owner: plain(owner, 60) } : {}), ...(subject ? { subject: plain(subject, 120) } : {}) };
+}
+
+/** What an event that happens inside a subagent or teammate says about that member; null when it says nothing. */
+function memberEvent(p: z.infer<typeof claudePayload>): NonNullable<AgentStatusEvent['subagent']> | null {
+  const id = p.agent_id;
+  if (!id || !SAFE_ID.test(id)) return null;
+  const base = { id, type: (p.agent_type ?? '').replace(/[^A-Za-z0-9 _:.-]/g, '').slice(0, 60) };
+  const tool = p.tool_name ? plain(p.tool_name, 60) : undefined;
+  const asks = { ...base, ...(tool ? { tool } : {}) };
+  switch (p.hook_event_name) {
+    case 'SubagentStart': return { ...base, phase: 'start' };
+    case 'SubagentStop': return { ...base, phase: 'stop' };
+    case 'TeammateIdle': return { ...base, phase: 'idle' };
+    case 'PermissionRequest': return { ...asks, phase: tool === 'AskUserQuestion' ? 'waiting' : 'needs-approval' };
+    case 'Elicitation': return { ...asks, phase: 'waiting' };
+    case 'PreToolUse': {
+      if (tool === 'AskUserQuestion') return { ...asks, phase: 'waiting' };
+      const activity = p.tool_name ? activityOf(p.tool_name, p.tool_input) : undefined;
+      return { ...base, phase: 'tool', ...(activity ? { activity } : {}) };
+    }
+    case 'PostToolUse':
+    case 'PostToolUseFailure':
+    case 'ElicitationResult': return { ...base, phase: 'tool' };
+    default: return null;
+  }
+}
 
 const codexPayload = z.object({
   type: z.string().max(80),
@@ -81,15 +144,17 @@ export function parseClaudeHook(payload: unknown, b: Base): AgentStatusEvent | n
   const p = claudePayload.safeParse(payload);
   if (!p.success) return null;
   const { hook_event_name: event, notification_type: nt, session_id, tool_name } = p.data;
-  if (event === 'SubagentStart' || event === 'SubagentStop') {
-    // only the roster changes; the state placeholder is never reduced (the status service returns before that)
-    const id = p.data.agent_id;
-    if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
-    return {
-      sessionId: b.sessionId, agentId: 'claude-code' as AgentId, state: 'working', timestamp: b.now, source: 'claude-hook', confidence: 'high',
-      ...(session_id ? { agentSessionId: session_id } : {}), detail: { event },
-      subagent: { phase: event === 'SubagentStart' ? 'start' : 'stop', id, type: (p.data.agent_type ?? '').replace(/[^A-Za-z0-9 _:.-]/g, '').slice(0, 60) }
-    };
+  const task = taskEvent(p.data);
+  const head = {
+    sessionId: b.sessionId, agentId: 'claude-code' as AgentId, timestamp: b.now, source: 'claude-hook' as const, confidence: 'high' as const,
+    ...(session_id ? { agentSessionId: session_id } : {})
+  };
+  // these, and whatever happens inside a member, concern the team only: the state placeholder is never reduced
+  const inMember = !!p.data.agent_id || event === 'SubagentStart' || event === 'SubagentStop' || event === 'TeammateIdle';
+  if (inMember || event === 'TaskCreated') {
+    const subagent = inMember ? memberEvent(p.data) : null;
+    if (!subagent && !task) return null;
+    return { ...head, state: 'working', detail: { event }, ...(subagent ? { subagent } : {}), ...(task ? { task } : {}) };
   }
   let state: AgentState | undefined;
   switch (event) {
@@ -114,7 +179,11 @@ export function parseClaudeHook(payload: unknown, b: Base): AgentStatusEvent | n
   return {
     sessionId: b.sessionId, agentId: 'claude-code' as AgentId, state, timestamp: b.now, source: 'claude-hook', confidence: 'high',
     ...(session_id ? { agentSessionId: session_id } : {}),
-    detail: { event, ...(nt ? { notificationType: nt } : {}), ...(tool_name && (event.startsWith('PreToolUse') || event.startsWith('PostToolUse') || event === 'PermissionRequest') ? { tool: tool_name } : {}) }
+    detail: { event, ...(nt ? { notificationType: nt } : {}), ...(tool_name && (event.startsWith('PreToolUse') || event.startsWith('PostToolUse') || event === 'PermissionRequest') ? { tool: tool_name } : {}) },
+    ...(task ? { task } : {}),
+    ...(event === 'Stop' && p.data.background_tasks
+      ? { running: p.data.background_tasks.filter((t) => t.type === 'subagent' && t.status === 'running').map((t) => t.id) }
+      : {})
   };
 }
 
@@ -217,7 +286,7 @@ export function parseEnvelope(text: string, expectedNonce: string, b: Base): Age
     : e.data.agent === 'antigravity' ? parseAntigravityHook(e.data.payload, b)
     : e.data.agent === 'antigravity-title' ? parseAntigravityTitle(e.data.payload, b)
     : parseCodexNotify(e.data.payload, b);
-  if (!ev) return ev;
+  if (!ev || ev.subagent) return ev; // a member's model, activity and transcript are not the tab's
   const claude = e.data.agent === 'claude' ? claudePayload.safeParse(e.data.payload).data : undefined;
   const agy = e.data.agent === 'antigravity' ? antigravityPayload.safeParse(e.data.payload).data : undefined;
   const agyTitle = e.data.agent === 'antigravity-title' ? antigravityTitlePayload.safeParse(e.data.payload).data : undefined;
