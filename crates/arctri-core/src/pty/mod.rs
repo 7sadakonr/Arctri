@@ -8,6 +8,7 @@ pub mod cleanup;
 
 use crate::util::utf16_len;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -21,7 +22,7 @@ const LOW: usize = 512 * 1024;
 /// How long output still arriving after the program exited is waited for.
 const DRAIN: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpawnOptions {
     pub file: String,
     pub args: Vec<String>,

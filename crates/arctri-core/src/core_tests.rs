@@ -49,6 +49,14 @@ pub fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
 /// A core whose shells see an empty home folder, so no history or settings of the person running the tests are
 /// read or written.
 pub fn test_core(dir: &std::path::Path, sink: Arc<Sink>) -> Arc<Core> {
+    test_core_with(dir, sink, |_| {})
+}
+
+pub fn test_core_with(
+    dir: &std::path::Path,
+    sink: Arc<Sink>,
+    change: impl FnOnce(&mut Machine),
+) -> Arc<Core> {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let home = home.to_string_lossy().into_owned();
@@ -61,6 +69,7 @@ pub fn test_core(dir: &std::path::Path, sink: Arc<Sink>) -> Arc<Core> {
     for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"] {
         machine.env.remove(name);
     }
+    change(&mut machine);
     Core::start(
         Paths {
             user_data: dir.to_path_buf(),
@@ -386,4 +395,58 @@ fn agent_settings_files_are_edited_under_the_given_home() {
     let got = ask("app:diagnostics", json!({}));
     assert_eq!(got["agentStatus"]["droppedEvents"], 0);
     core.invoke("shell:shutdown", json!({})).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tab_held_by_the_background_process_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = || {
+        let sink = Arc::new(Sink::default());
+        let core = test_core_with(dir.path(), sink.clone(), |machine| {
+            machine.daemon = Some(crate::daemon::tests::daemon_command());
+            machine.env.insert("ARCTRI_E2E_DAEMON".into(), "1".into());
+        });
+        (core, sink)
+    };
+    let (core, _) = held();
+    let info = core
+        .invoke(
+            "session:create",
+            json!({ "profileId": "local:zsh", "kind": "shell", "cols": 80, "rows": 24 }),
+        )
+        .unwrap();
+    let id = info["id"].as_str().unwrap().to_string();
+    let prompt = |core: &Arc<Core>| {
+        core.sessions
+            .get(&id)
+            .is_some_and(|i| i.phase == ShellPhase::Editing)
+    };
+    wait_until("the prompt", || prompt(&core));
+    let submit = |core: &Arc<Core>, command: &str| {
+        core.invoke("session:submit", json!({ "id": id, "command": command }))
+            .unwrap();
+    };
+    submit(&core, "export KEPT=still-here; echo before-$((1+1))");
+    wait_until("the answer", || prompt(&core));
+    let pid = core.sessions.get(&id).unwrap().pid;
+    assert_eq!(
+        core.invoke("shell:busyIds", json!(null)).unwrap(),
+        json!([])
+    );
+    core.invoke("shell:shutdown", json!(null)).unwrap();
+    drop(core);
+
+    let (core, sink) = held();
+    let back = core.sessions.get(&id).expect("the tab is back");
+    assert_eq!((back.pid, back.state), (pid, SessionState::Running));
+    wait_until("its screen", || {
+        sink.data.lock().unwrap().contains("before-2")
+    });
+    submit(&core, "echo $KEPT");
+    wait_until("the same shell", || {
+        sink.data.lock().unwrap().contains("still-here")
+    });
+    core.invoke("shell:shutdown", json!({ "endTerminals": true }))
+        .unwrap();
 }

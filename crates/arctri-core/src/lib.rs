@@ -16,8 +16,11 @@ pub mod attachments;
 pub mod completion;
 pub mod core;
 mod core_agents;
+mod core_daemon;
 mod core_files;
 mod core_spaces;
+#[cfg(unix)]
+pub mod daemon;
 pub use core_agents::install_agent_skills;
 pub mod desktop;
 pub mod detect;

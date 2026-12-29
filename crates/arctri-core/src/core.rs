@@ -10,6 +10,7 @@ use crate::agents::transcript::read_transcript_file;
 use crate::attachments::Attachments;
 use crate::completion::{self, CompletionDeps, CompletionEngine};
 use crate::core_agents::home_of;
+use crate::core_daemon::Background;
 use crate::core_spaces::{SpaceLink, ToolLink};
 use crate::desktop::{Desktop, SystemDesktop};
 use crate::env_query::{DirEntry, EnvQuery};
@@ -48,6 +49,19 @@ pub struct Machine {
     pub wsl: Arc<dyn Wsl>,
     /// The environment new shells inherit.
     pub env: crate::shell::launch::Env,
+    /// The program and arguments that start the background process (this executable and `--arctri-daemon`);
+    /// `None` keeps every terminal inside the app.
+    pub daemon: Option<Vec<String>>,
+}
+
+/// This executable started again as the daemon. Not for the installer's or the release check's run: those must
+/// not take the terminals of the app the person is using.
+fn own_daemon_command() -> Option<Vec<String>> {
+    let checking = std::env::args().any(|a| a == "--install-agent-skills")
+        || std::env::var_os("ARCTRI_SMOKE_OUT").is_some();
+    let exe = std::env::current_exe().ok()?;
+    let flag = "--arctri-daemon".to_string();
+    (!checking).then(|| vec![exe.to_string_lossy().into_owned(), flag])
 }
 
 impl Default for Machine {
@@ -57,6 +71,7 @@ impl Default for Machine {
             backend: Arc::new(NativeBackend),
             wsl: Arc::new(WslManager::default()),
             env: crate::shell::launch::process_env(),
+            daemon: own_daemon_command(),
         }
     }
 }
@@ -94,6 +109,8 @@ pub struct Core {
     pub spaces: Arc<SpaceService>,
     /// The server agents hand work over through (MCP and the `arctri` command).
     pub mcp: McpServer,
+    /// The process that holds the terminals, when there is one.
+    background: Background,
     pub(crate) last_notify: Mutex<HashMap<String, Instant>>,
     pub(crate) me: Weak<Core>,
     pub(crate) desktop: Arc<dyn Desktop>,
@@ -330,6 +347,7 @@ impl SessionHooks for Hooks {
     }
     fn on_info(&self, info: &SessionInfo) {
         if let Some(core) = self.core.upgrade() {
+            core.background.remember(info);
             core.follow_status(info);
             core.follow_repo(info);
             core.emit("session:changed", info);
@@ -445,6 +463,7 @@ impl SessionHooks for Hooks {
                 core.report(workspaces::drop_blocks(&core.ui_db(), id));
             }
             core.agent_status.forget(id);
+            core.background.forget(id);
             core.mcp.revoke(id);
             core.spaces.session_closed(id);
             core.last_notify.lock().unwrap().remove(id);
@@ -525,6 +544,8 @@ impl Core {
         let mut startup = saved::load(&db).unwrap_or_default();
         startup.retain(|s| s.kind == "shell");
         let spaces_saved = crate::persistence::spaces::load(&db).unwrap_or_default();
+        let background = Background::connect(&machine, &prefs, &paths.user_data, &logger);
+        let backend = background.backend().unwrap_or(machine.backend);
         let registry = ProfileRegistry::new(machine.wsl.clone(), store.clone());
         // Windows shells are known at once; WSL is probed in the background so it never delays the window.
         registry.start_background_refresh();
@@ -558,13 +579,14 @@ impl Core {
                 mcp,
                 last_notify: Mutex::default(),
                 me: weak.clone(),
+                background,
                 completion: CompletionEngine::new(
                     Arc::new(CompletionLink(weak.clone())),
                     Duration::from_millis(1500),
                 ),
                 sessions: SessionManager::new(
                     Arc::new(Hooks { core: weak.clone() }),
-                    machine.backend,
+                    backend,
                     options,
                 ),
                 paths,
@@ -602,6 +624,7 @@ impl Core {
                 attached: Mutex::default(),
             }
         });
+        core.background.take_over(&core);
         core.teams.start();
         core.restore_spaces();
         core
@@ -851,9 +874,15 @@ impl Core {
 
     fn app_channel(&self, channel: &str, payload: Value) -> Result<Value, CoreError> {
         match channel {
-            "shell:busyIds" => answer(self.sessions.busy_ids()),
+            // closing the window ends nothing while the background process holds the terminals; "Quit and stop
+            // everything" asks with `all`
+            "shell:busyIds" => answer(if self.background.holds() && payload["all"] != true {
+                Vec::new()
+            } else {
+                self.sessions.busy_ids()
+            }),
             "shell:shutdown" => {
-                self.shutdown();
+                self.shutdown(payload["endTerminals"] == true);
                 Ok(Value::Null)
             }
             "shell:focus" => {
@@ -1031,14 +1060,23 @@ impl Core {
     }
 
     /// The app is quitting: the tabs are saved, the sessions are ended and waited for.
-    pub fn shutdown(&self) {
+    /// Saves the tabs and ends every session, once. With the background process the terminals stay where they
+    /// are, unless `end_terminals`.
+    pub fn shutdown(&self, end_terminals: bool) {
         if self.frozen.swap(true, Ordering::SeqCst) {
             return;
         }
         let list = self.sessions.list();
         let result = saved::save_all(&mut self.db(), &list);
         self.report(result);
-        self.sessions.close_all(Duration::from_secs(5));
+        if self.background.holds() && !end_terminals {
+            // the last changes reach the background process first
+            self.sessions.detach_all();
+            self.background.detach();
+        } else {
+            self.sessions.close_all(Duration::from_secs(5));
+            self.background.shutdown();
+        }
         self.mcp.stop();
     }
 }
