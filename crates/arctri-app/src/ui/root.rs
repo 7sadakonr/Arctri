@@ -29,8 +29,14 @@ pub struct AppView {
 
 impl AppView {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_in(&store, window, |view, _, window, cx| {
+        crate::platform::init(&store, window, cx);
+        cx.observe_in(&store, window, |view, store, window, cx| {
             view.follow_prefs(window, cx);
+            // with no terminal to hold the keyboard, the window does
+            let store = store.read(cx);
+            if store.overlay.is_none() && store.tabs.is_empty() {
+                window.focus(&view.focus, cx);
+            }
             cx.notify();
         })
         .detach();
@@ -112,7 +118,7 @@ impl Render for AppView {
             store.prefs.sidebar_open,
             store.overlay,
         );
-        div()
+        crate::platform::commands::handlers(div(), &self.store)
             .key_context("Arctri")
             .track_focus(&self.focus)
             .relative()
@@ -182,6 +188,10 @@ impl Render for AppView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    // the palette grows downwards from where it opens
+                    .when(which == Overlay::Palette, |s| {
+                        s.items_start().pt(gpui::relative(0.1))
+                    })
                     .bg(black().opacity(0.5))
                     .occlude()
                     .on_mouse_down(

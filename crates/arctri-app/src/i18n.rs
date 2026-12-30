@@ -87,6 +87,17 @@ pub fn t(cx: &App, key: &str) -> SharedString {
     cx.global::<I18n>().get(key)
 }
 
+/// The English and the Thai text of a key, for a search that understands both.
+pub fn both(cx: &App, key: &str) -> (SharedString, SharedString) {
+    let tables = cx.global::<I18n>();
+    let find = |table: &Table| {
+        table
+            .get(key)
+            .map_or_else(|| "".into(), |v| v.clone().into())
+    };
+    (find(&tables.en), find(&tables.th))
+}
+
 /// `t` with `{name}` placeholders filled in.
 pub fn tf(cx: &App, key: &str, params: &[(&str, &str)]) -> SharedString {
     fill(&t(cx, key), params).into()

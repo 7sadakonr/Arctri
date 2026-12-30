@@ -1,5 +1,6 @@
 //! What the window shows: the state every view reads, changed only here or through the methods here.
 use crate::backend::{Backend, Incoming};
+use crate::platform::recent;
 use crate::terminal::session::{GridSize, Session};
 use crate::terminal::view::{Metrics, TerminalView};
 use arctri_core::types::{SessionInfo, ShellProfile};
@@ -63,10 +64,11 @@ impl Default for UpdatePrefs {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentProject {
     pub env: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub distro: Option<String>,
     pub path: String,
     pub opened_at: f64,
@@ -108,6 +110,16 @@ impl Default for Prefs {
             recent_projects: Vec::new(),
         }
     }
+}
+
+/// What a new tab starts with. Everything left out is the default.
+#[derive(Default)]
+pub struct Launch {
+    pub profile: Option<String>,
+    /// The folder, as the core's `EnvPath` (`{env, path, distro?}`).
+    pub cwd: Option<Value>,
+    /// A command line submitted once the shell is at its prompt.
+    pub command: Option<String>,
 }
 
 pub struct Tab {
@@ -197,6 +209,7 @@ impl Store {
             .prefs
             .default_profile
             .as_deref()
+            .filter(|id| !id.is_empty())
             .or(self.default_profile_id.as_deref());
         self.profiles
             .iter()
@@ -211,8 +224,25 @@ impl Store {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let env = if cfg!(windows) { "windows" } else { "local" };
+        let cwd = cwd.map(|path| json!({ "env": env, "path": path }));
+        let launch = Launch {
+            cwd,
+            ..Launch::default()
+        };
+        self.open(launch, window, cx);
+    }
+
+    /// Opens a shell tab. A folder that opened is put on top of the recent projects.
+    pub fn open(&mut self, launch: Launch, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        let profile = self.default_profile().cloned();
+        let submitter = backend.clone();
+        let profile = launch
+            .profile
+            .as_deref()
+            .and_then(|id| self.profiles.iter().find(|p| p.id == id))
+            .or_else(|| self.default_profile())
+            .cloned();
         let size = GridSize { cols: 80, rows: 24 };
         let scrollback = self.prefs.scrollback as usize;
         cx.spawn_in(window, async move |this, cx| {
@@ -234,9 +264,8 @@ impl Store {
                 };
                 let mut spec = json!({ "profileId": profile, "kind": "shell", "presentation": "classic",
                                        "cols": size.cols, "rows": size.rows });
-                if let Some(path) = cwd {
-                    let env = if cfg!(windows) { "windows" } else { "local" };
-                    spec["cwd"] = json!({ "env": env, "path": path });
+                if let Some(cwd) = &launch.cwd {
+                    spec["cwd"] = cwd.clone();
                 }
                 let info = backend
                     .call("session:create", spec)
@@ -245,15 +274,54 @@ impl Store {
                 anyhow::Ok(serde_json::from_value::<SessionInfo>(info)?)
             }
             .await;
+            let id = opened.as_ref().ok().map(|info| info.id.clone());
             let _ = this.update_in(cx, |store, window, cx| {
                 match opened {
-                    Ok(info) => store.add_tab(info, size, scrollback, window, cx),
+                    Ok(info) => {
+                        if let Some(cwd) = &launch.cwd {
+                            store.remember_project(cwd, cx);
+                        }
+                        store.add_tab(info, size, scrollback, window, cx)
+                    }
                     Err(e) => store.error = Some(e.to_string()),
                 }
                 cx.notify();
             });
+            let (Some(id), Some(command)) = (id, launch.command) else {
+                return;
+            };
+            // the shell takes a command only once its prompt is up
+            for _ in 0..40 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let payload = json!({ "id": id, "command": command });
+                match submitter.call("session:submit", payload).await {
+                    Ok(Ok(answer)) if answer["ok"] != true => continue,
+                    _ => break,
+                }
+            }
         })
         .detach();
+    }
+
+    fn remember_project(&mut self, cwd: &Value, cx: &mut Context<Self>) {
+        let (Some(env), Some(path)) = (cwd["env"].as_str(), cwd["path"].as_str()) else {
+            return;
+        };
+        if recent::is_home_folder(path) {
+            return;
+        }
+        let entry = RecentProject {
+            env: env.into(),
+            distro: cwd["distro"].as_str().map(str::to_string),
+            path: path.into(),
+            opened_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_millis() as f64),
+        };
+        let next = recent::push(&self.prefs.recent_projects, entry);
+        self.set_prefs(json!({ "recentProjects": next }), cx);
     }
 
     fn add_tab(

@@ -4,7 +4,7 @@ use gpui::{App, Entity, Window};
 use std::time::Duration;
 
 /// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
-/// separated list of steps done first: `terminal`, `settings`, `palette`, or a keystroke in GPUI's notation.
+/// separated list of steps done first: `terminal`, `settings`, `palette`, `size:640x400`, or a keystroke in GPUI's notation.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -27,12 +27,18 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                         "palette" => Some(Overlay::Palette),
                         _ => None,
                     };
-                    if step == "terminal" {
+                    let size = step.strip_prefix("size:").and_then(|s| s.split_once('x'));
+                    if let Some((Ok(w), Ok(h))) = size.map(|(w, h)| (w.parse(), h.parse())) {
+                        window.resize(gpui::size(gpui::px(w), gpui::px(h)));
+                    } else if step == "terminal" {
                         store.update(cx, |s, cx| s.open_terminal(None, window, cx));
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));
                     } else if let Ok(key) = gpui::Keystroke::parse(step) {
-                        window.dispatch_keystroke(key, cx);
+                        window.dispatch_keystroke(key.clone(), cx);
+                        // buttons click when the key comes up
+                        let up = gpui::KeyUpEvent { keystroke: key };
+                        window.dispatch_event(gpui::PlatformInput::KeyUp(up), cx);
                     }
                 });
                 timer(700).await;
