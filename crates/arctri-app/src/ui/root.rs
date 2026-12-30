@@ -158,8 +158,7 @@ impl Render for AppView {
             .font_family(theme::FONT)
             .text_size(sz(13.0))
             .on_action(cx.listener(|view, _: &NewTab, window, cx| {
-                view.store
-                    .update(cx, |s, cx| s.open_terminal(None, window, cx));
+                view.store.update(cx, |s, cx| s.open_here(None, window, cx));
             }))
             .on_action(cx.listener(|view, _: &CloseTab, window, cx| {
                 view.store.update(cx, |s, cx| s.close_front(window, cx));

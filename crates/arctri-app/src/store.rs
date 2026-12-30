@@ -10,7 +10,7 @@ use crate::terminal::view::{AgentAction, Metrics, TermEvent, TerminalView};
 use crate::ui::transcript::TranscriptView;
 use crate::ui::viewer::{FileEvent, FileView};
 use crate::windows;
-use arctri_core::types::{SessionInfo, SessionState, ShellProfile};
+use arctri_core::types::{SessionInfo, SessionKind, SessionState, ShellProfile};
 use gpui::{
     prelude::*, AnyWindowHandle, Context, Entity, EventEmitter, PromptButton, PromptLevel,
     Subscription, Window,
@@ -130,6 +130,17 @@ pub struct Launch {
     pub command: Option<String>,
     /// Start an agent instead of a shell: the core's `AgentSpec`.
     pub agent: Option<Value>,
+    /// The session whose workspace the new tab joins, wherever in the disk its folder is.
+    pub beside: Option<String>,
+}
+
+/// The workspace of `spaces:list` that holds a session.
+fn space_of<'a>(spaces: &'a Value, session: &str) -> Option<&'a Value> {
+    spaces.as_array()?.iter().find(|space| {
+        space["sessionIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(session)))
+    })
 }
 
 pub struct Tab {
@@ -256,6 +267,31 @@ impl Store {
             .or_else(|| self.profiles.first())
     }
 
+    /// The files below `cwd` that hold edits not on disk yet, as paths from it written with `/`.
+    pub fn unsaved_in(&self, cwd: &str, cx: &gpui::App) -> HashSet<String> {
+        let in_folder = |session: &str| {
+            self.tabs.iter().any(|t| {
+                t.info.id == session && t.info.cwd.as_ref().is_some_and(|c| c.path() == cwd)
+            })
+        };
+        self.layout
+            .tabs
+            .values()
+            .filter_map(|tab| match tab {
+                TabRef::File(file)
+                    if self
+                        .files
+                        .get(&file.key)
+                        .is_some_and(|f| f.read(cx).is_dirty())
+                        && in_folder(&file.session_id) =>
+                {
+                    Some(file.file_path().replace('\\', "/"))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Opens a shell tab, in `cwd` or where the shell starts by itself.
     pub fn open_terminal(
         &mut self,
@@ -267,6 +303,34 @@ impl Store {
         let cwd = cwd.map(|path| json!({ "env": env, "path": path }));
         let launch = Launch {
             cwd,
+            ..Launch::default()
+        };
+        self.open(launch, window, cx);
+    }
+
+    /// A new terminal that carries on from the tab in front, as the + of a pane does: its shell (the default one
+    /// for an agent tab) unless `profile` names another, its folder as it is now, and its workspace.
+    pub fn open_here(
+        &mut self,
+        profile: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let front = self
+            .layout
+            .active_session()
+            .and_then(|id| self.tabs.iter().find(|t| t.info.id == id))
+            .map(|t| &t.info);
+        let launch = Launch {
+            profile: profile.or_else(|| {
+                front
+                    .filter(|i| i.kind == SessionKind::Shell)
+                    .map(|i| i.profile_id.clone())
+            }),
+            cwd: front
+                .and_then(|i| i.cwd.as_ref())
+                .and_then(|c| serde_json::to_value(c).ok()),
+            beside: front.map(|i| i.id.clone()),
             ..Launch::default()
         };
         self.open(launch, window, cx);
@@ -310,10 +374,24 @@ impl Store {
                 if let Some(cwd) = &launch.cwd {
                     spec["cwd"] = cwd.clone();
                 }
-                let info = backend
-                    .call("session:create", spec)
-                    .await?
-                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                // the workspace's own folder, for when the one followed from the tab in front is gone
+                let mut home = None;
+                if let Some(beside) = &launch.beside {
+                    let spaces = backend
+                        .call("spaces:list", Value::Null)
+                        .await?
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                    if let Some(space) = space_of(&spaces, beside) {
+                        spec["spaceId"] = space["id"].clone();
+                        home = Some(space["path"].clone()).filter(|p| Some(p) != launch.cwd.as_ref());
+                    }
+                }
+                let mut made = backend.call("session:create", spec.clone()).await?;
+                if let (true, Some(home)) = (made.is_err(), home) {
+                    spec["cwd"] = home;
+                    made = backend.call("session:create", spec).await?;
+                }
+                let info = made.map_err(|e| anyhow::anyhow!("{e:?}"))?;
                 anyhow::Ok(serde_json::from_value::<SessionInfo>(info)?)
             }
             .await;
@@ -321,7 +399,8 @@ impl Store {
             let _ = this.update_in(cx, |store, window, cx| {
                 match opened {
                     Ok(info) => {
-                        if let Some(cwd) = &launch.cwd {
+                        // a folder carried over from another tab was not opened as a project
+                        if let Some(cwd) = launch.cwd.as_ref().filter(|_| launch.beside.is_none()) {
                             store.remember_project(cwd, cx);
                         }
                         store.add_tab(info, size, scrollback, window, cx)

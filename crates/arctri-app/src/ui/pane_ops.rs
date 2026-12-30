@@ -15,6 +15,7 @@ fn like(info: &SessionInfo) -> Launch {
             .then_some(info.agent_id)
             .flatten()
             .map(|id| json!({ "adapterId": id, "options": {} })),
+        beside: Some(info.id.clone()),
     }
 }
 

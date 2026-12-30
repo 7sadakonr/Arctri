@@ -1,7 +1,6 @@
-//! The file tree: the files below the tab's folder, with what git says about them.
+//! The file tree: the files below the tab's folder, with a dot on those holding edits that are not saved.
 use super::super::components::{file_image, icon};
-use super::super::files::{self, Marks, Row};
-use super::super::git::Mark;
+use super::super::files::{self, Row};
 use super::super::theme::{self, palette, sz};
 use super::{widgets, Edit, SidePanel};
 use crate::i18n::{t, tf};
@@ -14,6 +13,7 @@ use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::Sizable as _;
 use serde_json::json;
+use std::collections::HashSet;
 
 const ROW_H: f32 = 26.0;
 
@@ -84,14 +84,18 @@ impl SidePanel {
                 "tree",
                 count,
                 cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                    let marks = Marks::new(this.changes().map_or(&[], |c| &c.files));
+                    let unsaved = this
+                        .tab
+                        .as_ref()
+                        .map(|tab| this.store.read(cx).unsaved_in(&tab.cwd, cx))
+                        .unwrap_or_default();
                     let lines = this.tree_lines(cx);
                     lines
                         .into_iter()
                         .skip(range.start)
                         .take(range.len())
                         .map(|line| match line {
-                            Line::Entry(row) => this.tree_row(row, &marks, cx),
+                            Line::Entry(row) => this.tree_row(row, &unsaved, cx),
                             Line::Name { depth, is_dir } => this.name_row(depth, is_dir, cx),
                         })
                         .collect()
@@ -125,12 +129,17 @@ impl SidePanel {
             .into_any_element()
     }
 
-    fn tree_row(&mut self, row: Row, marks: &Marks, cx: &mut Context<Self>) -> AnyElement {
+    fn tree_row(
+        &mut self,
+        row: Row,
+        unsaved: &HashSet<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = palette(cx);
         let selected = self
             .data()
             .is_some_and(|d| d.selected.as_ref() == Some(&row.path));
-        let mark = marks.of(&row);
+        let edited = !row.is_dir && unsaved.contains(&row.path.replace('\\', "/"));
         let dim = row.name.starts_with('.');
         let color = if dim { p.subtle } else { p.fg };
         let panel = cx.entity().downgrade();
@@ -169,19 +178,9 @@ impl SidePanel {
                     .text_color(color)
                     .child(row.name.clone()),
             )
-            .children(mark.map(|mark| {
-                let color = match mark {
-                    Mark::Added => p.ok,
-                    Mark::Deleted | Mark::Conflicted => p.danger,
-                    _ => p.warn,
-                };
-                div()
-                    .flex_none()
-                    .font_family(theme::FONT_MONO_MEDIUM)
-                    .text_size(sz(10.0))
-                    .text_color(color)
-                    .child(mark.letter())
-            }))
+            .when(edited, |s| {
+                s.child(div().size(sz(6.0)).flex_none().rounded_full().bg(p.fg))
+            })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.click_row(&click_row, event.click_count(), window, cx);

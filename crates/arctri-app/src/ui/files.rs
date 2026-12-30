@@ -1,5 +1,4 @@
 //! The rows of the file tree (`FilesView.tsx`): what is listed, what is open, what the filter keeps.
-use super::git::{ChangedFile, Mark};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
@@ -112,44 +111,6 @@ pub fn rows(tree: &Tree, expanded: &HashSet<String>, filter: &str, sep: char) ->
     walk.rows
 }
 
-/// The git mark of every changed path and of each folder above it.
-#[derive(Default)]
-pub struct Marks {
-    files: HashMap<String, Mark>,
-    folders: HashMap<String, Mark>,
-}
-
-impl Marks {
-    pub fn new(changes: &[ChangedFile]) -> Self {
-        let mut marks = Marks::default();
-        for f in changes {
-            let path = f.path.replace('\\', "/");
-            let path = path.trim_end_matches('/');
-            let mark = Mark::of(&f.status);
-            marks.files.insert(path.to_string(), mark);
-            let mut at = path;
-            while let Some((dir, _)) = at.rsplit_once('/') {
-                marks
-                    .folders
-                    .entry(dir.to_string())
-                    .or_insert(Mark::Modified);
-                at = dir;
-            }
-        }
-        marks
-    }
-
-    pub fn of(&self, row: &Row) -> Option<Mark> {
-        let path = row.path.replace('\\', "/");
-        match self.files.get(&path) {
-            Some(mark) => Some(*mark),
-            // an open folder shows its marks on the rows inside it
-            None if row.is_dir && !row.open => self.folders.get(&path).copied(),
-            None => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,22 +148,6 @@ mod tests {
         let found = rows(&tree(), &HashSet::new(), "MAIN", '/');
         assert_eq!(names(&found), ["src", "main.rs"]);
         assert!(found[0].open);
-    }
-
-    #[test]
-    fn marks_files_and_closed_folders() {
-        let changes = [ChangedFile {
-            path: "src/main.rs".into(),
-            status: " M".into(),
-            added: 1,
-            deleted: 0,
-        }];
-        let marks = Marks::new(&changes);
-        let closed = rows(&tree(), &HashSet::new(), "", '/');
-        assert_eq!(marks.of(&closed[0]), Some(Mark::Modified));
-        let open = rows(&tree(), &HashSet::from(["src".to_string()]), "", '/');
-        assert_eq!(marks.of(&open[0]), None);
-        assert_eq!(marks.of(&open[1]), Some(Mark::Modified));
     }
 
     #[test]

@@ -559,8 +559,7 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
                     .cwd
                     .as_ref()
                     .and_then(|c| serde_json::to_value(c).ok()),
-                command: None,
-                agent: None,
+                ..Launch::default()
             };
             s.close_tab(&id, window, cx);
             s.open(launch, window, cx);

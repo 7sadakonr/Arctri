@@ -1,4 +1,4 @@
-//! The ends of the top row: the logo beside the traffic lights (macOS) or menus and window buttons (Windows), what
+//! The ends of the top row: room for the traffic lights (macOS) or menus and window buttons (Windows), what
 //! waits for the person and the side panel. On macOS the tab strips of the top panes fill the row between them.
 use super::actions::ToggleSidePanel;
 use super::components::{agent_logo, icon, icon_button};
@@ -341,11 +341,14 @@ pub fn merged() -> bool {
 /// The height of the top row (design px).
 pub const HEIGHT: f32 = 42.0;
 
-/// Room the traffic lights and the logo take at the left of the top row, in real pixels and design px.
-pub fn left_room(window: &Window) -> (f32, f32) {
+/// Room the traffic lights take at the left of the top row, in real pixels.
+pub fn left_room(window: &Window) -> f32 {
     // the lights leave with the title bar in full screen
-    let lights = if window.is_fullscreen() { 6.0 } else { 74.0 };
-    (lights, 30.0)
+    if window.is_fullscreen() {
+        6.0
+    } else {
+        74.0
+    }
 }
 
 /// Room the bell and the side panel button take at the right of the top row (design px).
@@ -374,7 +377,6 @@ impl Render for TitleBar {
                     s.pl(sz(14.0))
                 }
             })
-            .child(logo(18.0, cx))
             .children(menus);
         let right = div()
             .h_full()

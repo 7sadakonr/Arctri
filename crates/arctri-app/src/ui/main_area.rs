@@ -253,7 +253,7 @@ impl MainArea {
         let store = self.store.read(cx);
         let rail = !store.aux && store.prefs.spaces_rail_open;
         let side = store.prefs.sidebar_open;
-        let (lights, logo) = titlebar::left_room(window);
+        let lights = titlebar::left_room(window);
         drag_area(div())
             .h(sz(titlebar::HEIGHT))
             .flex_none()
@@ -262,7 +262,6 @@ impl MainArea {
             .flex()
             .when(place.left && !rail, |s| {
                 s.child(div().flex_none().w(gpui::px(lights)))
-                    .child(div().flex_none().w(sz(logo)))
             })
             .when(place.right && !side, |s| s.pr(sz(titlebar::RIGHT_ROOM)))
     }
