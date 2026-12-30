@@ -119,6 +119,21 @@ impl Backend {
         );
     }
 
+    /// Types a command into a new shell once its prompt is up.
+    pub fn send_when_ready(&self, id: String, command: String) {
+        let core = self.core.clone();
+        std::thread::spawn(move || {
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let payload = serde_json::json!({ "id": id, "command": command });
+                match core.invoke("session:submit", payload) {
+                    Ok(answer) if answer["ok"] != true => continue,
+                    _ => break,
+                }
+            }
+        });
+    }
+
     /// Saves and lets go of the sessions. Blocks: the app is quitting.
     pub fn shutdown(&self, end_terminals: bool) {
         let payload = serde_json::json!({ "endTerminals": end_terminals });

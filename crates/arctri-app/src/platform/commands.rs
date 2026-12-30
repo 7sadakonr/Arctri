@@ -2,8 +2,10 @@
 //! title or an enabled state is written once; the shortcut shown is the one that is really bound.
 use super::{recent, request, system, Request, REPO};
 use crate::i18n::{t, tf};
+use crate::layout::Edge;
 use crate::store::{Launch, Overlay, Store};
 use crate::ui::actions::*;
+use crate::windows;
 use gpui::{
     actions, Action, App, ClipboardItem, Entity, InteractiveElement, KeyBinding, Modifiers,
     SharedString, Window,
@@ -192,6 +194,56 @@ pub fn all(store: &Store, cx: &App) -> Vec<Command> {
                 Box::new(PreviousTab),
             );
         }
+        add(
+            t(cx, "menu.renameTab"),
+            "rename title เปลี่ยนชื่อ",
+            "pencil",
+            Box::new(RenameTab),
+        );
+        add(
+            t(cx, "cmd.pinTab"),
+            "unpin keep ปักหมุด",
+            "pin",
+            Box::new(PinTab),
+        );
+        add(
+            t(cx, "cmd.splitRight"),
+            "pane group split side แบ่ง",
+            "panel-right",
+            Box::new(SplitRight),
+        );
+        add(
+            t(cx, "cmd.splitDown"),
+            "pane group split below แบ่ง",
+            "panel-bottom",
+            Box::new(SplitDown),
+        );
+        if store.layout.groups.len() > 1 {
+            add(
+                t(cx, "cmd.focusNextPane"),
+                "pane group ช่อง",
+                "arrow-right",
+                Box::new(FocusNextPane),
+            );
+            add(
+                t(cx, "cmd.focusPrevPane"),
+                "pane group ช่อง",
+                "arrow-left",
+                Box::new(FocusPreviousPane),
+            );
+        }
+        add(
+            t(cx, "cmd.zoomPane"),
+            "pane group maximize fullscreen ขยาย",
+            "maximize-2",
+            Box::new(ZoomPane),
+        );
+        let (key, action): (&str, Box<dyn Action>) = if store.aux {
+            ("tab.moveToMain", Box::new(MoveToMainWindow))
+        } else {
+            ("tab.moveToNewWindow", Box::new(MoveToNewWindow))
+        };
+        add(t(cx, key), "window detach หน้าต่าง", "external-link", action);
         add(
             t(cx, "menu.clearTerminal"),
             "cls ล้างจอ",
@@ -428,7 +480,36 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
             })
         }};
     }
-    let el = on!(root, CloneRepository, |s, _a, window, cx| open_palette(
+    let el = on!(root, SplitRight, |s, _a, window, cx| s
+        .update(cx, |s, cx| s.split(Edge::Right, window, cx)));
+    let el = on!(el, SplitDown, |s, _a, window, cx| s
+        .update(cx, |s, cx| s.split(Edge::Bottom, window, cx)));
+    let el = on!(el, FocusNextPane, |s, _a, window, cx| s
+        .update(cx, |s, cx| s.arrange(|l| l.focus_step(1), window, cx)));
+    let el = on!(el, FocusPreviousPane, |s, _a, window, cx| s
+        .update(cx, |s, cx| s.arrange(|l| l.focus_step(-1), window, cx)));
+    let el = on!(el, ZoomPane, |s, _a, window, cx| s
+        .update(cx, |s, cx| s.arrange(|l| l.toggle_zoom(None), window, cx)));
+    let el = on!(el, PinTab, |s, _a, window, cx| s.update(cx, |s, cx| {
+        if let Some(id) = s.active.clone() {
+            s.toggle_pin(&id, window, cx);
+        }
+    }));
+    let el = on!(el, RenameTab, |s, _a, window, cx| s.update(cx, |s, cx| {
+        s.renaming = s.active.clone();
+        cx.notify();
+    }));
+    let el = on!(el, MoveToNewWindow, |s, _a, window, cx| {
+        if let Some(id) = s.read(cx).active.clone() {
+            windows::move_session(s.clone(), id, windows::To::New(None), cx);
+        }
+    });
+    let el = on!(el, MoveToMainWindow, |s, _a, window, cx| {
+        if let Some(id) = s.read(cx).active.clone() {
+            windows::move_session(s.clone(), id, windows::To::Main, cx);
+        }
+    });
+    let el = on!(el, CloneRepository, |s, _a, window, cx| open_palette(
         &s,
         Request::Clone,
         window,
@@ -479,6 +560,7 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
                     .as_ref()
                     .and_then(|c| serde_json::to_value(c).ok()),
                 command: None,
+                agent: None,
             };
             s.close_tab(&id, window, cx);
             s.open(launch, window, cx);

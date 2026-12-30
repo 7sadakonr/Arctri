@@ -31,6 +31,7 @@ impl I18n {
                 include_str!("../assets/i18n/en.panels.json"),
                 include_str!("../assets/i18n/en.system.json"),
                 include_str!("../assets/i18n/en.viewer.json"),
+                include_str!("../assets/i18n/en.panes.json"),
             ]),
             th: table(&[
                 include_str!("../assets/i18n/th.json"),
@@ -38,6 +39,7 @@ impl I18n {
                 include_str!("../assets/i18n/th.panels.json"),
                 include_str!("../assets/i18n/th.system.json"),
                 include_str!("../assets/i18n/th.viewer.json"),
+                include_str!("../assets/i18n/th.panes.json"),
             ]),
             thai: false,
         }

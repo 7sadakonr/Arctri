@@ -1,12 +1,14 @@
-//! The window: title bar, tab strip, the three columns, and the overlay on top.
+//! The window: the three columns with the top row over them, the status bar, and the overlay on top. A window a tab
+//! was moved to has no workspaces column and closes with its last tab.
 use super::actions::*;
 use super::main_area::MainArea;
 use super::palette::Palette as CommandPalette;
 use super::rail::Rail;
 use super::settings::Settings;
 use super::side_panel::SidePanel;
+use super::statusbar::StatusBar;
 use super::theme::{self, palette, sz};
-use super::titlebar::TitleBar;
+use super::titlebar::{self, drag_area, TitleBar};
 use crate::i18n;
 use crate::store::{Overlay, Store};
 use gpui::{black, div, prelude::*, px, Context, Entity, FocusHandle, MouseButton, Window};
@@ -15,7 +17,9 @@ use serde_json::json;
 pub struct AppView {
     store: Entity<Store>,
     titlebar: Entity<TitleBar>,
-    rail: Entity<Rail>,
+    statusbar: Entity<StatusBar>,
+    /// Not in a window a tab was moved to.
+    rail: Option<Entity<Rail>>,
     main: Entity<MainArea>,
     side: Entity<SidePanel>,
     command_palette: Entity<CommandPalette>,
@@ -23,18 +27,29 @@ pub struct AppView {
     /// Holds the keyboard when no terminal does, so that shortcuts still arrive.
     focus: FocusHandle,
     applied: (String, String),
+    had_tabs: bool,
 }
 
 impl AppView {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        crate::platform::init(&store, window, cx);
+        let aux = store.read(cx).aux;
+        // the menus, the agents found and their states are the app's, set up once
+        if !aux {
+            crate::platform::init(&store, window, cx);
+        }
         cx.observe_in(&store, window, |view, store, window, cx| {
             view.follow_prefs(window, cx);
-            // with no terminal to hold the keyboard, the window does
             let store = store.read(cx);
-            if store.overlay.is_none() && store.tabs.is_empty() {
+            let empty = store.tabs.is_empty();
+            let done = store.aux && view.had_tabs && empty && store.layout.root.is_none();
+            // with no terminal to hold the keyboard, the window does
+            if store.overlay.is_none() && empty {
                 window.focus(&view.focus, cx);
             }
+            if done {
+                window.remove_window();
+            }
+            view.had_tabs |= !empty;
             cx.notify();
         })
         .detach();
@@ -47,7 +62,8 @@ impl AppView {
         window.focus(&focus, cx);
         let mut view = Self {
             titlebar: cx.new(|cx| TitleBar::new(store.clone(), window, cx)),
-            rail: cx.new(|cx| Rail::new(store.clone(), window, cx)),
+            statusbar: cx.new(|cx| StatusBar::new(store.clone(), window, cx)),
+            rail: (!aux).then(|| cx.new(|cx| Rail::new(store.clone(), window, cx))),
             main: cx.new(|cx| MainArea::new(store.clone(), window, cx)),
             side: cx.new(|cx| SidePanel::new(store.clone(), window, cx)),
             command_palette: cx.new(|cx| CommandPalette::new(store.clone(), window, cx)),
@@ -55,6 +71,7 @@ impl AppView {
             store,
             focus,
             applied: Default::default(),
+            had_tabs: false,
         };
         view.follow_prefs(window, cx);
         view
@@ -106,6 +123,19 @@ impl AppView {
     }
 }
 
+/// A side column, below the top row's height when the row is part of the columns.
+fn column(merged: bool, content: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .when(merged, |s| {
+            s.child(drag_area(div()).h(sz(titlebar::HEIGHT)).flex_none())
+        })
+        .child(div().flex_1().min_h_0().child(content))
+}
+
 impl Render for AppView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
@@ -115,6 +145,7 @@ impl Render for AppView {
             store.prefs.sidebar_open,
             store.overlay,
         );
+        let merged = titlebar::merged();
         crate::platform::commands::handlers(div(), &self.store)
             .key_context("Arctri")
             .track_focus(&self.focus)
@@ -155,7 +186,7 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|view, _: &OpenFolder, window, cx| view.open_folder(window, cx)))
             .on_action(cx.listener(|view, _: &Dismiss, window, cx| view.show(None, window, cx)))
-            .child(self.titlebar.clone())
+            .when(!merged, |root| root.child(self.titlebar.clone()))
             .child(
                 div()
                     .flex_1()
@@ -163,11 +194,20 @@ impl Render for AppView {
                     .flex()
                     .gap(sz(8.0))
                     .px(sz(8.0))
-                    .pb(sz(8.0))
-                    .when(rail_open, |row| row.child(self.rail.clone()))
+                    .children(
+                        self.rail
+                            .clone()
+                            .filter(|_| rail_open)
+                            .map(|rail| column(merged, rail)),
+                    )
                     .child(div().flex_1().min_w_0().h_full().child(self.main.clone()))
-                    .when(side_open, |row| row.child(self.side.clone())),
+                    .when(side_open, |row| {
+                        row.child(column(merged, self.side.clone()))
+                    }),
             )
+            .child(self.statusbar.clone())
+            // over the top of the columns, so after them
+            .when(merged, |root| root.child(self.titlebar.clone()))
             .children(overlay.map(|which| {
                 let dialog = match which {
                     Overlay::Palette => div().child(self.command_palette.clone()),

@@ -14,7 +14,16 @@ actions!(
         OpenSettings,
         OpenFolder,
         Dismiss,
-        Quit
+        Quit,
+        SplitRight,
+        SplitDown,
+        FocusNextPane,
+        FocusPreviousPane,
+        ZoomPane,
+        PinTab,
+        RenameTab,
+        MoveToNewWindow,
+        MoveToMainWindow
     ]
 );
 
@@ -42,6 +51,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(chord("b"), ToggleSidePanel, None),
         KeyBinding::new(chord("k"), OpenPalette, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-p"
+            } else {
+                "ctrl-shift-p"
+            },
+            OpenPalette,
+            None,
+        ),
+        KeyBinding::new("f2", RenameTab, None),
         KeyBinding::new(plain(","), OpenSettings, None),
         KeyBinding::new(plain("o"), OpenFolder, None),
         KeyBinding::new(plain("q"), Quit, None),
