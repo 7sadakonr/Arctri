@@ -499,8 +499,7 @@ impl Store {
         });
         view.update(cx, |view, _| {
             if let Some(tracker) = &mut view.session.tracker {
-                tracker.made = history.len() as u64;
-                tracker.blocks = history;
+                tracker.restore(history);
             }
         });
         // output that came early goes in after the marks can be followed

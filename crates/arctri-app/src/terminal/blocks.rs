@@ -247,7 +247,10 @@ impl Tracker {
                 else {
                     return;
                 };
-                block.command = command.text;
+                // a command taken over after a restart is not told again
+                if !command.text.is_empty() {
+                    block.command = command.text;
+                }
                 block.status = match exit_code {
                     None => Status::Unknown,
                     Some(0) => Status::Success,
@@ -297,6 +300,38 @@ impl Tracker {
     pub fn resume(&mut self, phase: ShellPhase, now: i64) {
         if self.sm.phase == ShellPhase::Unknown {
             self.sm.resume(phase, now, "");
+        }
+    }
+
+    /// Puts back the blocks a terminal had before this window showed it. When its command is still running (it
+    /// was kept by the background process), the last block is that command again, or one is made for it, so that
+    /// what it prints is on show.
+    pub fn restore(&mut self, history: Vec<Block>) {
+        self.made = history.iter().map(|b| b.id).max().unwrap_or(0);
+        self.blocks = history;
+        if self.sm.phase != ShellPhase::Executing {
+            return;
+        }
+        self.start = 0;
+        match self.blocks.last_mut() {
+            Some(b) if b.status == Status::Unknown && b.ended_at.is_none() => {
+                b.status = Status::Running;
+            }
+            _ => {
+                self.made += 1;
+                self.blocks.push(Block {
+                    id: self.made,
+                    command: String::new(),
+                    cwd: self.sm.cwd.clone(),
+                    status: Status::Running,
+                    exit_code: None,
+                    started_at: super::session::now_ms(),
+                    ended_at: None,
+                    used_alt_screen: false,
+                    output: Snapshot::default(),
+                    collapsed: true,
+                });
+            }
         }
     }
 
@@ -365,6 +400,20 @@ mod tests {
 
     fn blocks(session: &Session) -> &[Block] {
         &session.tracker.as_ref().unwrap().blocks
+    }
+
+    #[test]
+    fn a_command_taken_over_still_shows_what_it_prints_and_finishes_its_own_block() {
+        let mut s = setup(40, 10, 1000);
+        let tracker = s.tracker.as_mut().unwrap();
+        tracker.resume(ShellPhase::Executing, 1);
+        tracker.restore(Vec::new());
+        s.output("tick 1\r\ntick 2");
+        assert_eq!(blocks(&s).len(), 1);
+        assert_eq!(blocks(&s)[0].status, Status::Running);
+        s.output(&format!("\r\n{}", mark("D", ";0")));
+        assert_eq!(blocks(&s)[0].status, Status::Success);
+        assert_eq!(blocks(&s)[0].output.lines.len(), 2);
     }
 
     #[test]

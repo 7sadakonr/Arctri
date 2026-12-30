@@ -265,6 +265,9 @@ impl TerminalView {
         if info.integration == IntegrationStatus::Active && !self.session.has_output {
             if let Some(tracker) = &mut self.session.tracker {
                 tracker.resume(info.phase, now_ms());
+                if tracker.sm.cwd.is_none() {
+                    tracker.sm.cwd = info.cwd.as_ref().map(|c| c.path().to_string());
+                }
             }
         }
         let typed = pane.info.running_agent.is_none()
