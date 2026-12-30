@@ -358,6 +358,27 @@ impl SidePanel {
         .detach();
     }
 
+    /// As [`Self::fetch`], for readings on a timer: the answer says whether there is anything to draw again, so
+    /// that an idle window stays still.
+    fn refetch<T: for<'de> Deserialize<'de> + 'static>(
+        &mut self,
+        channel: &'static str,
+        payload: Value,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, Option<T>, &mut Context<Self>) -> bool + 'static,
+    ) {
+        let backend = self.store.read(cx).backend.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = git::ask::<T>(&backend, channel, payload).await;
+            let _ = this.update(cx, |this, cx| {
+                if apply(this, answer, cx) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn load_changes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.tab.as_ref().map(|t| t.id.clone()) else {
             return;
@@ -376,26 +397,32 @@ impl SidePanel {
         }
         data.changes_loading = true;
         let cwd = data.cwd.clone();
-        self.fetch::<Changes>(
+        self.refetch::<Changes>(
             "git:changes",
             json!({ "sessionId": id }),
             cx,
             move |this, answer, cx| {
                 let Some(data) = this.data.get_mut(&id) else {
-                    return;
+                    return false;
                 };
                 data.changes_loading = false;
                 if data.cwd != cwd {
                     this.load_changes_of(id, cx);
-                    return;
+                    return true;
                 }
                 let again = std::mem::take(&mut data.changes_again);
                 let had = matches!(data.changes, Some(Some(_)));
                 // a single empty answer (git timed out) must not empty the list: wait for a second one
-                data.misses = if answer.is_none() { data.misses + 1 } else { 0 };
+                data.misses = if answer.is_none() {
+                    data.misses.saturating_add(1)
+                } else {
+                    0
+                };
+                let mut redraw = false;
                 if answer.is_some() || !had || data.misses >= 2 {
                     let changed = data.changes.as_ref() != Some(&answer);
                     data.changes = Some(answer);
+                    redraw = changed || !data.optimistic.is_empty();
                     if !again {
                         data.optimistic.clear();
                     }
@@ -411,6 +438,7 @@ impl SidePanel {
                 if again {
                     this.load_changes_of(id, cx);
                 }
+                redraw
             },
         );
     }
