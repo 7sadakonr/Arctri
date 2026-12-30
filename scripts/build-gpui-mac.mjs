@@ -101,14 +101,14 @@ Install
   The app is signed ad hoc: macOS may ask you to allow it in System Settings > Privacy & Security.
 
 Not finished yet
-  Math and Mermaid diagrams in the Markdown preview show as source. With a terminal open and nothing happening
-  the app uses about 1% of one CPU core. In the Thai language the "Workspaces" and "Agents" headings are in
-  English, and Thai text in command output can show small gaps. The tooltip of a workspace can cover its menu.
-  Twice in about 40 test runs the app opened on the welcome page without the tabs that were asked for; the
-  cause is not known.
+  Thai text in a terminal can show small gaps, because every letter keeps a column of its own. In the interface
+  and the Markdown preview a Thai line can wrap inside a word. The input menu, find and replace, and the diff view
+  have no Thai. Twice in about 40 early test runs the app opened on the welcome page without its tabs; one cause
+  of that symptom is fixed, but 420 further rounds never showed it, so it is not known to be gone.
 
 Not checked
-  The real Claude Code, Codex and Antigravity programs with a signed-in account (tests used a stand-in). Real
-  macOS notifications and the Dock badge, sounds, the update check, Quit from the Dock, and typing with a Thai
-  input source. Windows has not been built. docs/gpui-parity.md lists every old case and how it was checked.
+  Codex. macOS notifications delivered from the installed app, the sounds by ear, Quit from the Dock, typing with
+  a Thai input source, and pasting or dragging from Finder in a real window. The 30-minute memory soak was stopped
+  after 14 minutes (no growth until then). Windows compiles and passes its tests in CI but has never been run.
+  docs/gpui-parity.md lists every old case and how it was checked.
 `);
