@@ -2,5 +2,5 @@
 mod boxdraw;
 mod keys;
 pub mod session;
-mod theme;
+pub mod theme;
 pub mod view;

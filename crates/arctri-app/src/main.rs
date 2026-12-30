@@ -4,6 +4,7 @@ mod backend;
 mod fonts;
 mod i18n;
 mod paths;
+mod platform;
 #[cfg(feature = "screenshot")]
 mod shot;
 mod store;
@@ -41,13 +42,14 @@ fn main() {
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(gpui_kit_assets::AllAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             fonts::load(cx);
             i18n::set_language(&prefs.language, cx);
             ui::theme::apply(&prefs.theme, WindowAppearance::Dark, cx);
             ui::actions::bind_keys(cx);
+            platform::commands::bind_keys(cx);
             cx.on_action(|_: &ui::actions::Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let quit = backend.clone();
