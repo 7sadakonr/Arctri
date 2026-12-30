@@ -2,7 +2,7 @@
 // from the unpacked `release/.build/mac-<arch>/Arctri.app` produced by `electron-builder --mac --dir`.
 //
 // Usage:
-//   node scripts/build-mac-installer.mjs [--arch arm64|x64] [--payload <Arctri.app>] [--suffix <added to the dmg name>]
+//   node scripts/build-mac-installer.mjs [--arch arm64|x64] [--payload <Arctri.app>] [--suffix <added to the dmg name>] [--out <folder for the dmg>]
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -94,8 +94,9 @@ function buildIcns(pngPath, outIcns) {
 }
 
 const outApp = join(buildDir, `Install ${appName}.app`);
-const outDmg = join(versionDir, `${appName.replace(' ', '-')}-${version}${option('--suffix') ?? ''}-${arch}.dmg`);
-mkdirSync(versionDir, { recursive: true });
+const outDir = option('--out') ? resolve(option('--out')) : versionDir;
+const outDmg = join(outDir, `${appName.replace(' ', '-')}-${version}${option('--suffix') ?? ''}-${arch}.dmg`);
+mkdirSync(outDir, { recursive: true });
 
 rmSync(outApp, { recursive: true, force: true });
 rmSync(outDmg, { force: true });
