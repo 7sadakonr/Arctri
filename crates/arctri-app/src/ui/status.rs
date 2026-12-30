@@ -261,7 +261,7 @@ pub(crate) fn reduced_motion() -> bool {
     }
 }
 
-#[cfg(all(not(target_os = "macos"), not(test)))]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn reduced_motion() -> bool {
     false
 }
