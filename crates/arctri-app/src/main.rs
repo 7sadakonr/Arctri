@@ -27,6 +27,10 @@ fn main() {
     if std::env::args().any(|a| a == arctri_core::daemon::DAEMON_FLAG) {
         std::process::exit(arctri_core::daemon::run());
     }
+    // the installer asks for this after copying; without an answer it would open a window and wait
+    if std::env::args().any(|a| a == "--install-agent-skills") {
+        return;
+    }
     let user_data = paths::user_data();
     if let Err(e) = std::fs::create_dir_all(&user_data) {
         eprintln!("could not create {}: {e}", user_data.display());
