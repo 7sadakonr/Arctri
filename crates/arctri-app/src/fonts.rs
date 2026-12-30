@@ -8,7 +8,13 @@ const FALLBACKS: [&str; 3] = [
     "Thonburi",
 ];
 
-const FACES: [&[u8]; 5] = [
+const FACES: [&[u8]; 11] = [
+    include_bytes!("../assets/ui/Roboto-400.ttf"),
+    include_bytes!("../assets/ui/Roboto-500.ttf"),
+    include_bytes!("../assets/ui/Roboto-700.ttf"),
+    include_bytes!("../assets/ui/RobotoMono-400.ttf"),
+    include_bytes!("../assets/ui/RobotoMono-500.ttf"),
+    include_bytes!("../assets/ui/RobotoMono-600.ttf"),
     include_bytes!("../assets/CascadiaMono-Regular.ttf"),
     include_bytes!("../assets/CascadiaMono-SemiBold.ttf"),
     include_bytes!("../assets/IBMPlexSansThaiLooped-Regular.ttf"),

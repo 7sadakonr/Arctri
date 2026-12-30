@@ -1,0 +1,46 @@
+//! What keys, menus and the command palette can ask for.
+use gpui::{actions, App, KeyBinding};
+
+actions!(
+    arctri,
+    [
+        NewTab,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        ToggleRail,
+        ToggleSidePanel,
+        OpenPalette,
+        OpenSettings,
+        OpenFolder,
+        Dismiss,
+        Quit
+    ]
+);
+
+pub fn bind_keys(cx: &mut App) {
+    let m = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl-shift"
+    };
+    // bindings want a 'static string; they are made once
+    let chord = |key: &str| -> &'static str { format!("{m}-{key}").leak() };
+    let primary = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let plain = |key: &str| -> &'static str { format!("{primary}-{key}").leak() };
+    cx.bind_keys([
+        KeyBinding::new(chord("t"), NewTab, None),
+        KeyBinding::new(chord("w"), CloseTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new(chord("b"), ToggleSidePanel, None),
+        KeyBinding::new(chord("k"), OpenPalette, None),
+        KeyBinding::new(plain(","), OpenSettings, None),
+        KeyBinding::new(plain("o"), OpenFolder, None),
+        KeyBinding::new(plain("q"), Quit, None),
+    ]);
+}

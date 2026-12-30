@@ -1,10 +1,11 @@
 //! Debug aid: the app draws its own window into a PNG, so looking at it needs no system permission.
-use gpui::{Context, Window};
+use crate::store::{Overlay, Store};
+use gpui::{App, Entity, Window};
 use std::time::Duration;
 
-/// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_KEYS` is a space separated list of
-/// keystrokes sent to the window first, in GPUI's notation.
-pub fn schedule<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+/// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
+/// separated list of steps done first: `terminal`, `settings`, `palette`, or a keystroke in GPUI's notation.
+pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
     };
@@ -12,28 +13,38 @@ pub fn schedule<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
-    let keys: Vec<_> = std::env::var("ARCTRI_SHOT_KEYS")
-        .unwrap_or_default()
-        .leak() // `Keystroke::parse` wants a 'static string
-        .split_whitespace()
-        .filter_map(|k| gpui::Keystroke::parse(k).ok())
-        .collect();
-    cx.spawn_in(window, async move |_, cx| {
-        let executor = cx.background_executor().clone();
-        let timer = |ms| executor.timer(Duration::from_millis(ms));
-        timer(wait).await;
-        for key in keys {
-            let _ = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
-            timer(300).await;
-        }
-        let _ =
-            cx.update(
-                |window, _| match window.render_to_image().map(|image| image.save(&path)) {
+    // `Keystroke::parse` wants a 'static string
+    let steps: &'static str = std::env::var("ARCTRI_SHOT_DO").unwrap_or_default().leak();
+    window
+        .spawn(cx, async move |cx| {
+            let executor = cx.background_executor().clone();
+            let timer = |ms| executor.timer(Duration::from_millis(ms));
+            timer(800).await;
+            for step in steps.split_whitespace() {
+                let _ = cx.update(|window, cx| {
+                    let overlay = match step {
+                        "settings" => Some(Overlay::Settings),
+                        "palette" => Some(Overlay::Palette),
+                        _ => None,
+                    };
+                    if step == "terminal" {
+                        store.update(cx, |s, cx| s.open_terminal(None, window, cx));
+                    } else if overlay.is_some() {
+                        store.update(cx, |s, cx| s.show(overlay, window, cx));
+                    } else if let Ok(key) = gpui::Keystroke::parse(step) {
+                        window.dispatch_keystroke(key, cx);
+                    }
+                });
+                timer(700).await;
+            }
+            timer(wait).await;
+            let _ = cx.update(|window, _| {
+                match window.render_to_image().map(|image| image.save(&path)) {
                     Ok(Ok(())) => println!("saved {path}"),
                     Ok(Err(e)) => eprintln!("could not save the screenshot: {e}"),
                     Err(e) => eprintln!("could not render the screenshot: {e}"),
-                },
-            );
-    })
-    .detach();
+                }
+            });
+        })
+        .detach();
 }

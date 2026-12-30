@@ -657,6 +657,8 @@ fn draw(view: &Entity<TerminalView>, bounds: Bounds<Pixels>, window: &mut Window
     window.handle_input(&focus, ElementInputHandler::new(bounds, view.clone()), cx);
     let (frame, cell, marked, blink_on, cursor_point) = view.update(cx, |view, _| {
         view.bounds = bounds;
+        let grid = view.metrics.grid(bounds.size);
+        view.session.resize(grid);
         // acknowledged once it is about to be on screen
         view.session.ack();
         let frame = snapshot(&view.session);
