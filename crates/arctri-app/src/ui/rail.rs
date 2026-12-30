@@ -5,7 +5,9 @@ mod model;
 mod team;
 
 use super::actions::{OpenSettings, RenameTab};
-use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
+use super::components::{
+    agent_logo, button, icon, icon_button, menu_is_open, menu_opened, panel, Kind,
+};
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
 use crate::store::{CoreEvent, Store};
@@ -856,8 +858,8 @@ impl Rail {
                     }),
             )
             .children(five.map(|five| status_dot(five, cx)))
-            // not over the box being typed in
-            .when(!renaming, |s| {
+            // not over the box being typed in, nor over the row's menu
+            .when(!renaming && !menu_is_open(cx), |s| {
                 s.tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                 })
@@ -874,7 +876,8 @@ impl Rail {
                     }
                 }),
             )
-            .context_menu(move |menu, _, cx| {
+            .context_menu(move |menu, window, cx| {
+                menu_opened(window, cx);
                 let merge_into = merge_into.clone();
                 let entry = |label: &'static str,
                              act: fn(&mut Rail, String, &mut Window, &mut Context<Rail>)| {
