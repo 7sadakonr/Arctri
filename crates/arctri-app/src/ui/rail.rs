@@ -607,6 +607,15 @@ impl Rail {
                     ask.push(text);
                 }
             }
+            // asked here, before anything is closed: a tab kept after its workspace is gone would be out of sight
+            let unsaved = this.update(cx, |this, cx| {
+                let dirty = this.store.read(cx).holds_unsaved(&tabs, cx);
+                dirty.then(|| t(cx, "viewer.discard"))
+            });
+            match unsaved {
+                Ok(question) => ask.extend(question),
+                Err(_) => return,
+            }
             for question in ask {
                 let answer = this.update_in(cx, |_, window, cx| {
                     let yes = if delete {
@@ -653,7 +662,7 @@ impl Rail {
                 Some(Made { ok: true, .. }) => {
                     this.store.update(cx, |s, cx| {
                         for tab in &tabs {
-                            s.close_tab(tab, window, cx);
+                            s.drop_tab(tab, window, cx);
                         }
                     });
                     this.spaces.retain(|s| s.id != id);
