@@ -4,6 +4,7 @@ mod backend;
 mod fonts;
 mod i18n;
 mod icons;
+mod layout;
 mod paths;
 mod platform;
 #[cfg(feature = "screenshot")]

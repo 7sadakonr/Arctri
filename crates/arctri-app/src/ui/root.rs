@@ -5,7 +5,6 @@ use super::palette::Palette as CommandPalette;
 use super::rail::Rail;
 use super::settings::Settings;
 use super::side_panel::SidePanel;
-use super::tabs::Tabs;
 use super::theme::{self, palette, sz};
 use super::titlebar::TitleBar;
 use crate::i18n;
@@ -16,7 +15,6 @@ use serde_json::json;
 pub struct AppView {
     store: Entity<Store>,
     titlebar: Entity<TitleBar>,
-    tabs: Entity<Tabs>,
     rail: Entity<Rail>,
     main: Entity<MainArea>,
     side: Entity<SidePanel>,
@@ -49,7 +47,6 @@ impl AppView {
         window.focus(&focus, cx);
         let mut view = Self {
             titlebar: cx.new(|cx| TitleBar::new(store.clone(), window, cx)),
-            tabs: cx.new(|cx| Tabs::new(store.clone(), window, cx)),
             rail: cx.new(|cx| Rail::new(store.clone(), window, cx)),
             main: cx.new(|cx| MainArea::new(store.clone(), window, cx)),
             side: cx.new(|cx| SidePanel::new(store.clone(), window, cx)),
@@ -134,11 +131,7 @@ impl Render for AppView {
                     .update(cx, |s, cx| s.open_terminal(None, window, cx));
             }))
             .on_action(cx.listener(|view, _: &CloseTab, window, cx| {
-                view.store.update(cx, |s, cx| {
-                    if let Some(id) = s.active.clone() {
-                        s.close_tab(&id, window, cx);
-                    }
-                });
+                view.store.update(cx, |s, cx| s.close_front(window, cx));
             }))
             .on_action(cx.listener(|view, _: &NextTab, window, cx| {
                 view.store.update(cx, |s, cx| s.step_tab(1, window, cx));
@@ -163,7 +156,6 @@ impl Render for AppView {
             .on_action(cx.listener(|view, _: &OpenFolder, window, cx| view.open_folder(window, cx)))
             .on_action(cx.listener(|view, _: &Dismiss, window, cx| view.show(None, window, cx)))
             .child(self.titlebar.clone())
-            .child(self.tabs.clone())
             .child(
                 div()
                     .flex_1()

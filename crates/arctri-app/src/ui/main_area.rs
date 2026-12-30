@@ -1,11 +1,13 @@
-//! What the tab in front shows: its terminal, or the welcome screen when there is none.
+//! The panes of the window, or the welcome screen when nothing is open.
 use super::components::{button, panel, Kind};
+use super::tabs;
 use super::theme::{palette, sz};
 use super::welcome::Welcome;
 use crate::i18n::{t, tf};
+use crate::layout::{Dir, Node, TabRef};
 use crate::store::Store;
 use arctri_core::types::{IntegrationStatus, Presentation, SessionInfo, SessionKind, SessionState};
-use gpui::{div, prelude::*, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, relative, Context, Entity, SharedString, Window};
 
 pub struct MainArea {
     store: Entity<Store>,
@@ -102,23 +104,106 @@ impl MainArea {
     }
 }
 
-impl Render for MainArea {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
+impl MainArea {
+    /// What fills a pane below its tabs.
+    fn body(&self, group: &str, cx: &mut Context<Self>) -> gpui::Div {
         let store = self.store.read(cx);
-        let tab = store.active_tab().map(|t| (t.view.clone(), t.info.clone()));
-        let error = store.error.clone();
-        let footer = tab.as_ref().and_then(|(_, info)| self.footer(info, cx));
+        let front = store
+            .layout
+            .groups
+            .get(group)
+            .and_then(|g| store.layout.tabs.get(&g.active));
+        let body = div().flex_1().min_h_0().min_w_0().flex().flex_col();
+        match front {
+            Some(TabRef::Session { session_id, .. }) => {
+                let tab = store.tabs.iter().find(|t| t.info.id == *session_id);
+                let Some((view, info)) = tab.map(|t| (t.view.clone(), t.info.clone())) else {
+                    return body;
+                };
+                let footer = self.footer(&info, cx);
+                body.child(div().flex_1().min_h_0().child(view))
+                    .children(footer)
+            }
+            Some(TabRef::File(file)) => match store.files.get(&file.key) {
+                Some(view) => body.child(div().flex_1().min_h_0().child(view.clone())),
+                None => body,
+            },
+            _ => body,
+        }
+    }
+
+    fn pane(&self, group: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = palette(cx);
+        let layout = &self.store.read(cx).layout;
+        let marked = layout.groups.len() > 1 && layout.focused.as_deref() == Some(group);
+        let store = self.store.clone();
+        let id = group.to_string();
         panel(cx)
+            .id(SharedString::from(format!("pane-{group}")))
             .size_full()
             .overflow_hidden()
             .flex()
             .flex_col()
-            .children(error.map(|e| div().p(sz(8.0)).text_color(p.danger).child(e)))
-            .child(match tab {
-                Some((view, _)) => div().flex_1().min_h_0().child(view),
-                None => div().flex_1().min_h_0().child(self.welcome.clone()),
+            .when(marked, |s| s.border_color(p.muted))
+            .capture_any_mouse_down(move |_, window, cx| {
+                if store.read(cx).layout.focused.as_deref() != Some(id.as_str()) {
+                    store.update(cx, |s, cx| s.arrange(|l| l.focus_group(&id), window, cx));
+                }
             })
-            .children(footer)
+            .child(tabs::strip(&self.store, group, cx))
+            .child(self.body(group, cx))
+            .into_any_element()
+    }
+
+    fn node(&self, node: &Node, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match node {
+            Node::Group { id } => self.pane(id, cx),
+            Node::Split {
+                dir,
+                children,
+                sizes,
+                ..
+            } => div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .gap(sz(8.0))
+                .when(*dir == Dir::Col, |s| s.flex_col())
+                .children(children.iter().zip(sizes).map(|(child, size)| {
+                    let cell = div().min_w_0().min_h_0().flex_shrink(1.0);
+                    let cell = match dir {
+                        Dir::Row => cell.h_full().w(relative(*size)),
+                        Dir::Col => cell.w_full().h(relative(*size)),
+                    };
+                    cell.child(self.node(child, cx))
+                }))
+                .into_any_element(),
+        }
+    }
+}
+
+impl Render for MainArea {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let store = self.store.read(cx);
+        let error = store.error.clone();
+        let root = store.layout.root.clone();
+        let zoomed = store.layout.zoomed.clone();
+        let content = match (zoomed, root) {
+            (Some(group), _) => self.pane(&group, cx),
+            (None, Some(root)) => self.node(&root, cx),
+            (None, None) => panel(cx)
+                .size_full()
+                .overflow_hidden()
+                .child(self.welcome.clone())
+                .into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(error.map(|e| div().p(sz(8.0)).text_color(p.danger).child(e)))
+            .child(div().flex_1().min_h_0().child(content))
     }
 }

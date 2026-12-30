@@ -1,12 +1,15 @@
 //! What the window shows: the state every view reads, changed only here or through the methods here.
 use crate::backend::{Backend, Incoming};
+use crate::i18n::t;
+use crate::layout::{self, Edge, FileMode, Layout, OpenFile, TabRef};
 use crate::platform::recent;
 use crate::terminal::session::{GridSize, Session};
 use crate::terminal::view::{Metrics, TerminalView};
+use crate::ui::viewer::{FileEvent, FileView};
 use arctri_core::types::{SessionInfo, ShellProfile};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
-use gpui::{prelude::*, Context, Entity, EventEmitter, Window};
+use gpui::{prelude::*, Context, Entity, EventEmitter, PromptButton, PromptLevel, Window};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -146,7 +149,15 @@ pub struct Store {
     pub prefs: Prefs,
     pub profiles: Vec<ShellProfile>,
     default_profile_id: Option<String>,
+    /// The terminal sessions of this window.
     pub tabs: Vec<Tab>,
+    /// Where every tab is. Changed through the methods here, which keep the rest in step.
+    pub layout: Layout,
+    /// The open files, by tab key.
+    pub files: HashMap<String, Entity<FileView>>,
+    /// State of the agent in each session and whether it is unread, as the core last said.
+    pub agents: HashMap<String, (String, bool)>,
+    /// The session in front, which the side panel and the status bar follow.
     pub active: Option<String>,
     pub overlay: Option<Overlay>,
     /// What went wrong last, shown until the next tab opens.
@@ -193,6 +204,9 @@ impl Store {
             profiles: Vec::new(),
             default_profile_id: None,
             tabs: Vec::new(),
+            layout: Layout::default(),
+            files: HashMap::new(),
+            agents: HashMap::new(),
             active: None,
             overlay: None,
             error: None,
@@ -285,7 +299,10 @@ impl Store {
                         }
                         store.add_tab(info, size, scrollback, window, cx)
                     }
-                    Err(e) => store.error = Some(e.to_string()),
+                    Err(e) => {
+                        store.error = Some(e.to_string());
+                        store.arrange(Layout::prune_empty, window, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -353,67 +370,213 @@ impl Store {
             unread: false,
         });
         self.error = None;
-        self.activate(&id, window, cx);
+        self.layout
+            .insert_tab(TabRef::session(&id), None, None, true);
+        self.sync(window, cx);
     }
 
-    /// Shows a tab and gives it the keyboard.
-    pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.active = Some(id.to_string());
-        // the core keeps a finished agent unread until its tab is looked at
-        self.backend
-            .send("agentStatus:active", json!({ "sessionId": id }));
+    /// After the layout changed: the session in front, which terminals are drawn, and the keyboard.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.layout.active_session().map(str::to_string);
+        if let Some(id) = active
+            .as_ref()
+            .filter(|id| self.active.as_ref() != Some(id))
+        {
+            // the core keeps a finished agent unread until its tab is looked at
+            self.backend
+                .send("agentStatus:active", json!({ "sessionId": id }));
+        }
+        self.active = active;
         for tab in &mut self.tabs {
-            let shown = tab.info.id == id;
+            let shown = self.layout.is_shown(&layout::session_key(&tab.info.id));
             tab.unread &= !shown;
             tab.view.update(cx, |view, cx| {
-                view.visible = shown;
-                cx.notify();
+                if view.visible != shown {
+                    view.visible = shown;
+                    cx.notify();
+                }
             });
-            if shown {
-                let focus = tab.view.read(cx).focus_handle.clone();
-                window.focus(&focus, cx);
-            }
         }
+        self.files
+            .retain(|key, _| self.layout.tabs.contains_key(key));
+        self.focus_front(window, cx);
         cx.notify();
     }
 
-    /// The tab `step` places from the one in front, going round.
+    fn focus_front(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match self.layout.front() {
+            Some(TabRef::Session { session_id, .. }) => self
+                .tabs
+                .iter()
+                .find(|t| t.info.id == *session_id)
+                .map(|t| t.view.read(cx).focus_handle.clone()),
+            Some(tab) => self
+                .files
+                .get(tab.key())
+                .map(|f| f.read(cx).focus_handle.clone()),
+            None => None,
+        };
+        if let Some(focus) = focus {
+            window.focus(&focus, cx);
+        }
+    }
+
+    /// Changes the layout and everything that follows from it.
+    pub fn arrange(
+        &mut self,
+        change: impl FnOnce(&mut Layout),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.layout);
+        self.sync(window, cx);
+    }
+
+    /// Shows the terminal of a session and gives it the keyboard.
+    pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = layout::session_key(id);
+        self.arrange(|l| l.reveal(&key), window, cx);
+    }
+
+    /// The tab `step` places from the one in front, within its group.
     pub fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self
-            .tabs
-            .iter()
-            .position(|t| Some(&t.info.id) == self.active.as_ref())
-        else {
-            return;
-        };
-        let next = (at as isize + step).rem_euclid(self.tabs.len() as isize) as usize;
-        let id = self.tabs[next].info.id.clone();
-        self.activate(&id, window, cx);
+        self.arrange(|l| l.step_tab(step), window, cx);
     }
 
-    pub fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.backend.send("session:close", json!({ "id": id }));
-        let Some(at) = self.tabs.iter().position(|t| t.info.id == id) else {
+    /// A new terminal in a new pane at `edge` of the focused one, in the same folder.
+    pub fn split(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self
+            .active_tab()
+            .and_then(|t| t.info.cwd.as_ref())
+            .map(|c| c.path().to_string());
+        self.layout.open_empty_group(edge);
+        self.sync(window, cx);
+        self.open_terminal(cwd, window, cx);
+    }
+
+    /// Opens a file of a session's folder, or a diff of it, in a tab.
+    pub fn open_file(&mut self, file: OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        let key = layout::file_key(&file.session_id, &file.rel);
+        self.layout.open_file(file);
+        let Some(TabRef::File(tab)) = self.layout.tabs.get(&key).cloned() else {
             return;
         };
-        self.tabs.remove(at);
-        if self.active.as_deref() == Some(id) {
-            self.active = None;
-            if let Some(next) = self.tabs.get(at.min(self.tabs.len().saturating_sub(1))) {
-                let next = next.info.id.clone();
-                self.activate(&next, window, cx);
+        match self.files.get(&key) {
+            Some(view) => view.update(cx, |view, cx| view.show(tab, window, cx)),
+            None => {
+                let store = cx.entity();
+                let view = cx.new(|cx| FileView::new(store, tab, window, cx));
+                let edited = key.clone();
+                cx.subscribe(&view, move |store, view, _: &FileEvent, cx| {
+                    if view.read(cx).is_dirty() {
+                        store.layout.keep(&edited);
+                    }
+                    cx.notify();
+                })
+                .detach();
+                self.files.insert(key, view);
             }
         }
-        cx.notify();
+        self.sync(window, cx);
+    }
+
+    /// Opens the plain file of `rel` in the session in front.
+    pub fn open_path(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.active.clone() else {
+            return;
+        };
+        let file = OpenFile {
+            session_id,
+            rel: rel.to_string(),
+            mode: FileMode::File,
+            path: None,
+            rev: None,
+            preview: false,
+        };
+        self.open_file(file, window, cx);
+    }
+
+    /// Runs `then`, after asking when one of these tabs holds unsaved changes.
+    fn unless_unsaved(
+        &mut self,
+        keys: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let dirty = keys
+            .iter()
+            .any(|k| self.files.get(k).is_some_and(|f| f.read(cx).is_dirty()));
+        if !dirty {
+            return then(self, window, cx);
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &t(cx, "viewer.discard"),
+            None,
+            &[
+                PromptButton::ok(t(cx, "common.ok")),
+                PromptButton::cancel(t(cx, "common.cancel")),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update_in(cx, then);
+            }
+        })
+        .detach();
+    }
+
+    /// Closes a tab of any kind.
+    pub fn close_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.layout.tabs.get(key) {
+            Some(TabRef::Session { session_id, .. }) => {
+                let id = session_id.clone();
+                self.close_tab(&id, window, cx);
+            }
+            Some(_) => {
+                let key = key.to_string();
+                let keys = [key.clone()];
+                self.unless_unsaved(&keys, window, cx, move |store, window, cx| {
+                    store.arrange(|l| l.close_tab(&key), window, cx);
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Closes the tab in front of the focused group.
+    pub fn close_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.layout.front().map(|t| t.key().to_string()) {
+            self.close_key(&key, window, cx);
+        }
+    }
+
+    /// Ends a session, and closes the files and transcripts that belong to it.
+    pub fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = self.layout.keys_of_session(id);
+        let id = id.to_string();
+        self.unless_unsaved(&keys.clone(), window, cx, move |store, window, cx| {
+            store.backend.send("session:close", json!({ "id": id }));
+            store.tabs.retain(|t| t.info.id != id);
+            store.agents.remove(&id);
+            store.arrange(
+                |l| {
+                    for key in &keys {
+                        l.close_tab(key);
+                    }
+                },
+                window,
+                cx,
+            );
+        });
     }
 
     pub fn show(&mut self, overlay: Option<Overlay>, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = overlay;
         if overlay.is_none() {
-            if let Some(tab) = self.active_tab() {
-                let focus = tab.view.read(cx).focus_handle.clone();
-                window.focus(&focus, cx);
-            }
+            self.focus_front(window, cx);
         }
         cx.notify();
     }
@@ -443,7 +606,7 @@ impl Store {
             Incoming::Data { id, chunk } => match self.tabs.iter_mut().find(|t| t.info.id == id) {
                 Some(tab) => {
                     tab.view.update(cx, |view, _| view.output(&chunk));
-                    if !tab.unread && self.active.as_ref() != Some(&tab.info.id) {
+                    if !tab.unread && !tab.view.read(cx).visible {
                         tab.unread = true;
                         cx.notify();
                     }
@@ -453,10 +616,29 @@ impl Store {
             Incoming::Event { channel, payload } => {
                 if channel == "session:changed" {
                     self.changed(&payload, cx);
+                } else if channel == "agentStatus:changed" {
+                    self.agent_status(&payload, cx);
                 }
                 cx.emit(CoreEvent { channel, payload });
             }
         }
+    }
+
+    fn agent_status(&mut self, payload: &Value, cx: &mut Context<Self>) {
+        let Some(id) = payload["id"].as_str() else {
+            return;
+        };
+        match payload["status"]["state"].as_str() {
+            Some(state) => {
+                let unread = payload["status"]["unread"] == true;
+                self.agents
+                    .insert(id.to_string(), (state.to_string(), unread));
+            }
+            None => {
+                self.agents.remove(id);
+            }
+        }
+        cx.notify();
     }
 
     fn changed(&mut self, payload: &Value, cx: &mut Context<Self>) {

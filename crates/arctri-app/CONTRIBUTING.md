@@ -12,16 +12,28 @@ they are removed. Behaviour is the Electron/React app's (`src/renderer`); looks 
   `ui/actions.rs` (commands and keys), `ui/root.rs` (window layout and overlays), `i18n.rs`.
 - Icons are lucide, by file name: `icon("git-branch", 14.0, color)`.
 
-## Ownership (stage 2: the look)
+## Ownership (stage 3: parity with the old app)
+
+`layout/` is the grid (splits, groups, tabs); `Store::{arrange, open_file, close_key, split}` change it; `ui/main_area.rs`
+draws panes; `ui/tabs.rs::strip` draws a group's tabs; `ui/viewer/FileView` is what a file tab shows.
 
 | Area | Owns | New strings |
 |---|---|---|
-| terminal | `terminal/**`, `ui/tabs.rs`, `ui/main_area.rs`, new `ui/blocks*`, `ui/editor*` | `assets/i18n/{en,th}.terminal.json` |
-| panels | `ui/rail.rs`, `ui/side_panel*` (a folder is fine), new `ui/files*`, `ui/git*` | `…panels.json` |
-| system | `ui/titlebar.rs`, `ui/welcome.rs`, `ui/palette.rs`, `ui/settings*`, new `platform/**` | `…system.json` |
+| panes | `layout/**`, `ui/main_area.rs`, `ui/tabs.rs`, `ui/titlebar.rs`, new `ui/statusbar.rs`, `ui/root.rs`, `ui/actions.rs`, `platform/commands.rs`, `platform/menu.rs` | `assets/i18n/{en,th}.panes.json` |
+| viewers | `ui/viewer/**`, `ui/side_panel/**`, `icons.rs` | `…viewer.json` |
+| parity | `terminal/**`, `ui/blocks*`, `ui/editor*`, `ui/rail*`, `ui/welcome.rs`, `ui/palette.rs` (entries of its own), new `ui/agent*`, `ui/transcript*`, `ui/worktree*`, `ui/notify*`, `platform/{mod,recent,sound}.rs` | `…parity.json` |
 
-Edit another area's files only if you cannot avoid it, and say so in your report. Shared files (`store.rs`, `root.rs`,
-`theme.rs`, `components.rs`, `actions.rs`, `main.rs`, `Cargo.toml`) take small additive changes; list them in your report.
+Edit another area's files only if you cannot avoid it, keep it small, and say so in your report. Shared files
+(`store.rs`, `components.rs`, `theme.rs`, `main.rs`, `i18n.rs`, `Cargo.toml`) take small additive changes: add your own
+methods in a block of your own at the end, or in your own module with `impl Store`.
+
+## Stability (part of done, not an afterthought)
+
+- No file, process or PDF work on the UI thread; use `Backend` or `cx.background_executor()`.
+- Bound memory: file size, cached PDF pages, images, lists. Closing a tab frees its memory and ends its `fs:watch`.
+- Unsaved edits are never lost or written over a file that changed outside. A broken saved layout must not stop the app
+  from starting, nor be overwritten.
+- No `unwrap`/`expect`/indexing on data from outside. A bad file shows a message.
 
 ## Rules
 
@@ -30,7 +42,7 @@ Edit another area's files only if you cannot avoid it, and say so in your report
 - Both themes. Window from 640x400 up. Sizes through `sz()` so the interface size setting works.
 - Pure logic ported from TypeScript brings its tests along.
 - Before you report: `cargo fmt -p arctri-app`, `cargo clippy -p arctri-app --all-targets -- -D warnings`,
-  `cargo test -p arctri-app`, and look at your screens in a screenshot (below). Commit on your branch with a
+  `cargo test -p arctri-app`, and look at your screens in a screenshot (below). Debug builds only, `CARGO_INCREMENTAL=0` (disk is short). Commit on your branch with a
   descriptive message and no attribution lines. Do not push.
 
 ## Running it
@@ -44,5 +56,5 @@ env -i HOME=<temp home> ARCTRI_USER_DATA=<temp dir> SHELL=/bin/zsh PATH=/usr/bin
 ```
 
 The app stays open after saving the image: stop it yourself (only the process you started). `ARCTRI_SHOT_DO` takes
-`terminal`, `settings`, `palette` and keystrokes such as `cmd-b`. Theme and language come from
+`terminal`, `settings`, `palette`, `split-right`, `split-down`, `open:<file>` and keystrokes such as `cmd-b`. Theme and language come from
 `<temp dir>/preferences.json`.

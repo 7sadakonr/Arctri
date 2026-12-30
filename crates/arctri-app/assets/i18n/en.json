@@ -598,6 +598,7 @@
   "quit.cancel": "Cancel",
   "quit.confirm": "Quit",
   "common.cancel": "Cancel",
+  "common.ok": "OK",
   "common.close": "Close",
   "common.save": "Save",
   "settings.gitAutoFetch": "Check the server for new commits automatically",

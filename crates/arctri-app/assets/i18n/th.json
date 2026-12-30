@@ -598,6 +598,7 @@
   "quit.cancel": "ยกเลิก",
   "quit.confirm": "ออก",
   "common.cancel": "ยกเลิก",
+  "common.ok": "ตกลง",
   "common.close": "ปิด",
   "common.save": "บันทึก",
   "settings.gitAutoFetch": "ตรวจหา commit ใหม่จากเซิร์ฟเวอร์อัตโนมัติ",
