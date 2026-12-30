@@ -176,7 +176,6 @@ fn may_close(store: &Entity<Store>, window: &mut Window, cx: &mut App) -> bool {
 /// What a tab takes with it: its terminal and the files opened from it.
 struct Parcel {
     tab: Tab,
-    agent: Option<(String, bool)>,
     pinned: bool,
     files: Vec<OpenFile>,
 }
@@ -206,7 +205,6 @@ fn take(
         .collect();
     let parcel = Parcel {
         tab,
-        agent: store.agents.remove(id),
         pinned: store.pinned.remove(id),
         files,
     };
@@ -220,9 +218,6 @@ fn put(store: &mut Store, parcel: Parcel, window: &mut Window, cx: &mut Context<
     let (view, info) = (parcel.tab.view.clone(), parcel.tab.info.clone());
     let backend = store.backend.clone();
     view.update(cx, |view, cx| view.attach(info, backend, window, cx));
-    if let Some(agent) = parcel.agent {
-        store.agents.insert(id.clone(), agent);
-    }
     if parcel.pinned {
         store.pinned.insert(id.clone());
     }

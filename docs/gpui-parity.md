@@ -7,42 +7,42 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| typing codex in a shell tab switches to the Codex bar, with working controls | todo | | |
-| typing claude gives the Claude bar, which has /remote-control and no Codex chip | todo | | |
-| one-shot uses of an agent CLI do not switch the bar | todo | | |
-| an agent in a background tab marks the tab and raises a notification | todo | | |
-| tab status marks: always present, never an error while a new tab starts, only spinners move | todo | | |
+| typing codex in a shell tab switches to the Codex bar, with working controls | fixed | app | Codex bar, attach, Rich Input (Thai, ctrl-g), changed files; status mark added. Tree: right-click or Alt+click pastes @path (Alt+click by code: the harness has no modifiers). Slim bar: other actions are in Commands |
+| typing claude gives the Claude bar, which has /remote-control and no Codex chip | pass | app | /model /compact /clear /help /remote-control in the Commands menu; /remote-control sends |
+| one-shot uses of an agent CLI do not switch the bar | pass | app | `claude --version`, `codex --version`: plain blocks, no bar |
+| an agent in a background tab marks the tab and raises a notification | fixed | app | Background tab shows mark and unread dot, toast, bell badge and list; Mark all as read added |
+| tab status marks: always present, never an error while a new tab starts, only spinners move | fixed | app+test | One shared mark (ui/status.rs); waiting and unknown no longer dropped. A new shell shows no error |
 
 ## agent-scrollbar (owner A)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| an agent terminal has no scroll bar, on the main screen or the fullscreen one | todo | | |
+| an agent terminal has no scroll bar, on the main screen or the fullscreen one | pass | app | No scroll bar after 300 lines on the main screen, or on the alternate screen |
 
 ## agent-status (owner A)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| structured events drive the tab, the attention center and the palette; plain output never asks for approval | todo | | |
-| pinned tabs stay at the left, are as wide as the others, show a filled pin instead of close and cannot be closed with the middle button | todo | | |
-| a shell tab goes starting, ready, running, ready; its tooltip says so in English and Thai | todo | | |
-| working spins without restarting, stops with reduced motion; two agents are independent; closing a tab mid-events is quiet; a reload keeps the truth | todo | | |
-| a tab shows what the agent says it is working on, with the logo first and the status after the name | todo | | |
-| the agent bar shows the model in use for Claude and Codex, keeps it, follows a change and hides it when unknown | todo | | |
+| structured events drive the tab, the attention center and the palette; plain output never asks for approval | fixed | app+test | Approval, waiting, finished, unknown (Esc) on tab, Agents column, palette and bell. State comes only from hooks, never from output (code) |
+| pinned tabs stay at the left, are as wide as the others, show a filled pin instead of close and cannot be closed with the middle button | fixed | app+code | Filled pin added; pinned tab goes left, same width. Middle click is ignored on pinned tabs (by code: no middle click in the harness) |
+| a shell tab goes starting, ready, running, ready; its tooltip says so in English and Thai | pass | app+test | Ready, Running, Ready and tooltip in English and Thai. Starting is too short for a shell screenshot; covered by the unit test |
+| working spins without restarting, stops with reduced motion; two agents are independent; closing a tab mid-events is quiet; a reload keeps the truth | fixed | app+code | Spinner is one stepped clock; two agents independent; closing mid-events is quiet. Not checked: reduced motion (needs a system setting). The native app has no reload |
+| a tab shows what the agent says it is working on, with the logo first and the status after the name | fixed | app | Topic or activity is the tab name, logo first, mark after. Agents column shows the topic, as before |
+| the agent bar shows the model in use for Claude and Codex, keeps it, follows a change and hides it when unknown | pass | app+test | Claude model shown, followed on change, implausible name ignored, hidden when unknown. Codex model is core code, not driven in the app |
 
 ## agent (owner A)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| agent session: native TUI, input, paste, composer, commands, approval prompt, exit and restart | todo | | |
-| agents that are missing are shown as not installed, and the shell tabs keep working | todo | | |
-| resume opens the agent with its resume subcommand (agent installed as an npm-style .cmd shim) | todo | | |
+| agent session: native TUI, input, paste, composer, commands, approval prompt, exit and restart | pass | app+code | Agent tab: typing, Thai, multi-line Rich Input, commands, exit code, Restart. Arctri never writes on its own; resize and approval prompt by code |
+| agents that are missing are shown as not installed, and the shell tabs keep working | pass | app | Missing agent is left out of the new-tab menu; Settings > Agents says Not installed with an install guide. Shell tabs work |
+| resume opens the agent with its resume subcommand (agent installed as an npm-style .cmd shim) | pass | app | `--continue` (Claude) and `resume --last` (Codex) in the stand-in log. .cmd shim is Windows-only: not checked |
 
 ## alias-agent (owner A)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| an alias of claude gets the agent bar and comes back through the same alias | todo | | |
+| an alias of claude gets the agent bar and comes back through the same alias | pass | app | `claude-work` gets the bar; after relaunch it returns through the alias with one `--continue` |
 
 ## autocomplete (owner C)
 
@@ -143,15 +143,15 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| quitting with running work asks in the app: Cancel keeps it, Quit ends it | todo | | |
-| settings: the sound switch and the test button | todo | | |
+| quitting with running work asks in the app: Cancel keeps it, Quit ends it | pass | app+code | Cmd+Q quits at once when idle and holds while `sleep 60` runs. The system prompt is not captured, so its text, Cancel/Quit and one-prompt-only are by code (platform/quit.rs) |
+| settings: the sound switch and the test button | pass | app+code | Play button and switch for both sounds; the switch is saved. Audible output not checked |
 
 ## real-agents (owner A)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| real agent TUI: ${menuName} | todo | | |
-| real ${agent} typed in a WSL zsh tab: bar switches, first rows are not covered | todo | | |
+| real agent TUI: ${menuName} | cannot-check | code | Needs the real CLIs and accounts, which testing must not use |
+| real ${agent} typed in a WSL zsh tab: bar switches, first rows are not covered | cannot-check | code | WSL exists only on Windows, and needs the real CLI |
 
 ## recent-missing (owner B)
 
@@ -237,7 +237,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| each subagent has a row with its state, and one that asks makes the tab ask | todo | | |
+| each subagent has a row with its state, and one that asks makes the tab ask | pass | app | Two member rows, one Needs approval: Bash, tab and Agents column ask, 0/1 tasks |
 
 ## thai-settings-security (owner C)
 

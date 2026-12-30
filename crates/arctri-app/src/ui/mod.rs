@@ -19,6 +19,7 @@ pub mod root;
 mod settings;
 pub mod shortcuts;
 mod side_panel;
+pub mod status;
 mod statusbar;
 pub mod tabs;
 pub mod theme;

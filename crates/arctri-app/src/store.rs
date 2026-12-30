@@ -185,8 +185,6 @@ pub struct Store {
     pub files: HashMap<String, Entity<FileView>>,
     /// The open transcripts of teammates, by tab key.
     pub transcripts: HashMap<String, Entity<TranscriptView>>,
-    /// State of the agent in each session and whether it is unread, as the core last said.
-    pub agents: HashMap<String, (String, bool)>,
     /// The session in front, which the side panel and the status bar follow.
     pub active: Option<String>,
     pub overlay: Option<Overlay>,
@@ -245,7 +243,6 @@ impl Store {
             panels: HashMap::new(),
             files: HashMap::new(),
             transcripts: HashMap::new(),
-            agents: HashMap::new(),
             active: None,
             overlay: None,
             error: None,
@@ -861,7 +858,6 @@ impl Store {
                 store.closed.pop_front();
             }
             store.tabs.retain(|t| t.info.id != id);
-            store.agents.remove(&id);
             store.pinned.remove(&id);
             store.lift(&id);
             store.sync(window, cx);
@@ -916,29 +912,14 @@ impl Store {
                     self.changed(&payload, cx);
                 } else if channel == "screen:request" {
                     self.answer_screen(&payload, cx);
-                } else if channel == "agentStatus:changed" {
-                    self.agent_status(&payload, cx);
+                }
+                // the tabs show the status; the table they read is updated by the event below
+                if channel == "agentStatus:changed" {
+                    cx.notify();
                 }
                 cx.emit(CoreEvent { channel, payload });
             }
         }
-    }
-
-    fn agent_status(&mut self, payload: &Value, cx: &mut Context<Self>) {
-        let Some(id) = payload["id"].as_str() else {
-            return;
-        };
-        match payload["status"]["state"].as_str() {
-            Some(state) => {
-                let unread = payload["status"]["unread"] == true;
-                self.agents
-                    .insert(id.to_string(), (state.to_string(), unread));
-            }
-            None => {
-                self.agents.remove(id);
-            }
-        }
-        cx.notify();
     }
 
     fn changed(&mut self, payload: &Value, cx: &mut Context<Self>) {

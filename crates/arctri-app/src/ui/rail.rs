@@ -16,7 +16,8 @@ use gpui::{
 };
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
-use model::{format_elapsed, AgentRow, Five, Status, Where};
+pub(super) use model::format_elapsed;
+use model::{AgentRow, Five, Status, Where};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -957,6 +958,14 @@ impl Rail {
                 .unwrap_or_default()
         )
         .into();
+        let mark = self
+            .store
+            .read(cx)
+            .tabs
+            .iter()
+            .find(|t| t.info.id == row.session_id)
+            .map(|t| super::status::of(&t.info, false, cx))
+            .map(|(state, unread)| super::status::indicator(state, unread, cx));
         let elapsed = (row.five == Five::Working).then(|| {
             let now = super::git::now_secs() as i64 * 1000;
             format_elapsed(now - row.turn_since)
@@ -1001,7 +1010,7 @@ impl Rail {
                     .text_color(p.muted)
                     .child(e)
             }))
-            .child(status_dot(row.five, cx))
+            .children(mark)
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
             })
