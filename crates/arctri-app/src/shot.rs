@@ -17,6 +17,8 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
+    // the system's alerts are not part of the window's image: draw them in the window instead
+    cx.set_prompt_builder(gpui::fallback_prompt_renderer);
     // `Keystroke::parse` wants a 'static string
     let steps: &'static str = std::env::var("ARCTRI_SHOT_DO").unwrap_or_default().leak();
     window
@@ -82,6 +84,13 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                     } else if let Some(id) = step.strip_prefix("agent:") {
                         let id = id.to_string();
                         store.update(cx, |s, cx| s.start_agent(id, None, None, window, cx));
+                    } else if let Some(id) = step.strip_prefix("agent-here:") {
+                        // as the new-tab menu does: in the folder of the tab in front
+                        let id = id.to_string();
+                        store.update(cx, |s, cx| {
+                            let cwd = s.active_tab().and_then(|t| t.info.cwd.clone());
+                            s.start_agent(id, None, cwd, window, cx)
+                        });
                     } else if let Some(path) = step.strip_prefix("attach:") {
                         let view = store.read(cx).active_tab().map(|t| t.view.clone());
                         if let Some(view) = view {
