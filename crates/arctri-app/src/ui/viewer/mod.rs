@@ -5,6 +5,7 @@ pub mod kind;
 mod markdown;
 pub mod pdf;
 mod render;
+mod rich;
 pub mod shell;
 pub mod watch;
 
@@ -1002,7 +1003,7 @@ impl FileView {
         });
     }
 
-    /// Mermaid has no native drawing here: the diagram opens as a page in the browser.
+    /// For a diagram the preview cannot draw: it opens as a page in the browser.
     fn open_diagram(&mut self, code: &str, cx: &mut Context<Self>) {
         let page = markdown::diagram_page(code);
         let id = cx.entity_id().as_u64();
