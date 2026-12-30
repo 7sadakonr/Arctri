@@ -570,12 +570,12 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
     }));
     let el = on!(el, MoveToNewWindow, |s, _a, window, cx| {
         if let Some(id) = s.read(cx).active.clone() {
-            windows::move_session(s.clone(), id, windows::To::New(None), cx);
+            windows::move_session(s.clone(), id, None, windows::To::New(None), cx);
         }
     });
     let el = on!(el, MoveToMainWindow, |s, _a, window, cx| {
         if let Some(id) = s.read(cx).active.clone() {
-            windows::move_session(s.clone(), id, windows::To::Main, cx);
+            windows::move_session(s.clone(), id, None, windows::To::Main, cx);
         }
     });
     let el = on!(el, CloneRepository, |s, _a, window, cx| open_palette(

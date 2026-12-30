@@ -65,8 +65,8 @@ impl SidePanel {
         cx.spawn(async move |this, cx| {
             let done = git::act(&backend, channel, payload).await;
             let _ = this.update(cx, |this, cx| {
-                if let Err(reason) = done {
-                    this.fail(&reason, cx);
+                if let Err(refused) = done {
+                    this.refused(refused, cx);
                 }
                 this.load_changes_of(id, cx);
                 cx.notify();
@@ -76,7 +76,20 @@ impl SidePanel {
         cx.notify();
     }
 
-    /// Runs one git action; a refusal is shown with git's own words.
+    /// The known refusals of the sync have their own words; the rest are git's.
+    fn refused(&mut self, outcome: git::Outcome, cx: &mut Context<Self>) {
+        let reason = outcome.error.unwrap_or_else(|| "?".into());
+        match outcome.code {
+            Some(code) => {
+                let key = format!("sync.err.{code}");
+                self.notice = Some(tf(cx, &key, &[("reason", &reason)]));
+                cx.notify();
+            }
+            None => self.fail(&reason, cx),
+        }
+    }
+
+    /// Runs one git action; what it did is said in a toast, a refusal at the top of the panel.
     pub(super) fn run_git(
         &mut self,
         kind: &'static str,
@@ -97,8 +110,13 @@ impl SidePanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 match done {
-                    Ok(_) => then(this, window, cx),
-                    Err(reason) => this.fail(&reason, cx),
+                    Ok(done) => {
+                        if let Some(key) = done_key(kind, done.message.as_deref()) {
+                            crate::ui::notify::toast(t(cx, key), None, window, cx);
+                        }
+                        then(this, window, cx)
+                    }
+                    Err(refused) => this.refused(refused, cx),
                 }
                 this.refresh(cx);
                 cx.notify();
@@ -217,7 +235,18 @@ impl SidePanel {
             ),
             "no-upstream" => (t(cx, "sync.noUpstream"), p.muted, "git-branch"),
             "detached" => (t(cx, "sync.detached"), p.muted, "git-branch"),
-            "offline" => (t(cx, "sync.offline"), p.warn, "triangle-alert"),
+            "offline" => {
+                let sign_in = snap
+                    .remote_error
+                    .as_ref()
+                    .is_some_and(|e| e.code == "AUTH_REQUIRED");
+                let key = if sign_in {
+                    "sync.authRequired"
+                } else {
+                    "sync.offline"
+                };
+                (t(cx, key), p.warn, "triangle-alert")
+            }
             _ => (t(cx, "sync.unknown"), p.muted, "git-branch"),
         };
         let checked = match snap.fetched_at {
@@ -227,6 +256,19 @@ impl SidePanel {
             }
             None => t(cx, "sync.never"),
         };
+        let retry = matches!(snap.status.as_str(), "offline" | "unknown").then(|| {
+            div()
+                .id("sync-retry")
+                .flex_none()
+                .px(sz(7.0))
+                .rounded_full()
+                .border_1()
+                .border_color(p.border_strong)
+                .cursor_pointer()
+                .hover(|s| s.bg(p.border))
+                .child(t(cx, "sync.retry"))
+                .on_click(cx.listener(|this, _, window, cx| this.remote(Remote::Fetch, window, cx)))
+        });
         Some(
             div()
                 .flex()
@@ -243,6 +285,7 @@ impl SidePanel {
                         .text_color(p.subtle)
                         .child(format!("· {checked}")),
                 )
+                .children(retry)
                 .into_any_element(),
         )
     }
@@ -339,10 +382,27 @@ impl SidePanel {
                     .border_t_1()
                     .border_color(p.border)
                     .children(self.sync_line(cx))
+                    .child(self.commit_help(total, cx))
                     .child(Textarea::new(&self.message).h(sz(66.0)))
                     .child(self.commit_buttons(cx)),
             )
             .into_any_element()
+    }
+
+    /// What the next commit would hold, in words.
+    fn commit_help(&self, total: usize, cx: &mut Context<Self>) -> gpui::Div {
+        let staged = self.staged_count();
+        let text = if total == 0 {
+            t(cx, "sidebar.commitNothing")
+        } else if staged > 0 {
+            tf(cx, "sidebar.commitStaged", &[("n", &staged.to_string())])
+        } else {
+            t(cx, "sidebar.commitSelect")
+        };
+        div()
+            .text_size(sz(11.0))
+            .text_color(palette(cx).muted)
+            .child(text)
     }
 
     fn commit_buttons(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -520,12 +580,16 @@ impl SidePanel {
             .child(widgets::line_counts(file.added, file.deleted, cx))
             .child(
                 div()
-                    .w(sz(10.0))
                     .flex_none()
-                    .font_family(theme::FONT_MONO_MEDIUM)
-                    .text_size(sz(10.5))
+                    .max_w(sz(76.0))
+                    .truncate()
+                    .px(sz(5.0))
+                    .rounded(sz(4.0))
+                    .border_1()
+                    .border_color(color.opacity(0.35))
+                    .text_size(sz(10.0))
                     .text_color(color)
-                    .child(mark.letter()),
+                    .child(t(cx, mark.key())),
             )
             .tooltip(widgets::tip(title))
             .on_click(
@@ -546,6 +610,19 @@ impl SidePanel {
             )
             .into_any_element()
     }
+}
+
+/// What to say once an action went through. A new or switched branch shows itself.
+fn done_key(kind: &str, message: Option<&str>) -> Option<&'static str> {
+    Some(match (kind, message) {
+        ("commit", _) => "sidebar.committed",
+        ("push", _) => "sidebar.pushed",
+        ("fetch", _) => "sidebar.fetched",
+        ("pull", Some("updated")) => "sync.updated",
+        ("pull", Some("ahead")) => "sync.aheadOnly",
+        ("pull", _) => "sync.alreadyUpToDate",
+        _ => return None,
+    })
 }
 
 /// Why the update cannot go ahead now.

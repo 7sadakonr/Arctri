@@ -75,12 +75,11 @@ impl SidePanel {
         if !self.can_paste() {
             return;
         }
-        let (Some(clip), Some(tab)) = (self.clip.take(), self.tab.clone()) else {
+        let Some(clip) = self.clip.take() else {
             return;
         };
-        let channel = if clip.cut { "fs:move" } else { "fs:copy" };
-        let payload = json!({ "sessionId": tab.id, "from": clip.paths, "toDir": into });
-        if !clip.cut {
+        let moving = clip.cut;
+        if !moving {
             // a copy can be pasted again
             self.clip = Some(Clip {
                 paths: clip.paths.clone(),
@@ -88,8 +87,31 @@ impl SidePanel {
                 cut: false,
             });
         }
+        self.transfer(clip.paths, into, moving, window, cx);
+    }
+
+    /// Moves or copies `paths` into the folder `into`, and picks what arrived.
+    pub(super) fn transfer(
+        &mut self,
+        mut paths: Vec<String>,
+        into: String,
+        moving: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tab.clone() else {
+            return;
+        };
+        if moving {
+            // what is already there stays where it is
+            paths.retain(|p| files::parent_of(p, tab.sep) != into);
+        }
+        if paths.is_empty() {
+            return;
+        }
+        let channel = if moving { "fs:move" } else { "fs:copy" };
+        let payload = json!({ "sessionId": tab.id, "from": paths, "toDir": into });
         let asked = self.store.read(cx).backend.call(channel, payload);
-        let moving = clip.cut;
         cx.spawn_in(window, async move |this, cx| {
             let answer = asked
                 .await
@@ -103,20 +125,29 @@ impl SidePanel {
                     return;
                 };
                 let mut failed = 0;
+                let mut arrived = Vec::new();
                 for done in answer.results {
-                    match done.to {
-                        Some(to) if moving => {
-                            this.follow_move(&tab.id, &done.from, &to, window, cx)
-                        }
-                        Some(_) => {}
-                        None => failed += 1,
+                    let Some(to) = done.to else {
+                        failed += 1;
+                        continue;
+                    };
+                    if moving {
+                        this.follow_move(&tab.id, &done.from, &to, window, cx);
                     }
+                    arrived.push(to);
                 }
                 if failed > 0 {
                     let count = failed.to_string();
                     this.notice = Some(tf(cx, "files.partialFailed", &[("count", &count)]));
                 }
-                this.picked.clear();
+                if let Some(data) = this.data_mut() {
+                    data.expanded.insert(into);
+                    if let Some(last) = arrived.last() {
+                        data.selected = Some(last.clone());
+                    }
+                }
+                this.anchor = arrived.first().cloned();
+                this.picked = arrived.into_iter().collect();
                 this.reload_tree(cx);
                 cx.notify();
             });
@@ -135,6 +166,19 @@ impl SidePanel {
         cx: &mut Context<Self>,
     ) {
         let sep = self.tab.as_ref().map_or('/', |t| t.sep);
+        if let Some(data) = self.data.get_mut(session) {
+            let open: Vec<String> = data
+                .expanded
+                .iter()
+                .filter(|d| files::is_under(d, old, sep))
+                .cloned()
+                .collect();
+            for dir in open {
+                data.expanded.remove(&dir);
+                data.tree.remove(&dir);
+                data.expanded.insert(format!("{new}{}", &dir[old.len()..]));
+            }
+        }
         self.store.update(cx, |s, cx| {
             let moved: Vec<(String, String)> = s
                 .layout
@@ -206,24 +250,87 @@ impl SidePanel {
             ],
             cx,
         );
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await != Ok(0) {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 for path in paths {
-                    let parent = files::parent_of(&path, tab.sep).to_string();
-                    if let Some(data) = this.data_mut() {
-                        data.expanded
-                            .retain(|d| !files::is_under(d, &path, tab.sep));
-                    }
-                    let payload = json!({ "sessionId": tab.id, "rel": path });
-                    this.file_action("fs:delete", payload, parent, cx);
+                    this.delete_one(path, window, cx);
                 }
                 this.picked.clear();
             });
         })
         .detach();
+    }
+
+    fn delete_one(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tab.clone() else {
+            return;
+        };
+        let payload = json!({ "sessionId": tab.id, "rel": path });
+        let asked = self.store.read(cx).backend.call("fs:delete", payload);
+        cx.spawn_in(window, async move |this, cx| {
+            let gone = asked
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .is_some_and(|done| done["ok"] == true);
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !gone {
+                    this.notice = Some(t(cx, "files.opFailed"));
+                    cx.notify();
+                    return;
+                }
+                if let Some(data) = this.data_mut() {
+                    data.expanded
+                        .retain(|d| !files::is_under(d, &path, tab.sep));
+                    if data
+                        .selected
+                        .as_ref()
+                        .is_some_and(|s| files::is_under(s, &path, tab.sep))
+                    {
+                        data.selected = None;
+                    }
+                }
+                this.close_tabs_under(&tab.id, &path, window, cx);
+                this.load_dir(files::parent_of(&path, tab.sep).to_string(), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The tabs of a deleted file close. One with unsaved edits stays: its text is all that is left.
+    fn close_tabs_under(
+        &mut self,
+        session: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sep = self.tab.as_ref().map_or('/', |t| t.sep);
+        self.store.update(cx, |s, cx| {
+            let gone: Vec<String> = s
+                .layout
+                .tabs
+                .values()
+                .filter_map(|tab| match tab {
+                    TabRef::File(f)
+                        if f.session_id == session
+                            && f.rev.is_none()
+                            && files::is_under(f.file_path(), path, sep) =>
+                    {
+                        Some(f.key.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            for key in gone {
+                if !s.files.get(&key).is_some_and(|f| f.read(cx).is_dirty()) {
+                    s.close_key(&key, window, cx);
+                }
+            }
+        });
     }
 
     /// F2 renames, Delete (⌘⌫) deletes, ⌘X ⌘C ⌘V cut, copy and paste, ⌘A picks everything shown.
@@ -243,6 +350,10 @@ impl SidePanel {
         } else {
             mods.control
         };
+        if !primary && self.walk_tree(key, mods.shift, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let selected = self.data().and_then(|d| d.selected.clone());
         match (key, primary, selected) {
             ("f2", _, Some(path)) => self.start_edit(super::Edit::Rename(path), window, cx),

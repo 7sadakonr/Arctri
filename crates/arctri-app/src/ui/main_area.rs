@@ -568,11 +568,14 @@ impl MainArea {
             || position.y > size.height;
         if outside {
             let store = self.store.read(cx);
-            let Some(TabRef::Session { session_id, .. }) = store.layout.tabs.get(&dragging.key)
-            else {
+            let Some(tab) = store.layout.tabs.get(&dragging.key) else {
                 return;
             };
-            let (id, alone) = (session_id.clone(), store.tabs.len() == 1);
+            if matches!(tab, TabRef::Transcript { .. }) {
+                return;
+            }
+            let front = matches!(tab, TabRef::File(_)).then(|| dragging.key.clone());
+            let (id, alone) = (tab.session_id().to_string(), store.tabs.len() == 1);
             let aux = store.aux;
             let place = window.bounds().origin + position;
             let from = self.store.clone();
@@ -586,7 +589,7 @@ impl MainArea {
                         windows::To::New(Some(place - gpui::point(gpui::px(80.0), gpui::px(16.0))))
                     }
                 };
-                windows::move_session(from, id, to, cx);
+                windows::move_session(from, id, front, to, cx);
             });
             return;
         }

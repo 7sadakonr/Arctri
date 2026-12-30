@@ -53,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
         // the old app's keys, and Cmd+B as Mac apps have it (first, so that it is the one shown)
         KeyBinding::new(plain("shift-e"), ToggleSidePanel, None),
         KeyBinding::new(plain("shift-b"), ToggleRail, None),
+        KeyBinding::new(chord("b"), ToggleSidePanel, None),
         KeyBinding::new(chord("k"), OpenPalette, None),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
@@ -64,6 +65,10 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
         KeyBinding::new("f2", RenameTab, None),
+        // in the file tree it renames the file
+        KeyBinding::new("f2", gpui::NoAction, Some("ArctriTree")),
+        // and copy takes the picked files, not the terminal's selection
+        KeyBinding::new(plain("c"), gpui::NoAction, Some("ArctriTree")),
         KeyBinding::new("shift-f2", RenameWorkspace, None),
         KeyBinding::new(plain("shift-n"), NewWorkspace, None),
         KeyBinding::new("ctrl-alt-down", NextWorkspace, None),

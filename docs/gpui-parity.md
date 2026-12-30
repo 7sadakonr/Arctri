@@ -98,7 +98,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| git sync: sees new commits without touching files, updates by fast-forward, follows a switch made elsewhere | todo | | |
+| git sync: sees new commits without touching files, updates by fast-forward, follows a switch made elsewhere | pass | app | Fetch shows "Behind by 2" without touching files; Update is blocked while files are changed, then fast-forwards; a branch switched outside shows in the title bar. |
 
 ## hidden-terminals (owner C)
 
@@ -116,9 +116,9 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| Markdown opens rendered, edits live in split view and follows the file on disk | todo | | |
-| PDF renders in the app, with selectable text, page jumps, zoom and search | todo | | |
-| PDF assets are served over IPC and a Thai PDF is readable | todo | | |
+| Markdown opens rendered, edits live in split view and follows the file on disk | fixed | app | Math and Mermaid were shown as source; now drawn (RaTeX, mermaid-rs-renderer). Front matter, table, tasks, code, image, split edit, save, reload from disk and link all seen working. |
+| PDF renders in the app, with selectable text, page jumps, zoom and search | pass | app | PDFKit: text selection, zoom, page box, search 1/2, reload on disk, error for a half-written file and recovery. |
+| PDF assets are served over IPC and a Thai PDF is readable | pass | app | Thai PDF with an embedded font renders and selects. PDFKit needs no asset channel, so that part of the old case does not apply. |
 
 ## menubar (owner C)
 
@@ -157,7 +157,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a recent project whose folder is gone opens no tab, says so, and leaves the list | todo | | |
+| a recent project whose folder is gone opens no tab, says so, and leaves the list | fixed | app | Was a raw error and the entry stayed. Now a toast, no tab, entry removed; the other project still opens. |
 
 ## restore-cwd-colors (owner C)
 
@@ -177,10 +177,10 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| sidebar: open from the start, with Files, Changes, Branches and History | todo | | |
-| source control: stage a file, commit with a Thai message, publish, create a branch and push it | todo | | |
-| file panel: dotfiles are listed; the right-click menu creates, renames and deletes | todo | | |
-| file panel: changes from elsewhere appear by themselves; several files can be copied, moved, dragged and deleted | todo | | |
+| sidebar: open from the start, with Files, Changes, Branches and History | fixed | app | Cmd+Shift+E was not bound. Panels, diff colours, branch switch and history diff seen working. |
+| source control: stage a file, commit with a Thai message, publish, create a branch and push it | fixed | app | Added file status words, commit help line and result messages; Thai commit, publish, new branch and push checked with git. |
+| file panel: dotfiles are listed; the right-click menu creates, renames and deletes | fixed | app | F2 renamed the tab instead of the file; a refused name now keeps the field open. Create, rename and delete checked on disk. |
+| file panel: changes from elsewhere appear by themselves; several files can be copied, moved, dragged and deleted | fixed | app | Arrows and drag and drop were missing, Cmd+C was taken by the terminal binding. Copy, cut, drag, Alt-drag, delete of 2 and outside changes checked on disk. |
 
 ## smoke (owner C)
 

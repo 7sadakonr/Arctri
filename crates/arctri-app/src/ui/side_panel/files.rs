@@ -2,12 +2,13 @@
 use super::super::components::{file_image, icon};
 use super::super::files::{self, Row};
 use super::super::theme::{self, palette, sz};
+use super::tree_input::FileDrag;
 use super::{widgets, Edit, SidePanel};
 use crate::i18n::t;
 use crate::layout::{FileMode, OpenFile};
 use gpui::{
-    div, prelude::*, uniform_list, AnyElement, ClipboardItem, Context, ElementId, SharedString,
-    WeakEntity, Window,
+    div, prelude::*, uniform_list, AnyElement, ClipboardItem, Context, DragMoveEvent, ElementId,
+    SharedString, WeakEntity, Window,
 };
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -18,7 +19,7 @@ use std::collections::HashSet;
 const ROW_H: f32 = 26.0;
 
 /// A line of the tree as drawn: a listed entry, or the field a name is typed in.
-enum Line {
+pub(super) enum Line {
     Entry(Row),
     Name { depth: usize, is_dir: bool },
 }
@@ -57,7 +58,7 @@ fn lines(rows: Vec<Row>, edit: Option<&Edit>) -> Vec<Line> {
 }
 
 impl SidePanel {
-    fn tree_lines(&self, cx: &Context<Self>) -> Vec<Line> {
+    pub(super) fn tree_lines(&self, cx: &Context<Self>) -> Vec<Line> {
         let (Some(tab), Some(data)) = (&self.tab, self.data()) else {
             return Vec::new();
         };
@@ -114,6 +115,7 @@ impl SidePanel {
                         .collect()
                 }),
             )
+            .track_scroll(&self.tree_scroll)
             .size_full()
             .px(sz(6.0))
             .into_any_element()
@@ -133,8 +135,13 @@ impl SidePanel {
             .child(
                 div()
                     .id("tree-area")
+                    .key_context("ArctriTree")
                     .track_focus(&self.tree_focus)
                     .on_key_down(cx.listener(Self::tree_key))
+                    // dropped on no row: into the folder of the tab
+                    .on_drop(cx.listener(|this, drag: &FileDrag, window, cx| {
+                        this.drop_files(drag, String::new(), window, cx)
+                    }))
                     .flex_1()
                     .min_h_0()
                     .pb(sz(6.0))
@@ -172,6 +179,9 @@ impl SidePanel {
         let panel = cx.entity().downgrade();
         let menu_row = row.clone();
         let click_row = row.clone();
+        let hover_row = row.clone();
+        let into = self.drop_dir(&row);
+        let drag = self.drag_of(&row.path);
         let chevron = if row.open {
             "chevron-down"
         } else {
@@ -191,6 +201,33 @@ impl SidePanel {
             .when(selected, |s| s.bg(p.surface))
             .hover(|s| s.bg(p.hover))
             .when(cut, super::clipboard::faded)
+            .when_some(drag, |s, drag| {
+                s.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            })
+            .drag_over::<FileDrag>({
+                let panel = cx.entity().downgrade();
+                let (into, is_dir) = (into.clone(), row.is_dir);
+                move |style, drag, _, cx| {
+                    let takes = panel
+                        .upgrade()
+                        .is_some_and(|p| p.read(cx).can_take(drag, &into));
+                    if takes && is_dir {
+                        style.bg(p.border_strong)
+                    } else {
+                        style
+                    }
+                }
+            })
+            .on_drop(cx.listener(move |this, drag: &FileDrag, window, cx| {
+                this.drop_files(drag, into.clone(), window, cx)
+            }))
+            .when(row.is_dir, |s| {
+                s.on_drag_move(
+                    cx.listener(move |this, event: &DragMoveEvent<FileDrag>, _, cx| {
+                        this.hover_folder(event, &hover_row, cx)
+                    }),
+                )
+            })
             .child(
                 div()
                     .w(sz(11.0))
@@ -223,8 +260,14 @@ impl SidePanel {
             .into_any_element()
     }
 
-    fn name_row(&mut self, depth: usize, is_dir: bool, _: &mut Context<Self>) -> AnyElement {
+    fn name_row(&mut self, depth: usize, is_dir: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
+            .on_action(
+                cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                    this.notice = None;
+                    this.end_edit(window, cx);
+                }),
+            )
             .h(sz(ROW_H))
             .w_full()
             .pl(sz(21.0 + 13.0 * depth as f32))
@@ -281,11 +324,14 @@ impl SidePanel {
             self.insert_path(&path, cx);
         } else if clicks == 1 {
             self.open_file(&path, window, cx);
+            // the keys that follow are for the tree (arrows, F2, ⌘C); a double click goes into the file
+            let tree = self.tree_focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&tree, cx));
         }
         cx.notify();
     }
 
-    fn toggle_dir(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(super) fn toggle_dir(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(data) = self.data_mut() else {
             return;
         };
@@ -363,78 +409,84 @@ impl SidePanel {
 
     pub(super) fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.name.read(cx).value().trim().to_string();
-        let (Some(edit), Some(tab)) = (self.edit.take(), self.tab.clone()) else {
+        let Some(tab) = self.tab.clone() else {
             return;
+        };
+        let (from, parent, is_dir) = match &self.edit {
+            None => return,
+            Some(Edit::Rename(from)) => (
+                Some(from.clone()),
+                files::parent_of(from, tab.sep).to_string(),
+                false,
+            ),
+            Some(Edit::Create { parent, is_dir }) => (None, parent.clone(), *is_dir),
         };
         cx.notify();
         if typed.is_empty() {
+            self.edit = None;
             return;
         }
         if typed == "." || typed == ".." || typed.contains(['/', '\\']) {
-            self.notice = Some(t(cx, "files.invalidName"));
+            return self.invalid_name(cx);
+        }
+        let to = files::join(&parent, &typed, tab.sep);
+        if from.as_ref() == Some(&to) {
+            self.end_edit(window, cx);
             return;
         }
-        match edit {
-            Edit::Rename(from) => {
-                let parent = files::parent_of(&from, tab.sep).to_string();
-                let to = files::join(&parent, &typed, tab.sep);
-                if to != from {
-                    let payload = json!({ "sessionId": tab.id, "from": from, "to": to });
-                    let asked = self.store.read(cx).backend.call("fs:rename", payload);
-                    cx.spawn_in(window, async move |this, cx| {
-                        let done = asked.await.ok().and_then(Result::ok);
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            match done.as_ref().filter(|d| d["ok"] == true) {
-                                Some(_) => {
-                                    this.follow_move(&tab.id, &from, &to, window, cx);
-                                    this.load_dir(parent, cx);
-                                }
-                                None => {
-                                    let exists = done.is_some_and(|d| d["error"] == "exists");
-                                    let key = if exists {
-                                        "files.exists"
-                                    } else {
-                                        "files.opFailed"
-                                    };
-                                    this.notice = Some(t(cx, key));
-                                }
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }
-            }
-            Edit::Create { parent, is_dir } => {
-                let rel = files::join(&parent, &typed, tab.sep);
+        let (channel, payload) = match &from {
+            Some(from) => (
+                "fs:rename",
+                json!({ "sessionId": tab.id, "from": from, "to": to }),
+            ),
+            None => {
                 let kind = if is_dir { "dir" } else { "file" };
-                let payload = json!({ "sessionId": tab.id, "rel": rel, "kind": kind });
-                self.file_action("fs:create", payload, parent, cx);
+                (
+                    "fs:create",
+                    json!({ "sessionId": tab.id, "rel": to, "kind": kind }),
+                )
             }
-        }
-    }
-
-    pub(super) fn file_action(
-        &mut self,
-        channel: &'static str,
-        payload: serde_json::Value,
-        parent: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.fetch::<super::super::git::Outcome>(channel, payload, cx, move |this, done, cx| {
-            match done {
-                Some(done) if done.ok => this.load_dir(parent, cx),
-                done => {
-                    let exists = done.and_then(|d| d.error).as_deref() == Some("exists");
+        };
+        let asked = self.store.read(cx).backend.call(channel, payload);
+        cx.spawn_in(window, async move |this, cx| {
+            let done = asked.await.ok().and_then(Result::ok);
+            let _ = this.update_in(cx, |this, window, cx| {
+                cx.notify();
+                if !done.as_ref().is_some_and(|d| d["ok"] == true) {
+                    // the field stays, so the name can be put right
+                    let exists = done.is_some_and(|d| d["error"] == "exists");
                     let key = if exists {
                         "files.exists"
                     } else {
                         "files.opFailed"
                     };
                     this.notice = Some(t(cx, key));
+                    return;
                 }
-            }
-        });
+                this.notice = None;
+                this.end_edit(window, cx);
+                if let Some(from) = &from {
+                    this.follow_move(&tab.id, from, &to, window, cx);
+                }
+                this.picked.clear();
+                this.anchor = Some(to.clone());
+                if let Some(data) = this.data_mut() {
+                    data.selected = Some(to.clone());
+                }
+                this.load_dir(parent, cx);
+                if from.is_none() && !is_dir {
+                    this.open_file(&to, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The name field is gone and the keyboard is back on the tree.
+    fn end_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit = None;
+        window.focus(&self.tree_focus, cx);
+        cx.notify();
     }
 
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
@@ -589,7 +641,9 @@ fn row_menu(
     let into = row.is_dir.then(|| row.path.clone());
     menu = menu
         .item(item("files.insertPath", &panel, cx, move |this, _, cx| {
-            this.insert_path(&insert, cx)
+            for path in this.acting(&insert) {
+                this.insert_path(&path, cx)
+            }
         }))
         .item(item("files.copyPath", &panel, cx, move |this, _, cx| {
             this.copy_path(&full, true, cx)
