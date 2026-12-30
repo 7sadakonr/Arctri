@@ -26,17 +26,17 @@ pub struct Outcome {
     pub code: Option<String>,
 }
 
-/// Runs an action; `Err` carries the reason in the core's (or git's) own words.
+/// Runs an action; `Err` carries the reason in the core's (or git's) own words, and a code when it has one.
 pub async fn act(
     backend: &Backend,
     channel: &'static str,
     payload: Value,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, Outcome> {
     let done: Option<Outcome> = ask(backend, channel, payload).await;
     match done {
         Some(o) if o.ok => Ok(o),
-        Some(o) => Err(o.error.unwrap_or_else(|| "?".into())),
-        None => Err("?".into()),
+        Some(o) => Err(o),
+        None => Err(Outcome::default()),
     }
 }
 
@@ -107,6 +107,15 @@ pub struct Snapshot {
     pub unsaved_in_arctri: Vec<String>,
     pub active_agent: bool,
     pub fetched_at: Option<i64>,
+    pub remote_error: Option<RemoteError>,
+}
+
+/// Why the server could not be asked.
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct RemoteError {
+    pub code: String,
+    pub message: String,
 }
 
 pub fn base_name(path: &str) -> &str {
@@ -168,16 +177,6 @@ impl Mark {
             Mark::Added
         } else {
             Mark::Modified
-        }
-    }
-
-    pub fn letter(self) -> &'static str {
-        match self {
-            Mark::Modified => "M",
-            Mark::Added => "A",
-            Mark::Deleted => "D",
-            Mark::Renamed => "R",
-            Mark::Conflicted => "!",
         }
     }
 

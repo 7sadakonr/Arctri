@@ -17,6 +17,8 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
+    // the system's alert is not part of the window: drawn inside it, it can be seen and clicked
+    cx.set_prompt_builder(gpui::fallback_prompt_renderer);
     // `Keystroke::parse` wants a 'static string
     let steps: &'static str = std::env::var("ARCTRI_SHOT_DO").unwrap_or_default().leak();
     window

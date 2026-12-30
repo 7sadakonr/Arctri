@@ -51,6 +51,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(chord("b"), ToggleSidePanel, None),
+        // the key the Electron app had for the files panel
+        KeyBinding::new(plain("shift-e"), ToggleSidePanel, None),
         KeyBinding::new(chord("k"), OpenPalette, None),
         KeyBinding::new(
             if cfg!(target_os = "macos") {

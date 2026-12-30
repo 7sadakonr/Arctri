@@ -9,6 +9,7 @@ pub mod shell;
 pub mod watch;
 
 use super::git::{self, Changes};
+use crate::i18n::t;
 use crate::backend::Backend;
 use crate::layout::{FileMode, FileTab, OpenFile};
 use crate::store::{CoreEvent, Store};
@@ -897,7 +898,7 @@ impl FileView {
         let backend = self.backend(cx);
         cx.spawn_in(window, async move |this, cx| {
             let done = ask(&backend, "fs:write", payload).await;
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 if done["ok"] == true {
                     this.mtime = done["mtimeMs"].as_i64().unwrap_or(0);
@@ -909,6 +910,7 @@ impl FileView {
                     }
                     this.set_dirty(dirty, cx);
                     this.load_changes(cx);
+                    crate::ui::notify::toast(t(cx, "viewer.saved"), None, window, cx);
                 } else if done["error"] == "conflict" {
                     this.stale = true;
                     this.notice = Some("viewer.conflict");
