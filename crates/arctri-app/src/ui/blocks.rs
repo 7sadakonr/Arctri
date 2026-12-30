@@ -4,15 +4,17 @@ use super::theme::{self, palette, sz};
 use crate::i18n::{format_duration, t, tf};
 use crate::terminal::blocks::Status;
 use crate::terminal::paint::{Painter, Row};
+use crate::terminal::select::Cell;
 use crate::terminal::theme::TermTheme;
-use crate::terminal::view::{paint_cursor, TerminalView};
+use crate::terminal::view::{follows_links, paint_cursor, TerminalView};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
 use gpui::{
-    canvas, div, point, prelude::*, px, AnyElement, App, Bounds, ClipboardItem, Entity, Hsla,
-    Pixels, SharedString, Window,
+    canvas, div, fill, point, prelude::*, px, rgb, AnyElement, App, Bounds, ClipboardItem,
+    CursorStyle, DispatchPhase, Entity, Hitbox, HitboxBehavior, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, Window,
 };
 use std::rc::Rc;
 
@@ -57,7 +59,31 @@ fn action(
         })
 }
 
+/// The cell under `at`, and the boundary between cells nearest to it, which is where a selection starts or ends.
+fn cell_under(
+    at: Point<Pixels>,
+    bounds: Bounds<Pixels>,
+    cell: Size<Pixels>,
+    rows: usize,
+    cols: usize,
+) -> (Cell, Cell) {
+    let x = (f32::from(at.x - bounds.left()) / f32::from(cell.width)).max(0.0);
+    let y = (f32::from(at.y - bounds.top()) / f32::from(cell.height)).floor();
+    let row = (y.max(0.0) as usize).min(rows.saturating_sub(1));
+    let inside = (row, (x as usize).min(cols.saturating_sub(1)));
+    // above or below the output the selection runs to the start or the end of it
+    let edge = if y < 0.0 {
+        0
+    } else if y as usize >= rows {
+        cols
+    } else {
+        (x.round() as usize).min(cols)
+    };
+    ((row, edge), inside)
+}
+
 fn output(
+    block: u64,
     rows: Rc<Vec<Row>>,
     cursor: Option<LiveCursor>,
     view: &Entity<TerminalView>,
@@ -69,10 +95,14 @@ fn output(
     let marked: SharedString = terminal.composing().to_string().into();
     let cell = metrics.cell;
     let height = rows.len().max(cursor.map_or(0, |c| c.row + 1));
+    let cols = terminal.session.size.cols as usize;
+    let selection = terminal.block_selection.filter(|s| s.block == block);
     let view = view.clone();
     canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, (), window, cx| {
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds: Bounds<Pixels>, hitbox, window, cx| {
+            window.set_cursor_style(CursorStyle::IBeam, &hitbox);
+            listen(&view, block, &rows, bounds, hitbox, cell, cols, window);
             let p = palette(cx);
             let theme = TermTheme::new(p.dark, p.panel);
             let colors: Colors = *view.read(cx).session.emulator().term.colors();
@@ -92,7 +122,17 @@ fn output(
             let first = above.max(0.0) as usize;
             let last = (below.ceil().max(0.0) as usize).min(rows.len());
             for (row, line) in rows.iter().enumerate().take(last).skip(first) {
-                painter.row(line, at(row, 0), window, cx);
+                match selection.and_then(|s| s.columns(row, cols)) {
+                    Some((from, to)) => {
+                        let area = gpui::size(cell.width * (to - from) as f32, cell.height);
+                        window.paint_quad(fill(
+                            Bounds::new(at(row, from), area),
+                            rgb(theme.selection),
+                        ));
+                        painter.row(line, at(row, 0), window, cx);
+                    }
+                    None => painter.row(line, at(row, 0), window, cx),
+                }
             }
             if let Some(cursor) = cursor {
                 let focused = focus.is_focused(window) && window.is_window_active();
@@ -115,6 +155,52 @@ fn output(
     )
     .w_full()
     .h(cell.height * height as f32)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn listen(
+    view: &Entity<TerminalView>,
+    block: u64,
+    rows: &Rc<Vec<Row>>,
+    bounds: Bounds<Pixels>,
+    hitbox: Hitbox,
+    cell: Size<Pixels>,
+    cols: usize,
+    window: &mut Window,
+) {
+    let count = rows.len();
+    if count == 0 {
+        return;
+    }
+    let (target, rows) = (view.clone(), rows.clone());
+    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble
+            || e.button != MouseButton::Left
+            || !hitbox.is_hovered(window)
+        {
+            return;
+        }
+        let (edge, inside) = cell_under(e.position, bounds, cell, count, cols);
+        if let Some(row) = rows.get(inside.0) {
+            let follow = follows_links(&e.modifiers);
+            target.update(cx, |view, cx| {
+                view.block_mouse_down(block, edge, inside, row, e.click_count, follow, cx);
+            });
+        }
+    });
+    let target = view.clone();
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble && e.pressed_button == Some(MouseButton::Left) {
+            let (edge, _) = cell_under(e.position, bounds, cell, count, cols);
+            target.update(cx, |view, cx| view.block_mouse_drag(block, edge, cx));
+        }
+    });
+    let target = view.clone();
+    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble {
+            target.update(cx, |view, _| view.block_mouse_up());
+        }
+    });
 }
 
 pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App) -> AnyElement {
@@ -305,7 +391,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                     .text_color(p.warn)
                     .child(t(cx, "block.truncated"))
             }))
-            .child(output(rows.clone(), cursor, view, cx))
+            .child(output(id, rows.clone(), cursor, view, cx))
     });
 
     // list padding 10 + border 1 + card padding 12 = BLOCK_INSET

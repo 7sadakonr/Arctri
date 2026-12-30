@@ -37,7 +37,7 @@ pub fn init(mut incoming: UnboundedReceiver<Incoming>, cx: &mut App) {
     .detach();
 }
 
-fn owner(session: &str, cx: &App) -> Option<Entity<Store>> {
+pub fn owner(session: &str, cx: &App) -> Option<Entity<Store>> {
     cx.global::<Windows>()
         .list
         .iter()
@@ -234,7 +234,9 @@ fn put(store: &mut Store, parcel: Parcel, window: &mut Window, cx: &mut Context<
     if parcel.pinned {
         store.pinned.insert(id.clone());
     }
-    store.tabs.push(parcel.tab);
+    let mut tab = parcel.tab;
+    tab.follow = Some(store.follow_terminal(&tab.view, &id, window, cx));
+    store.tabs.push(tab);
     store.arrange(
         |l| l.insert_tab(TabRef::session(&id), None, None, true),
         window,

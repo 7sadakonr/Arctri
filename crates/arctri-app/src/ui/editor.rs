@@ -9,8 +9,8 @@ use gpui::{
     MouseButton, ScrollHandle, SharedString, Subscription, TextRun, Window,
 };
 use gpui_component::input::{
-    Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveEnd, MoveRight, MoveToEnd,
-    MoveToStart, MoveUp, Textarea, TextareaState,
+    Backspace, Copy, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveEnd, MoveRight,
+    MoveToEnd, MoveToStart, MoveUp, Textarea, TextareaState,
 };
 use gpui_component::Sizable;
 use serde::Deserialize;
@@ -26,6 +26,8 @@ pub enum EditorEvent {
     Toggle,
     Clear,
     Submitted,
+    /// Copy with nothing selected in the line: the selection in the blocks is meant.
+    Copy,
 }
 
 #[derive(Deserialize, Clone)]
@@ -582,6 +584,12 @@ impl Render for CommandEditor {
                             .state
                             .update(cx, |state, cx| state.insert(keeps, window, cx));
                     });
+                }
+            }))
+            .capture_action(cx.listener(|editor, _: &Copy, _, cx| {
+                if editor.state.read(cx).selected_range().is_empty() {
+                    cx.stop_propagation();
+                    cx.emit(EditorEvent::Copy);
                 }
             }))
             // Cmd+Up and Cmd+Down (Ctrl elsewhere) walk the blocks

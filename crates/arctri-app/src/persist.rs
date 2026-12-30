@@ -491,9 +491,12 @@ async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncA
 /// Brings the saved tabs back into the main window, then keeps them saved.
 pub fn start(store: Entity<Store>, window: AnyWindowHandle, cx: &mut App) {
     cx.set_global(Persist::default());
+    store.update(cx, |s, _| s.restoring = true);
     let backend = store.read(cx).backend.clone();
     cx.spawn(async move |cx| {
-        if restore(&store, window, cx).await.is_none() {
+        let restored = restore(&store, window, cx).await;
+        cx.update(|cx| store.update(cx, |s, _| s.restoring = false));
+        if restored.is_none() {
             eprintln!("the saved tabs could not be loaded; nothing will be saved over them");
             return;
         }

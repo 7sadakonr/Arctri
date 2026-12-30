@@ -1,18 +1,23 @@
 //! What the window shows: the state every view reads, changed only here or through the methods here.
 use crate::backend::{Backend, Incoming};
 use crate::i18n::t;
-use crate::layout::{self, FileMode, FileTab, Layout, OpenFile, TabRef};
+use crate::layout::{self, Edge, FileMode, FileTab, Layout, OpenFile, TabRef};
 use crate::platform::recent;
 use crate::terminal::blocks::Block;
+use crate::terminal::links;
 use crate::terminal::session::{GridSize, Session};
-use crate::terminal::view::{Metrics, TerminalView};
+use crate::terminal::view::{AgentAction, Metrics, TermEvent, TerminalView};
+use crate::ui::transcript::TranscriptView;
 use crate::ui::viewer::{FileEvent, FileView};
 use crate::windows;
-use arctri_core::types::{SessionInfo, ShellProfile};
-use gpui::{prelude::*, Context, Entity, EventEmitter, PromptButton, PromptLevel, Window};
+use arctri_core::types::{SessionInfo, SessionState, ShellProfile};
+use gpui::{
+    prelude::*, AnyWindowHandle, Context, Entity, EventEmitter, PromptButton, PromptLevel,
+    Subscription, Window,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// `src/shared/prefs.ts`. The core validates and stores; this is the window's copy.
 #[derive(Clone, Debug, Deserialize)]
@@ -132,6 +137,8 @@ pub struct Tab {
     pub view: Entity<TerminalView>,
     /// Output arrived while the tab was not on screen.
     pub unread: bool,
+    /// What the terminal asks of the window that holds it.
+    pub follow: Option<Subscription>,
 }
 
 /// Every event of the core, for the views that follow their own channels (`agentStatus:changed`, `fs:changed`, …).
@@ -157,6 +164,8 @@ pub struct Store {
     pub layout: Layout,
     /// The open files, by tab key.
     pub files: HashMap<String, Entity<FileView>>,
+    /// The open transcripts of teammates, by tab key.
+    pub transcripts: HashMap<String, Entity<TranscriptView>>,
     /// State of the agent in each session and whether it is unread, as the core last said.
     pub agents: HashMap<String, (String, bool)>,
     /// The session in front, which the side panel and the status bar follow.
@@ -170,6 +179,15 @@ pub struct Store {
     pub pinned: HashSet<String>,
     /// The session whose tab title is being typed.
     pub renaming: Option<String>,
+    window: AnyWindowHandle,
+    /// Tabs closed here, so that a late report about one does not open it again.
+    closed: VecDeque<String>,
+    /// Sessions the core reported that have no tab yet.
+    arriving: HashMap<String, SessionInfo>,
+    /// A session to bring to the front once its tab is there.
+    awaited: Option<String>,
+    /// Saved tabs are being brought back: what the core reports meanwhile is theirs.
+    pub restoring: bool,
     metrics: Metrics,
 }
 
@@ -203,6 +221,7 @@ impl Store {
             tabs: Vec::new(),
             layout: Layout::default(),
             files: HashMap::new(),
+            transcripts: HashMap::new(),
             agents: HashMap::new(),
             active: None,
             overlay: None,
@@ -210,6 +229,11 @@ impl Store {
             aux: false,
             pinned: HashSet::new(),
             renaming: None,
+            window: window.window_handle(),
+            closed: VecDeque::new(),
+            arriving: HashMap::new(),
+            awaited: None,
+            restoring: false,
             metrics: Metrics::measure(window, cx),
         }
     }
@@ -327,7 +351,7 @@ impl Store {
         .detach();
     }
 
-    fn remember_project(&mut self, cwd: &Value, cx: &mut Context<Self>) {
+    pub(crate) fn remember_project(&mut self, cwd: &Value, cx: &mut Context<Self>) {
         let (Some(env), Some(path)) = (cwd["env"].as_str(), cwd["path"].as_str()) else {
             return;
         };
@@ -346,7 +370,15 @@ impl Store {
         self.set_prefs(json!({ "recentProjects": next }), cx);
     }
 
-    fn add_tab(
+    /// The size and scrollback a new terminal starts with.
+    pub(crate) fn new_grid(&self) -> (GridSize, usize) {
+        (
+            GridSize { cols: 80, rows: 24 },
+            self.prefs.scrollback as usize,
+        )
+    }
+
+    pub(crate) fn add_tab(
         &mut self,
         info: SessionInfo,
         size: GridSize,
@@ -354,6 +386,10 @@ impl Store {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the core may have reported the session before the call that made it answered
+        if self.tabs.iter().any(|t| t.info.id == info.id) {
+            return self.activate(&info.id.clone(), window, cx);
+        }
         let id = info.id.clone();
         self.push_tab(info, size, scrollback, Vec::new(), window, cx);
         self.error = None;
@@ -377,6 +413,7 @@ impl Store {
         let metrics = self.metrics;
         let view = cx.new(|cx| TerminalView::new(session, events, metrics, cx));
         let id = info.id.clone();
+        let follow = Some(self.follow_terminal(&view, &id, window, cx));
         let backend = self.backend.clone();
         view.update(cx, |view, cx| {
             view.attach(info.clone(), backend, window, cx)
@@ -395,7 +432,87 @@ impl Store {
             info,
             view,
             unread: false,
+            follow,
         });
+    }
+
+    /// A session the core made by itself (a worktree, a merge, another agent): it gets a tab, beside the one it
+    /// asked for and without taking the keyboard.
+    fn adopt(&mut self, info: SessionInfo, window: &mut Window, cx: &mut Context<Self>) {
+        let id = info.id.clone();
+        if self.closed.contains(&id) || self.tabs.iter().any(|t| t.info.id == id) {
+            return;
+        }
+        let front = self.layout.active_session().map(str::to_string);
+        let placement = info.placement.clone();
+        let (size, scrollback) = self.new_grid();
+        self.add_tab(info, size, scrollback, window, cx);
+        if let Some(p) = placement {
+            let edge = match p.edge {
+                arctri_core::types::Edge::Right => Edge::Right,
+                arctri_core::types::Edge::Bottom => Edge::Bottom,
+            };
+            let key = layout::session_key(&id);
+            let beside = layout::session_key(&p.beside);
+            self.arrange(
+                |l| {
+                    l.close_tab(&key);
+                    l.insert_beside(TabRef::session(&id), &beside, edge);
+                },
+                window,
+                cx,
+            );
+        }
+        if self.awaited.as_deref() == Some(id.as_str()) {
+            self.awaited = None;
+            self.activate(&id, window, cx);
+        } else if let Some(front) = front {
+            self.activate(&front, window, cx);
+        }
+    }
+
+    /// Shows a session that may still be on its way here.
+    pub fn show_when_it_arrives(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.iter().any(|t| t.info.id == id) {
+            self.activate(&id, window, cx);
+        } else {
+            self.awaited = Some(id);
+        }
+    }
+
+    /// The running agent of a workspace, now or when its tab arrives.
+    pub fn show_agent_of(&mut self, space: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.backend.call("spaces:list", Value::Null);
+        let space = space.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(spaces)) = asked.await else {
+                return;
+            };
+            let ids: Vec<String> = spaces
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| s["id"] == space.as_str())
+                .flat_map(|s| s["sessionIds"].as_array().into_iter().flatten())
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect();
+            let _ = this.update_in(cx, |store, window, cx| {
+                let agent = store
+                    .tabs
+                    .iter()
+                    .find(|t| ids.contains(&t.info.id) && t.info.has_agent());
+                let id = agent.map(|t| t.info.id.clone());
+                if let Some(id) = id.or_else(|| ids.last().cloned()) {
+                    store.show_when_it_arrives(id, window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// After the layout changed: the session in front, which terminals are drawn, and the keyboard.
@@ -422,8 +539,30 @@ impl Store {
         }
         self.files
             .retain(|key, _| self.layout.tabs.contains_key(key));
+        self.follow_transcripts(cx);
         self.focus_front(window, cx);
         cx.notify();
+    }
+
+    /// A view for every transcript tab, and none for the closed ones.
+    fn follow_transcripts(&mut self, cx: &mut Context<Self>) {
+        self.transcripts
+            .retain(|key, _| self.layout.tabs.contains_key(key));
+        for tab in self.layout.tabs.values() {
+            if let TabRef::Transcript {
+                key,
+                session_id,
+                agent_id,
+                ..
+            } = tab
+            {
+                let (backend, session, agent) =
+                    (self.backend.clone(), session_id.clone(), agent_id.clone());
+                self.transcripts.entry(key.clone()).or_insert_with(|| {
+                    cx.new(|cx| TranscriptView::new(backend, session, agent, cx))
+                });
+            }
+        }
     }
 
     fn focus_front(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -433,10 +572,12 @@ impl Store {
                 .iter()
                 .find(|t| t.info.id == *session_id)
                 .map(|t| t.view.read(cx).focus_handle.clone()),
-            Some(tab) => self
-                .files
-                .get(tab.key())
-                .map(|f| f.read(cx).focus_handle.clone()),
+            Some(tab) => {
+                let file = self.files.get(tab.key());
+                let transcript = self.transcripts.get(tab.key());
+                file.map(|f| f.read(cx).focus_handle.clone())
+                    .or_else(|| transcript.map(|t| t.read(cx).focus_handle.clone()))
+            }
             None => None,
         };
         if let Some(focus) = focus {
@@ -581,6 +722,10 @@ impl Store {
         let id = id.to_string();
         self.unless_unsaved(&keys.clone(), window, cx, move |store, window, cx| {
             store.backend.send("session:close", json!({ "id": id }));
+            store.closed.push_back(id.clone());
+            if store.closed.len() > 64 {
+                store.closed.pop_front();
+            }
             store.tabs.retain(|t| t.info.id != id);
             store.agents.remove(&id);
             store.pinned.remove(&id);
@@ -642,6 +787,8 @@ impl Store {
             Incoming::Event { channel, payload } => {
                 if channel == "session:changed" {
                     self.changed(&payload, cx);
+                } else if channel == "screen:request" {
+                    self.answer_screen(&payload, cx);
                 } else if channel == "agentStatus:changed" {
                     self.agent_status(&payload, cx);
                 }
@@ -680,6 +827,227 @@ impl Store {
                 .update(cx, |view, cx| view.set_info(info.clone(), cx));
             tab.info = info;
             cx.notify();
+        } else if !self.aux && matches!(info.state, SessionState::Starting | SessionState::Running)
+        {
+            // the newest report wins; only the first one starts the wait
+            let id = info.id.clone();
+            if self.arriving.insert(id.clone(), info).is_some() {
+                return;
+            }
+            // a tab this window asked for gets its answer first
+            cx.spawn(async move |this, cx| {
+                // saved tabs take their sessions first
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(500))
+                        .await;
+                    match this.update(cx, |store, _| store.restoring) {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(_) => return,
+                    }
+                }
+                let _ = this.update(cx, |store, cx| {
+                    let (window, entity) = (store.window, cx.entity());
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            // asked outside the store's update: it looks at every window's store
+                            let Some(info) = entity.update(cx, |s, _| s.arriving.remove(&id))
+                            else {
+                                return;
+                            };
+                            if windows::owner(&info.id, cx).is_none() {
+                                entity.update(cx, |s, cx| s.adopt(info, window, cx));
+                            }
+                        });
+                    });
+                });
+            })
+            .detach();
+        } else {
+            self.arriving.remove(&info.id);
         }
+    }
+}
+
+/// What a terminal pane asks of the window.
+impl Store {
+    pub(crate) fn follow_terminal(
+        &mut self,
+        view: &Entity<TerminalView>,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let id = id.to_string();
+        cx.subscribe_in(
+            view,
+            window,
+            move |store, view, event, window, cx| match event {
+                TermEvent::OpenPath { written, base } => {
+                    store.open_written(&id, written, base, window, cx)
+                }
+                TermEvent::OpenChange(rel) => {
+                    let file = OpenFile {
+                        session_id: id.clone(),
+                        rel: rel.clone(),
+                        mode: FileMode::Diff,
+                        path: None,
+                        rev: None,
+                        preview: true,
+                    };
+                    store.open_file(file, window, cx);
+                }
+                TermEvent::Agent(action) => store.agent_action(&id, *action, window, cx),
+                TermEvent::AgentTyped => store.warn_stale(id.clone(), window, cx),
+                TermEvent::ConfirmPaste(text) => Store::confirm_paste(view, text, window, cx),
+                TermEvent::Clipboard(text) => {
+                    if store.prefs.osc52 {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                    }
+                }
+            },
+        )
+    }
+
+    fn agent_action(
+        &mut self,
+        id: &str,
+        action: AgentAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(info) = self
+            .tabs
+            .iter()
+            .find(|t| t.info.id == id)
+            .map(|t| t.info.clone())
+        else {
+            return;
+        };
+        let agent = info.agent_in_tab().map(|a| a.as_str().to_string());
+        match (action, agent) {
+            (AgentAction::Resume, Some(agent)) => {
+                self.start_agent(agent, Some("last"), info.cwd, window, cx)
+            }
+            (AgentAction::Restart, Some(agent)) => {
+                self.start_agent(agent, None, info.cwd, window, cx);
+                self.close_tab(id, window, cx);
+            }
+            (AgentAction::Close, _) => self.close_tab(id, window, cx),
+            (AgentAction::OpenShell, _) => {
+                let cwd = info.cwd.map(|c| c.path().to_string());
+                self.open_terminal(cwd, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn confirm_paste(
+        view: &Entity<TerminalView>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines = text.lines().count().to_string();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &crate::i18n::tf(cx, "paste.confirm", &[("lines", &lines)]),
+            None,
+            &[
+                PromptButton::ok(t(cx, "common.ok")),
+                PromptButton::cancel(t(cx, "common.cancel")),
+            ],
+            cx,
+        );
+        let (view, text) = (view.clone(), text.to_string());
+        cx.spawn(async move |_, cx| {
+            if answer.await == Ok(0) {
+                view.update(cx, |view, cx| view.paste_now(&text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// A path clicked in a terminal: a file of the tab's folder opens in a tab, anything else that exists is shown
+    /// in the file manager.
+    fn open_written(
+        &mut self,
+        id: &str,
+        written: &str,
+        base: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self
+            .tabs
+            .iter()
+            .find(|t| t.info.id == id)
+            .and_then(|t| t.info.cwd.as_ref())
+            .map(|c| c.path().to_string());
+        let Some(root) = root else {
+            return;
+        };
+        let home = std::env::var("HOME").ok();
+        let Some(rel) = links::relative(written, base, &root, home.as_deref()) else {
+            let full = std::path::PathBuf::from(written);
+            if full.is_absolute() {
+                cx.spawn(async move |_, cx| {
+                    let there = full.clone();
+                    let exists = cx
+                        .background_executor()
+                        .spawn(async move { there.exists() })
+                        .await;
+                    if exists {
+                        cx.update(|cx| cx.reveal_path(&full));
+                    }
+                })
+                .detach();
+            }
+            return;
+        };
+        let asked = self
+            .backend
+            .call("fs:stat", json!({ "sessionId": id, "rel": rel }));
+        let session_id = id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            if !matches!(asked.await, Ok(Ok(found)) if !found.is_null()) {
+                return;
+            }
+            let _ = this.update_in(cx, |store, window, cx| {
+                let file = OpenFile {
+                    session_id,
+                    rel,
+                    mode: FileMode::File,
+                    path: None,
+                    rev: None,
+                    preview: true,
+                };
+                store.open_file(file, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The last `lines` rows of a terminal, for an agent that asks what another one shows.
+    fn answer_screen(&self, payload: &Value, cx: &Context<Self>) {
+        let held = self
+            .tabs
+            .iter()
+            .any(|t| payload["sessionId"] == t.info.id.as_str());
+        // every window hears the request: the one holding the tab answers, else the main one says it has none
+        if !held && (self.aux || self.layout.root.is_some()) {
+            return;
+        }
+        let lines = payload["lines"].as_u64().unwrap_or(40).clamp(1, 2000) as usize;
+        let text = self
+            .tabs
+            .iter()
+            .find(|t| payload["sessionId"] == t.info.id.as_str())
+            .map(|t| t.view.read(cx).screen_text(lines));
+        self.backend.send(
+            "screen:reply",
+            json!({ "requestId": payload["requestId"], "text": text }),
+        );
     }
 }

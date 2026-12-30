@@ -413,7 +413,6 @@ pub fn strip(strip: Strip, cx: &App) -> gpui::Div {
     );
     let many = state.layout.groups.len() > 1;
     let zoomed = state.layout.zoomed.as_deref() == Some(group.as_str());
-    let new_label = t(cx, "tab.new");
     let tabs: Vec<gpui::AnyElement> = shown
         .iter()
         .filter_map(|key| {
@@ -448,16 +447,10 @@ pub fn strip(strip: Strip, cx: &App) -> gpui::Div {
                 }),
         )
     });
-    let plus = keep_press(icon_button(
-        SharedString::from(format!("new-{group}")),
-        "plus",
-        cx,
-    ))
-    .tooltip(move |window, cx| Tooltip::new(new_label.clone()).build(window, cx))
-    .on_click({
-        let (store, group) = (store.clone(), group.clone());
-        move |_, window, cx| store.update(cx, |s, cx| s.open_similar(&group, window, cx))
-    });
+    // a press on it opens its menu and does not drag the window
+    let plus = div()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(super::agent_menu::new_tab_button(store, &group, cx));
     let zoom = (many || zoomed).then(|| {
         let label = t(cx, if zoomed { "pane.restore" } else { "pane.zoom" });
         let (store, group) = (store.clone(), group.clone());

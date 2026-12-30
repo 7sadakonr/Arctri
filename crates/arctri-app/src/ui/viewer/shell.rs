@@ -1,8 +1,7 @@
-//! What open files ask of the rest of the app: the terminal, git's record of unsaved files, and quitting.
-use crate::i18n::t;
+//! What open files ask of the rest of the app: the terminal and git's record of unsaved files.
 use crate::layout::TabRef;
 use crate::store::Store;
-use gpui::{App, Context, Entity, Global, PromptButton, PromptLevel, WeakEntity, Window};
+use gpui::{App, Context, Window};
 use serde_json::json;
 
 /// `@path`, quoted when a shell would split it (the old app's `refOf`).
@@ -58,68 +57,6 @@ impl Store {
     pub fn has_unsaved(&self, cx: &App) -> bool {
         self.files.values().any(|f| f.read(cx).is_dirty())
     }
-}
-
-struct Guard {
-    store: WeakEntity<Store>,
-    window: gpui::AnyWindowHandle,
-}
-
-impl Global for Guard {}
-
-/// Closing the window or quitting asks first while a file is unsaved.
-pub fn guard(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
-    cx.set_global(Guard {
-        store: store.downgrade(),
-        window: window.window_handle(),
-    });
-    let store = store.downgrade();
-    window.on_window_should_close(cx, move |window, cx| {
-        let unsaved = store.upgrade().is_some_and(|s| s.read(cx).has_unsaved(cx));
-        if unsaved {
-            ask(window, cx, |window, _| window.remove_window());
-        }
-        !unsaved
-    });
-}
-
-fn ask(window: &mut Window, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
-    let answer = window.prompt(
-        PromptLevel::Warning,
-        &t(cx, "viewer.quitUnsaved"),
-        None,
-        &[
-            PromptButton::ok(t(cx, "common.ok")),
-            PromptButton::cancel(t(cx, "common.cancel")),
-        ],
-        cx,
-    );
-    window
-        .spawn(cx, async move |cx| {
-            if answer.await == Ok(0) {
-                let _ = cx.update(then);
-            }
-        })
-        .detach();
-}
-
-/// Runs `then` (a quit) now, or once the person agrees to lose the unsaved edits.
-pub fn unless_unsaved(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
-    let found = cx
-        .try_global::<Guard>()
-        .and_then(|g| Some((g.store.upgrade()?, g.window)));
-    let Some((store, window)) = found else {
-        return then(cx);
-    };
-    if !store.read(cx).has_unsaved(cx) {
-        return then(cx);
-    }
-    // the request may come from inside that window's own update
-    cx.defer(move |cx| {
-        let _ = window.update(cx, |_, window, cx| {
-            ask(window, cx, move |_, cx| then(cx));
-        });
-    });
 }
 
 #[cfg(test)]

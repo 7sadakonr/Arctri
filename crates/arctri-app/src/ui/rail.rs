@@ -1,13 +1,14 @@
 //! The column at the left (`features/spaces`): the workspaces, one per folder, and below them the agents that are
 //! running.
 mod model;
+mod team;
 
 use super::actions::OpenSettings;
 use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
 use crate::store::{CoreEvent, Store};
-use arctri_core::types::{Space, SpaceKind};
+use arctri_core::types::{Space, SpaceKind, SpaceState};
 use gpui::{
     div, prelude::*, AnyElement, Context, DragMoveEvent, Empty, Entity, Hsla, MouseButton,
     PromptButton, PromptLevel, SharedString, Window,
@@ -46,6 +47,7 @@ pub struct Rail {
     last: HashMap<String, String>,
     at: HashMap<String, Where>,
     status: HashMap<String, Status>,
+    teams: team::Teams,
     front: Option<String>,
     renaming: Option<String>,
     renaming_since: Instant,
@@ -121,6 +123,7 @@ impl Rail {
             last: HashMap::new(),
             at: HashMap::new(),
             status: HashMap::new(),
+            teams: team::Teams::default(),
             front: None,
             renaming: None,
             renaming_since: Instant::now(),
@@ -152,8 +155,21 @@ impl Rail {
                 self.tick(cx);
                 cx.notify();
             }
+            channel @ ("agent:team" | "agent:tasks") => {
+                if self.teams.take(channel, &event.payload) {
+                    cx.notify();
+                }
+            }
             _ => {}
         }
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        self.spaces
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| model::space_name(s, self.at.get(&s.id)).to_string())
+            .unwrap_or_default()
     }
 
     fn has(&self, space: &str) -> bool {
@@ -176,6 +192,7 @@ impl Rail {
         }
         self.space_of
             .retain(|id, _| tabs.iter().any(|t| &t.id == id));
+        self.teams.keep(|id| tabs.iter().any(|t| t.id == id));
         for info in &tabs {
             if self.space_of.get(&info.id).is_some_and(|s| self.has(s))
                 || self.placing.contains(&info.id)
@@ -641,6 +658,10 @@ impl Rail {
         let panel = cx.entity().downgrade();
         let (id, menu_id, current) = (space.id.clone(), space.id.clone(), name.clone());
         let project = space.kind == SpaceKind::Project;
+        // only a worktree that is ready and knows where it came from can be merged back
+        let merge_into =
+            (worktree && space.state == SpaceState::Ready && !space.base_branch.is_empty())
+                .then(|| space.base_branch.clone());
         div()
             .id(("space", i))
             .w_full()
@@ -711,6 +732,7 @@ impl Rail {
                 }),
             )
             .context_menu(move |menu, _, cx| {
+                let merge_into = merge_into.clone();
                 let entry = |label: &'static str,
                              act: fn(&mut Rail, String, &mut Window, &mut Context<Rail>)| {
                     let (panel, id) = (panel.clone(), menu_id.clone());
@@ -731,8 +753,37 @@ impl Rail {
                     menu.item(entry("spaces.menu.duplicate", |this, id, window, cx| {
                         this.make("spaces:duplicate", json!({ "id": id }), window, cx);
                     }))
+                    .item(entry("spaces.menu.newWorktree", |this, id, window, cx| {
+                        let name = this.name_of(&id);
+                        super::worktree::new_worktree(this.store.clone(), id, &name, window, cx);
+                    }))
+                    .item(entry(
+                        "spaces.menu.openWorktree",
+                        |this, id, window, cx| {
+                            let name = this.name_of(&id);
+                            super::worktree::open_worktree(
+                                this.store.clone(),
+                                id,
+                                &name,
+                                window,
+                                cx,
+                            );
+                        },
+                    ))
                 } else {
                     menu
+                };
+                let menu = match &merge_into {
+                    Some(branch) => {
+                        let (panel, id) = (panel.clone(), menu_id.clone());
+                        let label = tf(cx, "spaces.menu.merge", &[("branch", branch)]);
+                        menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            let _ = panel.update(cx, |this, cx| {
+                                super::worktree::merge(this.store.clone(), id.clone(), window, cx)
+                            });
+                        }))
+                    }
+                    None => menu,
                 };
                 let menu = menu.separator().item(entry("spaces.menu.close", {
                     |this, id, window, cx| this.close(id, false, window, cx)
@@ -894,7 +945,9 @@ impl Rail {
             for row in rows {
                 let is_active = active.as_ref() == Some(&row.session_id);
                 let space = space_name(&row);
+                let session = row.session_id.clone();
                 out.push(self.agent_row(row, space, is_active, cx));
+                out.extend(self.team_rows(&session, cx));
             }
         }
         out

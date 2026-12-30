@@ -8,6 +8,7 @@ use std::time::Duration;
 /// `split-down`, `open:<file>`, `size:640x400`, the mouse at a point of the window (`click:x,y`, `click2:x,y`,
 /// `rclick:x,y`, and `down:x,y` `move:x,y` `up:x,y` to drag), or a keystroke in GPUI's notation. Other windows are
 /// saved beside the image as `<path>.2.png` and so on; `window:2` sends the steps after it to that one.
+/// Also `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -57,6 +58,65 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                             crate::layout::Edge::Bottom
                         };
                         store.update(cx, |s, cx| s.split(edge, window, cx));
+                    } else if let Some(text) = step.strip_prefix("type:") {
+                        for c in text.chars() {
+                            let c = if c == '_' { ' ' } else { c };
+                            let key = gpui::Keystroke {
+                                key: c.to_string(),
+                                key_char: Some(c.to_string()),
+                                ..Default::default()
+                            };
+                            window.dispatch_keystroke(key, cx);
+                        }
+                    } else if let Some(dir) = step.strip_prefix("cwd:") {
+                        let dir = dir.to_string();
+                        store.update(cx, |s, cx| s.open_terminal(Some(dir), window, cx));
+                    } else if let Some(at) = step.strip_prefix("drag:") {
+                        let n: Vec<&str> = at.split(',').collect();
+                        if let [x, y, to_x, to_y] = n[..] {
+                            mouse("down", &format!("{x},{y}"), &mut held, window, cx);
+                            window.draw(cx).clear(cx);
+                            mouse("move", &format!("{to_x},{to_y}"), &mut held, window, cx);
+                            mouse("up", &format!("{to_x},{to_y}"), &mut held, window, cx);
+                        }
+                    } else if let Some(id) = step.strip_prefix("agent:") {
+                        let id = id.to_string();
+                        store.update(cx, |s, cx| s.start_agent(id, None, None, window, cx));
+                    } else if let Some(path) = step.strip_prefix("attach:") {
+                        let view = store.read(cx).active_tab().map(|t| t.view.clone());
+                        if let Some(view) = view {
+                            view.update(cx, |v, cx| v.attach_paths(vec![path.to_string()], cx));
+                        }
+                    } else if step == "team" {
+                        // what a team's hooks would report, for the tab in front
+                        store.update(cx, |s, cx| {
+                            let Some(id) = s.active.clone() else {
+                                return;
+                            };
+                            let member = serde_json::json!({ "id": "a1", "name": "reviewer", "kind": "general",
+                                                             "state": "working", "activity": "Reading src" });
+                            let task = serde_json::json!({ "id": "1", "subject": "Check it", "status": "completed" });
+                            for (channel, payload) in [
+                                ("agent:team", serde_json::json!({ "sessionId": id, "members": [member] })),
+                                ("agent:tasks", serde_json::json!({ "sessionId": id, "tasks": [task] })),
+                            ] {
+                                cx.emit(crate::store::CoreEvent { channel: channel.into(), payload });
+                            }
+                            s.arrange(|l| l.open_transcript(&id, "a1", "reviewer"), window, cx);
+                        });
+                    } else if step == "update" {
+                        // a release that does not exist, to see the button
+                        cx.set_global(crate::platform::update::Updates {
+                            phase: crate::platform::update::Phase::Available("99.0.0".into()),
+                        });
+                        store.update(cx, |_, cx| cx.notify());
+                    } else if step == "notify" {
+                        store.update(cx, |_, cx| {
+                            let payload = serde_json::json!({ "sessionId": "x", "title": "Claude Code: tests pass",
+                                                              "body": "proj" });
+                            cx.emit(crate::store::CoreEvent { channel: "agent:notify".into(), payload });
+                        });
+                    } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));
                     } else if let Some((kind, at)) =

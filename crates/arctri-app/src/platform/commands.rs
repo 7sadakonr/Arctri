@@ -603,12 +603,8 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
         "app:logTail",
         cx
     ));
-    let el = on!(el, StopAllAndQuit, |s, _a, window, cx| {
-        let backend = s.read(cx).backend.clone();
-        crate::ui::viewer::shell::unless_unsaved(cx, move |cx| {
-            backend.shutdown(true);
-            cx.quit();
-        });
+    let el = on!(el, StopAllAndQuit, |_s, _a, window, cx| {
+        crate::platform::quit::quit_stopping_all(cx)
     });
     let el = on!(el, NewTerminalWith, |s, a, window, cx| s.update(
         cx,

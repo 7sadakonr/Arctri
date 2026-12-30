@@ -382,6 +382,7 @@ impl Render for TitleBar {
             .items_center()
             .justify_end()
             .gap(sz(4.0))
+            .children(super::update::pill(cx))
             .child(bell)
             .child(
                 icon_button("toggle-side", "panel-right", cx)
