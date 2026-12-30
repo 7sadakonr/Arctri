@@ -14,9 +14,6 @@ use unicode_width::UnicodeWidthChar;
 
 /// How many blocks one terminal keeps.
 const KEEP_BLOCKS: usize = 100;
-/// What a running command shows of its output; all of it is there once it ends.
-const LIVE_ROWS: usize = 500;
-
 /// One logical line: grid rows that were soft-wrapped are joined, so it wraps again at any width.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StyledLine {
@@ -238,7 +235,7 @@ impl Tracker {
                 exit_code,
                 ended_at,
             } => {
-                let output = self.capture(emulator, usize::MAX);
+                let output = self.capture(emulator);
                 let alt = self.alt_seen;
                 let Some(block) = self
                     .blocks
@@ -266,10 +263,11 @@ impl Tracker {
         }
     }
 
-    /// Output of the running command: from where it started to the cursor, normal screen only.
-    fn capture(&self, emulator: &Emulator, most: usize) -> Snapshot {
+    /// The grid rows of the running command's output, counted from the oldest row of the scrollback: from where it
+    /// started to the cursor, normal screen only. The last value says that the beginning was dropped.
+    pub fn live_range(&self, emulator: &Emulator) -> (usize, usize, bool) {
         if emulator.term.mode().contains(TermMode::ALT_SCREEN) {
-            return Snapshot::default();
+            return (0, 0, false);
         }
         let grid = emulator.term.grid();
         let history = grid.history_size();
@@ -283,17 +281,17 @@ impl Tracker {
         } else {
             self.start
         };
-        snapshot(
-            emulator,
-            start.max(end.saturating_sub(most)),
-            end,
-            truncated,
-        )
+        (start, end, truncated)
     }
 
-    /// The running command's output so far.
+    fn capture(&self, emulator: &Emulator) -> Snapshot {
+        let (start, end, truncated) = self.live_range(emulator);
+        snapshot(emulator, start, end, truncated)
+    }
+
+    /// The running command's output so far, all of it.
     pub fn live(&self, emulator: &Emulator) -> Snapshot {
-        self.capture(emulator, LIVE_ROWS)
+        self.capture(emulator)
     }
 
     /// A terminal taken over after the app was closed and opened again: the shell is where the core says it is.

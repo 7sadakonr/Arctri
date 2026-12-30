@@ -272,3 +272,79 @@ fn stop_stays_on_screen_when_a_long_output_scrolls_the_header_away(cx: &mut Test
         "the header is in sight: one is enough"
     );
 }
+
+/// Runs a command that prints `output` and does not end, through the marks the shell sends.
+fn running(
+    view: &Entity<crate::terminal::view::TerminalView>,
+    output: &str,
+    cx: &mut VisualTestContext,
+) -> &'static str {
+    let mark = |kind: &str| format!("\x1b]133;{kind};aid=n\x07");
+    view.update(cx, |view, cx| {
+        // `eA==` is "x"
+        view.session.output(&format!(
+            "\x1b]6973;n;hello;zsh;5;1\x07{}{}$ x\r\n\x1b]6973;n;cmd;1;eA==\x07{}{output}",
+            mark("A"),
+            mark("B"),
+            mark("C"),
+        ));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let id = view.read_with(cx, |view, _| view.blocks().last().unwrap().id);
+    format!("output-{id}").leak()
+}
+
+fn cmd_click(at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+    let held = Modifiers {
+        platform: true,
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    cx.simulate_mouse_down(at, MouseButton::Left, held);
+    cx.simulate_mouse_up(at, MouseButton::Left, held);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn an_address_opens_while_its_command_is_still_running(cx: &mut TestAppContext) {
+    let (view, cx) = blocks(Vec::new(), cx);
+    let output = running(&view, "http://localhost:3000/live\r\n", cx);
+    let at = cx.debug_bounds(output).expect("the output is drawn").origin
+        + gpui::point(gpui::px(40.0), gpui::px(4.0));
+    cmd_click(at, cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("http://localhost:3000/live")
+    );
+}
+
+#[gpui::test]
+fn the_first_lines_of_a_long_running_command_stay(cx: &mut TestAppContext) {
+    let (view, cx) = blocks(Vec::new(), cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_look(14.0, "bar", 10_000, window, cx)
+        })
+    });
+    let output = running(
+        &view,
+        &format!("http://localhost:3000/first\r\n{}", "line\r\n".repeat(2000)),
+        cx,
+    );
+    view.update(cx, |view, cx| {
+        view.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: gpui::px(0.0),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = cx.debug_bounds(output).expect("the output is drawn").origin
+        + gpui::point(gpui::px(40.0), gpui::px(4.0));
+    cmd_click(at, cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("http://localhost:3000/first")
+    );
+}

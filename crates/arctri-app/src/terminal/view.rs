@@ -2,13 +2,13 @@
 //! integration shows its commands as blocks above a command bar; full-screen programs and agents show the grid.
 use super::attach::Attachments;
 use super::attachments::paste_image_key;
-use super::blocks::{Block, Snapshot, Status};
+use super::blocks::{Block, Status};
 use super::input::{asks_attention, cluster_keeps, ThaiInput};
 use super::keys;
 use super::links::{self, Link};
 use super::paint::{Painter, Row, Style, DRAWN};
 use super::select::{self, BlockSelection, Cell};
-use super::session::{now_ms, GridSize, Msg, Session};
+use super::session::{now_ms, Emulator, GridSize, Msg, Session};
 use super::theme::{self, TermTheme};
 use crate::backend::Backend;
 use crate::platform;
@@ -37,6 +37,7 @@ use gpui::{
 };
 use gpui_component::input::{Copy, Paste, SelectAll};
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -179,6 +180,85 @@ pub struct Pane {
     pub info: SessionInfo,
     pub backend: Backend,
     pub editor: Entity<CommandEditor>,
+}
+
+/// The output of a block, row by row in the pane's width.
+pub struct Output {
+    /// The rows of a finished command; `None` while it runs, when they are read off the grid as they are needed.
+    done: Option<Rc<Vec<Row>>>,
+    /// The running command's first grid row, counted from the oldest row of the scrollback.
+    start: usize,
+    pub len: usize,
+    /// The beginning was dropped by the scrollback limit.
+    pub truncated: bool,
+}
+
+/// One grid row, ready to be painted.
+fn grid_row(emulator: &Emulator, line: Line) -> Row {
+    let cells = &emulator.term.grid()[line];
+    let mut row = Row::default();
+    for col in 0..emulator.term.grid().columns() {
+        let cell = &cells[Column(col)];
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            continue;
+        }
+        let style = Style {
+            fg: cell.fg,
+            bg: cell.bg,
+            flags: cell.flags & DRAWN,
+            selected: false,
+        };
+        let width = if cell.flags.contains(Flags::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        let c = if cell.c == '\t' { ' ' } else { cell.c };
+        row.push(col, c, cell.zerowidth().unwrap_or_default(), style, width);
+    }
+    row
+}
+
+/// The link at column `column` of the grid line `at`, and the line it starts on; soft-wrapped rows between `first`
+/// and `last` are one line.
+fn link_in_grid(
+    emulator: &Emulator,
+    at: Line,
+    column: usize,
+    first: Line,
+    last: Line,
+) -> Option<(Link, Line, Range<usize>)> {
+    let grid = emulator.term.grid();
+    let cols = grid.columns();
+    let edge = grid.last_column();
+    let wrapped = |line: Line| grid[line][edge].flags.contains(Flags::WRAPLINE);
+    let mut top = at;
+    while top > first && at - top < 20 && wrapped(top - 1) {
+        top -= 1;
+    }
+    let mut cells = Vec::new();
+    let mut line = top;
+    loop {
+        for col in 0..cols {
+            let cell = &grid[line][Column(col)];
+            let mut text = String::new();
+            if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER) {
+                text.push(cell.c);
+                text.extend(cell.zerowidth().unwrap_or_default());
+            }
+            cells.push(text);
+        }
+        if line >= last || line - top >= 40 || !wrapped(line) {
+            break;
+        }
+        line += 1;
+    }
+    let index = (at - top).0 as usize * cols + column;
+    let (link, span) = link_in(&cells, index)?;
+    Some((link, top, span))
 }
 
 /// Cells `from..to` of a row, counted from the start of the soft-wrapped line that holds the link.
@@ -424,29 +504,55 @@ impl TerminalView {
     }
 
     /// The output of a block laid out in the pane's width.
-    pub fn output_rows(&mut self, ix: usize) -> Rc<Vec<Row>> {
+    pub fn output_of(&mut self, ix: usize) -> Output {
         let cols = self.session.size.cols as usize;
+        let none = Output {
+            done: None,
+            start: 0,
+            len: 0,
+            truncated: false,
+        };
         let Some(tracker) = &self.session.tracker else {
-            return Rc::default();
+            return none;
         };
         let Some(block) = tracker.blocks.get(ix) else {
-            return Rc::default();
+            return none;
         };
-        let wrap = |out: &Snapshot| {
-            Rc::new(
-                out.lines
-                    .iter()
-                    .flat_map(|l| l.wrap(cols))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        if block.status == super::blocks::Status::Running {
-            return wrap(&tracker.live(&self.session.emulator()));
+        if block.status == Status::Running {
+            let (start, end, truncated) = tracker.live_range(&self.session.emulator());
+            return Output {
+                done: None,
+                start,
+                len: end - start,
+                truncated,
+            };
         }
-        self.wrapped
+        let rows = self
+            .wrapped
             .entry((block.id, cols))
-            .or_insert_with(|| wrap(&block.output))
-            .clone()
+            .or_insert_with(|| {
+                let lines = block.output.lines.iter();
+                Rc::new(lines.flat_map(|l| l.wrap(cols)).collect())
+            })
+            .clone();
+        Output {
+            len: rows.len(),
+            truncated: block.output.truncated,
+            done: Some(rows),
+            ..none
+        }
+    }
+
+    /// The rows `range` of an output. Only what is on screen is asked for: a command can have printed thousands.
+    pub fn rows<'a>(&self, output: &'a Output, range: Range<usize>) -> Cow<'a, [Row]> {
+        let range = range.start.min(output.len)..range.end.min(output.len);
+        if let Some(rows) = &output.done {
+            return Cow::Borrowed(&rows[range]);
+        }
+        let emulator = self.session.emulator();
+        let history = emulator.term.grid().history_size() as i32;
+        let line = |row: usize| Line((output.start + row) as i32 - history);
+        Cow::Owned(range.map(|row| grid_row(&emulator, line(row))).collect())
     }
 
     /// Brings the list in step with the tracker's blocks.
@@ -849,46 +955,51 @@ impl TerminalView {
     fn grid_link(&self, position: Point<Pixels>) -> Option<(Link, LinkHover)> {
         let (point, _) = self.grid_point(position);
         let emulator = self.session.emulator();
-        let grid = emulator.term.grid();
-        let cols = grid.columns();
-        let last = grid.last_column();
-        let wrapped = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
-        let mut top = point.line;
-        while top > grid.topmost_line() && point.line - top < 20 && wrapped(top - 1) {
-            top -= 1;
-        }
-        let mut cells = Vec::new();
-        let mut line = top;
-        loop {
-            for col in 0..cols {
-                let cell = &grid[line][Column(col)];
-                let mut text = String::new();
-                if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER) {
-                    text.push(cell.c);
-                    text.extend(cell.zerowidth().unwrap_or_default());
-                }
-                cells.push(text);
-            }
-            if line >= grid.bottommost_line() || line - top >= 40 || !wrapped(line) {
-                break;
-            }
-            line += 1;
-        }
-        let index = (point.line - top).0 as usize * cols + point.column.0;
-        let (link, span) = link_in(&cells, index)?;
+        let term = &emulator.term;
+        let (first, last) = (term.topmost_line(), term.bottommost_line());
+        let (link, top, span) = link_in_grid(&emulator, point.line, point.column.0, first, last)?;
         let hover = LinkHover {
             block: None,
-            row: top.0 + grid.display_offset() as i32,
+            row: top.0 + term.grid().display_offset() as i32,
             from: span.start,
             to: span.end,
         };
         Some((link, hover))
     }
 
-    /// The link at a cell of a block's wrapped output.
+    /// The link at a cell of a block's output.
     fn block_link(&self, block: u64, at: Cell) -> Option<(Link, Option<String>, LinkHover)> {
-        let block = self.blocks().iter().find(|b| b.id == block)?;
+        let tracker = self.session.tracker.as_ref()?;
+        let block = tracker.blocks.iter().find(|b| b.id == block)?;
         let cols = self.session.size.cols as usize;
+        let column = at.1.min(cols.saturating_sub(1));
+        let found = |link, row: i32, span: Range<usize>| {
+            let hover = LinkHover {
+                block: Some(block.id),
+                row,
+                from: span.start,
+                to: span.end,
+            };
+            Some((link, block.cwd.clone(), hover))
+        };
+        // what is drawn is what is clicked: a running command's output is still in the grid, not in its block
+        if block.status == Status::Running {
+            let emulator = self.session.emulator();
+            let (start, end, _) = tracker.live_range(&emulator);
+            if at.0 >= end - start {
+                return None;
+            }
+            let history = emulator.term.grid().history_size() as i32;
+            let line = |row: usize| Line(row as i32 - history);
+            let (link, top, span) = link_in_grid(
+                &emulator,
+                line(start + at.0),
+                column,
+                line(start),
+                line(end - 1),
+            )?;
+            return found(link, top.0 - line(start).0, span);
+        }
         let mut row = 0;
         for line in &block.output.lines {
             let rows = line.wrap(cols);
@@ -897,15 +1008,8 @@ impl TerminalView {
                     .iter()
                     .flat_map(|r| select::row_cells(r, cols))
                     .collect();
-                let index = (at.0 - row) * cols + at.1.min(cols.saturating_sub(1));
-                let (link, span) = link_in(&cells, index)?;
-                let hover = LinkHover {
-                    block: Some(block.id),
-                    row: row as i32,
-                    from: span.start,
-                    to: span.end,
-                };
-                return Some((link, block.cwd.clone(), hover));
+                let (link, span) = link_in(&cells, (at.0 - row) * cols + column)?;
+                return found(link, row as i32, span);
             }
             row += rows.len();
         }

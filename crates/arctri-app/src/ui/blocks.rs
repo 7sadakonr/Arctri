@@ -4,11 +4,11 @@ use super::status::reduced_motion;
 use super::theme::{self, palette, sz};
 use crate::i18n::{format_duration, t, tf};
 use crate::terminal::blocks::{Block, Status};
-use crate::terminal::paint::{Painter, Row};
+use crate::terminal::paint::Painter;
 use crate::terminal::select::Cell;
 use crate::terminal::session::now_ms;
 use crate::terminal::theme::TermTheme;
-use crate::terminal::view::{follows_link_key, follows_links, paint_cursor, TerminalView};
+use crate::terminal::view::{follows_link_key, follows_links, paint_cursor, Output, TerminalView};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::TermMode;
@@ -241,7 +241,7 @@ fn cell_under(
 
 fn output(
     block: u64,
-    rows: Rc<Vec<Row>>,
+    out: Rc<Output>,
     cursor: Option<LiveCursor>,
     view: &Entity<TerminalView>,
     cx: &App,
@@ -251,7 +251,7 @@ fn output(
     let (blink_on, focus) = (terminal.blink_on, terminal.focus_handle.clone());
     let marked: SharedString = terminal.composing().to_string().into();
     let cell = metrics.cell;
-    let height = rows.len().max(cursor.map_or(0, |c| c.row + 1));
+    let height = out.len.max(cursor.map_or(0, |c| c.row + 1));
     let cols = terminal.session.size.cols as usize;
     let selection = terminal.block_selection.filter(|s| s.block == block);
     let view = view.clone();
@@ -265,7 +265,7 @@ fn output(
                 CursorStyle::IBeam
             };
             window.set_cursor_style(pointer, &hitbox);
-            listen(&view, block, &rows, bounds, hitbox, cell, cols, window);
+            listen(&view, block, &out, bounds, hitbox, cell, cols, window);
             let p = palette(cx);
             let theme = TermTheme::new(p.dark, p.panel);
             let colors: Colors = *view.read(cx).session.emulator().term.colors();
@@ -283,8 +283,9 @@ fn output(
             let above = f32::from(shown.top() - bounds.top()) / f32::from(cell.height);
             let below = f32::from(shown.bottom() - bounds.top()) / f32::from(cell.height);
             let first = above.max(0.0) as usize;
-            let last = (below.ceil().max(0.0) as usize).min(rows.len());
-            for (row, line) in rows.iter().enumerate().take(last).skip(first) {
+            let last = (below.ceil().max(0.0) as usize).min(out.len);
+            let rows = view.read(cx).rows(&out, first..last).into_owned();
+            for (row, line) in (first..).zip(&rows) {
                 match selection.and_then(|s| s.columns(row, cols)) {
                     Some((from, to)) => {
                         let area = gpui::size(cell.width * (to - from) as f32, cell.height);
@@ -309,7 +310,7 @@ fn output(
                     &painter,
                     at(cursor.row, 0),
                     cursor.col,
-                    rows.get(cursor.row),
+                    cursor.row.checked_sub(first).and_then(|row| rows.get(row)),
                     cursor.shape,
                     focused,
                     blink_on,
@@ -330,18 +331,18 @@ fn output(
 fn listen(
     view: &Entity<TerminalView>,
     block: u64,
-    rows: &Rc<Vec<Row>>,
+    out: &Rc<Output>,
     bounds: Bounds<Pixels>,
     hitbox: Hitbox,
     cell: Size<Pixels>,
     cols: usize,
     window: &mut Window,
 ) {
-    let count = rows.len();
+    let count = out.len;
     if count == 0 {
         return;
     }
-    let (target, rows) = (view.clone(), rows.clone());
+    let (target, out) = (view.clone(), out.clone());
     let pressed = hitbox.clone();
     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble || !pressed.is_hovered(window) {
@@ -353,7 +354,11 @@ fn listen(
             return;
         }
         let (edge, inside) = cell_under(e.position, bounds, cell, count, cols);
-        if let Some(row) = rows.get(inside.0) {
+        let clicked = target
+            .read(cx)
+            .rows(&out, inside.0..inside.0 + 1)
+            .into_owned();
+        if let Some(row) = clicked.first() {
             let follow = ctrl_click || follows_links(&e.modifiers);
             target.update(cx, |view, cx| {
                 view.block_mouse_down(block, edge, inside, row, e.click_count, follow, cx);
@@ -386,7 +391,7 @@ fn listen(
 }
 
 pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App) -> AnyElement {
-    let rows = view.update(cx, |view, _| view.output_rows(ix));
+    let out = Rc::new(view.update(cx, |view, _| view.output_of(ix)));
     let p = palette(cx);
     let terminal = view.read(cx);
     let Some(block) = terminal.blocks().get(ix).cloned() else {
@@ -395,7 +400,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
     let id = block.id;
     let running = block.status == Status::Running;
     let failed = block.status == Status::Failed;
-    let has_output = !block.output.is_empty() || (running && !rows.is_empty());
+    let has_output = !block.output.is_empty() || (running && out.len > 0);
     let open = running || (has_output && !block.collapsed);
     let selected = terminal.selected == Some(id);
     let revealed = selected || terminal.hovered == Some(id);
@@ -407,7 +412,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
         // the live rows end at the cursor's line: count from their end
         let shown = emulator.term.mode().contains(TermMode::SHOW_CURSOR);
         shown.then_some(LiveCursor {
-            row: rows.len().saturating_sub(usize::from(at.column.0 > 0)),
+            row: out.len.saturating_sub(usize::from(at.column.0 > 0)),
             col: at.column.0,
             shape: style.shape,
         })
@@ -464,6 +469,8 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
         .children(running.then(|| header_watch(id, view)))
         .w_full()
         .flex()
+        // a narrow pane moves the facts and buttons under the command instead of squeezing it
+        .flex_wrap()
         .items_start()
         .gap(sz(8.0))
         .when(has_output && !running, |s| s.cursor_pointer())
@@ -496,7 +503,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(sz(180.0))
                 .font_family(theme::FONT_MONO_MEDIUM)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_size(sz(13.0))
@@ -508,6 +515,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                 .h(sz(20.0))
                 .flex()
                 .flex_none()
+                .ml_auto()
                 .items_center()
                 .gap(sz(10.0))
                 .children(running.then(|| running_mark(&block, terminal.ticks, cx)))
@@ -556,7 +564,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
         div()
             .w_full()
             .pt(sz(6.0))
-            .children(block.output.truncated.then(|| {
+            .children(out.truncated.then(|| {
                 div()
                     .text_size(sz(11.0))
                     .text_color(p.warn)
@@ -566,7 +574,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                 div()
                     .debug_selector(move || format!("output-{id}"))
                     .w_full()
-                    .child(output(id, rows.clone(), cursor, view, cx)),
+                    .child(output(id, out.clone(), cursor, view, cx)),
             )
     });
 
