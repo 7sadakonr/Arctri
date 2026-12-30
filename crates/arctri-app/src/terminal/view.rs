@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const FONT_SIZE: f32 = 14.0;
 pub const PAD_LEFT: f32 = 8.0;
@@ -49,6 +49,15 @@ pub const PAD_TOP: f32 = 6.0;
 /// a shell with blocks keeps the same room, so the shell has one width whichever of the two shows.
 pub const BLOCK_INSET: f32 = 23.0;
 const BLINK: Duration = Duration::from_millis(530);
+/// A caret that nothing has happened around stops blinking and stays lit. Each blink redraws the window, which was
+/// most of what an idle app cost.
+pub const CARET_REST: Duration = Duration::from_secs(10);
+
+/// The carets of the input fields (the command bar, the composer, search boxes) rest like the terminal's.
+pub fn rest_carets(cx: &mut App) {
+    let blink = gpui_component::input::CursorBlink::default().with_idle_timeout(CARET_REST);
+    gpui_component::Theme::global_mut(cx).cursor_blink = blink;
+}
 
 /// Size of one cell, rounded to device pixels as xterm does.
 #[derive(Clone, Copy)]
@@ -133,6 +142,8 @@ pub struct TerminalView {
     pub visible: bool,
     /// The half of the blink cycle in which the cursor shows.
     pub blink_on: bool,
+    /// The last output or input, from which the cursor's rest is counted.
+    stirred: Instant,
     pub metrics: Metrics,
     /// What the pane knows of its session and the command bar; `None` in tests.
     pub pane: Option<Pane>,
@@ -190,8 +201,12 @@ impl TerminalView {
             cx.background_executor().timer(BLINK).await;
             let alive = this.update(cx, |view, cx| {
                 if view.visible && !view.mode().typing && view.cursor_blinks() {
-                    view.blink_on = !view.blink_on;
-                    cx.notify();
+                    let resting = cx.background_executor().now() - view.stirred >= CARET_REST;
+                    let on = resting || !view.blink_on;
+                    if on != view.blink_on {
+                        view.blink_on = on;
+                        cx.notify();
+                    }
                 }
             });
             if alive.is_err() {
@@ -218,6 +233,7 @@ impl TerminalView {
             title: "shell".into(),
             visible: false,
             blink_on: true,
+            stirred: cx.background_executor().now(),
             metrics,
             bounds: Bounds::default(),
             marked: String::new(),
@@ -499,6 +515,7 @@ impl TerminalView {
     fn on_msg(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Output => {
+                self.stirred = cx.background_executor().now();
                 self.sync_list();
                 if self.visible {
                     cx.notify();
@@ -611,6 +628,7 @@ impl TerminalView {
             emulator.term.scroll_display(Scroll::Bottom);
         }
         self.blink_on = true;
+        self.stirred = cx.background_executor().now();
         self.block_selection = None;
         if self.is_agent() {
             self.thai.feed(&String::from_utf8_lossy(data));
@@ -1520,5 +1538,43 @@ mod tests {
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("สวัสดี ที่นี่".to_string())
         );
+    }
+
+    #[gpui::test]
+    fn a_cursor_nothing_happens_around_stops_blinking(cx: &mut TestAppContext) {
+        let (session, events) = Session::new(None, GridSize { cols: 40, rows: 5 }, 100);
+        let metrics = Metrics {
+            cell: size(px(8.0), px(16.0)),
+            font_size: px(14.0),
+        };
+        cx.update(|cx| cx.set_global(crate::ui::theme::Palette::dark()));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| TerminalView::new(session, events, metrics, cx));
+        view.update(cx, |view, _| view.visible = true);
+        let redraws = Rc::new(std::cell::Cell::new(0));
+        let count = redraws.clone();
+        let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+        let pass = |cx: &mut gpui::VisualTestContext, time: Duration| {
+            // the blink asks for one timer at a time
+            for _ in 0..time.as_millis() / BLINK.as_millis() {
+                cx.executor().advance_clock(BLINK);
+                cx.run_until_parked();
+            }
+            redraws.replace(0)
+        };
+        assert!(
+            pass(cx, Duration::from_secs(3)) >= 4,
+            "a fresh cursor blinks"
+        );
+        pass(cx, CARET_REST);
+        assert_eq!(pass(cx, Duration::from_secs(30)), 0);
+        assert!(
+            view.read_with(cx, |view, _| view.blink_on),
+            "and it stays lit"
+        );
+        view.update(cx, |view, _| view.output("x"));
+        cx.run_until_parked();
+        redraws.set(0);
+        assert!(pass(cx, Duration::from_secs(3)) >= 4, "output wakes it");
     }
 }

@@ -5,6 +5,8 @@ mod agent_launch;
 mod agent_menu;
 mod attachment_preview;
 pub mod blocks;
+#[cfg(test)]
+pub(crate) mod click_tests;
 pub mod components;
 mod drag;
 pub mod editor;

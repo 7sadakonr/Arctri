@@ -60,6 +60,7 @@ fn main() {
         .with_assets(icons::Assets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            terminal::view::rest_carets(cx);
             fonts::load(cx);
             i18n::set_language(&prefs.language, cx);
             ui::theme::apply(&prefs.theme, WindowAppearance::Dark, cx);

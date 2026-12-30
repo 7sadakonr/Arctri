@@ -24,9 +24,9 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 | Case | Status | How | Note |
 |---|---|---|---|
 | structured events drive the tab, the attention center and the palette; plain output never asks for approval | fixed | app+test | Approval, waiting, finished, unknown (Esc) on tab, Agents column, palette and bell. State comes only from hooks, never from output (code) |
-| pinned tabs stay at the left, are as wide as the others, show a filled pin instead of close and cannot be closed with the middle button | fixed | app+code | Filled pin added; pinned tab goes left, same width. Middle click is ignored on pinned tabs (by code: no middle click in the harness) |
+| pinned tabs stay at the left, are as wide as the others, show a filled pin instead of close and cannot be closed with the middle button | fixed | app+test | Filled pin added; pinned tab goes left, same width. A test middle-clicks both: the pinned one stays |
 | a shell tab goes starting, ready, running, ready; its tooltip says so in English and Thai | pass | app+test | Ready, Running, Ready and tooltip in English and Thai. Starting is too short for a shell screenshot; covered by the unit test |
-| working spins without restarting, stops with reduced motion; two agents are independent; closing a tab mid-events is quiet; a reload keeps the truth | fixed | app+code | Spinner is one stepped clock; two agents independent; closing mid-events is quiet. Not checked: reduced motion (needs a system setting). The native app has no reload |
+| working spins without restarting, stops with reduced motion; two agents are independent; closing a tab mid-events is quiet; a reload keeps the truth | fixed | app+test | Spinner is one stepped clock; two agents independent; closing mid-events is quiet. A test shows the clock standing still with reduced motion (the system setting itself was not toggled). The native app has no reload |
 | a tab shows what the agent says it is working on, with the logo first and the status after the name | fixed | app | Topic or activity is the tab name, logo first, mark after. Agents column shows the topic, as before |
 | the agent bar shows the model in use for Claude and Codex, keeps it, follows a change and hides it when unknown | pass | app+test | Claude model shown, followed on change, implausible name ignored, hidden when unknown. Codex model is core code, not driven in the app |
 
@@ -58,7 +58,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| closing the app leaves a running command alive, and opening it again shows the same terminal | pass | app | same process after reopen; Quit and Stop All not clicked (native menu) |
+| closing the app leaves a running command alive, and opening it again shows the same terminal | pass | app | same process after reopen; ten rounds of Quit and kill -9 kept one shell and one background process, and closing the tab ended both. Stop All not clicked (native menu) |
 | with no background process the app behaves as before: closing it ends the shell | pass | app | shell pid gone after the app is killed |
 | what the person sees after opening again: the live screen of the running command, still moving | fixed | app+test | the running block was not restored, so nothing was drawn; Ctrl+C brings the command bar back |
 | an idle shell comes back at its prompt with the command bar, and takes a command | pass | app |  |
@@ -74,7 +74,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| exit codes, status, collapse, copy and rerun | pass | app | copy buttons not clicked (would replace the real clipboard): code |
+| exit codes, status, collapse, copy and rerun | pass | app+test | A test clicks both copy buttons and reads the test clipboard |
 | keyboard navigation between blocks | pass | app |  |
 | multi-line input, Thai text and long output | pass | app | Thai in block output is laid out cell by cell: letters now lean towards their syllable, but a narrow า or ำ still leaves a small gap after it, because it has a column of its own |
 | interrupting a long-running command with Stop | fixed | app | Stop showed only under the pointer |
@@ -136,7 +136,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| idle cost: animations, frames and CPU of a window that is doing nothing | pass | app | debug build: about 5% of one core and 140 MB resident with one idle terminal |
+| idle cost: animations, frames and CPU of a window that is doing nothing | fixed | app | debug build: the blinking caret redrew the window twice a second; carets now rest after 10 s, about 0.7% of one core over 60 s with one idle terminal |
 | tab cost: opening a tab, and switching between two | cannot-check | - | no timing hook in the harness and release builds are not allowed here |
 
 ## quit-sound (owner A)
@@ -144,7 +144,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 | Case | Status | How | Note |
 |---|---|---|---|
 | quitting with running work asks in the app: Cancel keeps it, Quit ends it | pass | app+code | Cmd+Q quits at once when idle and holds while `sleep 60` runs. The system prompt is not captured, so its text, Cancel/Quit and one-prompt-only are by code (platform/quit.rs) |
-| settings: the sound switch and the test button | pass | app+code | Play button and switch for both sounds; the switch is saved. Audible output not checked |
+| settings: the sound switch and the test button | pass | app+test | A test clicks each Play button and macOS reads both sound files. Audible output not checked |
 
 ## real-agents (owner A)
 
@@ -195,11 +195,11 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 | workspaces: one row per folder, worktrees an AI makes appear as rows, and tabs follow the workspace | fixed | app+test | all workspaces shared one grid; each now has its own tabs, panes, panel switch and empty state. Agent worktree tried through MCP |
 | right-click: a git workspace can make a worktree by branch name, close it without deleting, and open it again | pass | app |  |
 | the same folder can be a workspace twice (Duplicate), and a worktree can be deleted from its menu | pass | app |  |
-| settings: two alert sounds, each with its own Play and switch | pass | app | Play not clicked (would sound on this machine): code |
+| settings: two alert sounds, each with its own Play and switch | pass | app+test | A test clicks each Play button and records which sound was asked for; audible output not checked |
 | cd moves the workspace with the tab: its name, path and window title follow the folder, unless the name was typed | fixed | app | window title did not follow; the typed-name part: code |
 | the list: a folder opened twice reads "proj", "proj 2"; the empty area has its own menu; the keyboard and a double click work | fixed | app+code | menu of the empty area added (app); arrows, Enter, Delete, F2 and double click: code |
 | closing a workspace with a command running asks first | pass | app |  |
-| the "+" lists the folders opened lately, every way of opening one is remembered, and a click opens one | fixed | app | recent folders were missing; clicking an entry not tried |
+| the "+" lists the folders opened lately, every way of opening one is remembered, and a click opens one | fixed | app+test | Recent folders were missing, then choosing one that was open added a second workspace; it now goes to that workspace |
 
 ## split-panes (owner C)
 
@@ -252,7 +252,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| Check for updates answers: up to date, available, or failed | pass | code+test | unit test of the release choice; not clicked (asks GitHub) |
+| Check for updates answers: up to date, available, or failed | pass | app+test | A local server gives each answer; the button was clicked once against GitHub and said up to date |
 | an available update is downloaded only on request | pass | code | dialog with Download from GitHub; there is no in-app install, as the old macOS build |
 | channel and automatic check settings | pass | app | wording of the hints fixed |
 

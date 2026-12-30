@@ -249,4 +249,90 @@ mod tests {
         }
         assert_eq!(ledger.0["s"].len(), 20);
     }
+
+    use crate::platform::sound::PLAYED;
+    use crate::platform::{dock, request, Request};
+    use crate::store::Overlay;
+    use crate::ui::click_tests::{click, tab, window};
+    use gpui::{MouseButton, SystemNotificationResponse, TestAppContext};
+
+    #[gpui::test]
+    fn an_agent_that_needs_the_person_is_announced_and_counted(cx: &mut TestAppContext) {
+        let (store, cx) = window(cx);
+        // the test platform shows notifications only to an app with a name, as macOS only does to a bundle
+        cx.update(|window, cx| {
+            cx.set_app_identity("dev.arctri.test", "Arctri test");
+            follow(store.clone(), window, cx);
+        });
+        tab(&store, "asks", cx);
+        tab(&store, "other", cx);
+        store.update(cx, |s, cx| {
+            s.tabs[0].info.kind = arctri_core::types::SessionKind::Agent;
+            s.tabs[0].info.agent_id = serde_json::from_value(json!("claude-code")).ok();
+            cx.notify();
+        });
+        let asking = |since: i64, cx: &mut gpui::VisualTestContext| {
+            store.update(cx, |_, cx| {
+                let status = json!({ "sessionId": "asks", "state": "needs-approval", "unread": true,
+                                     "since": since, "source": "hook", "confidence": "high" });
+                cx.emit(CoreEvent {
+                    channel: "agentStatus:changed".into(),
+                    payload: json!({ "id": "asks", "status": status }),
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        asking(1, cx);
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.len(), 1);
+        assert!(
+            shown[0].title.starts_with("Claude Code: "),
+            "{}",
+            shown[0].title
+        );
+        assert_eq!(shown[0].tag.as_ref(), "asks");
+        assert_eq!(PLAYED.take(), [Alert::Attention]);
+        assert_eq!(dock::SHOWN.get(), 1);
+        // the same request again is not news
+        asking(1, cx);
+        assert_eq!(cx.shown_system_notifications().len(), 1);
+        assert_eq!(PLAYED.take(), []);
+        // a click on it goes to the tab
+        assert_eq!(
+            store.read_with(cx, |s, _| s.active.clone()).as_deref(),
+            Some("other")
+        );
+        cx.simulate_system_notification_response(SystemNotificationResponse {
+            tag: "asks".into(),
+            action_id: None,
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            store.read_with(cx, |s, _| s.active.clone()).as_deref(),
+            Some("asks")
+        );
+        // with both switched off, only the count moves on
+        store.update(cx, |s, _| {
+            s.prefs.agent_notifications = false;
+            s.prefs.agent_sound_attention = false;
+        });
+        asking(2, cx);
+        assert_eq!(cx.shown_system_notifications().len(), 1);
+        assert_eq!(PLAYED.take(), []);
+    }
+
+    #[gpui::test]
+    fn each_play_button_plays_its_own_sound(cx: &mut TestAppContext) {
+        let (store, cx) = window(cx);
+        cx.update(|_, cx| request(Request::Settings("notifications"), cx));
+        store.update_in(cx, |s, window, cx| {
+            s.show(Some(Overlay::Settings), window, cx)
+        });
+        cx.run_until_parked();
+        PLAYED.take();
+        click("play-agentSoundDone", MouseButton::Left, cx);
+        click("play-agentSoundAttention", MouseButton::Left, cx);
+        assert_eq!(PLAYED.take(), [Alert::Done, Alert::Attention]);
+    }
 }

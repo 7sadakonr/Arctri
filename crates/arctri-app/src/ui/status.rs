@@ -217,7 +217,11 @@ fn turn(cx: &App) -> f32 {
         cx.foreground_executor()
             .clone()
             .spawn(async move {
+                #[cfg(not(test))]
                 let still = reduced_motion();
+                // the system's setting cannot be changed for a test
+                #[cfg(test)]
+                let still = STILL.get();
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_millis(100))
@@ -257,7 +261,7 @@ fn reduced_motion() -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(test)))]
 fn reduced_motion() -> bool {
     false
 }
@@ -318,7 +322,45 @@ pub fn indicator(status: TabStatus, unread: bool, cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
+thread_local! {
+    static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 mod tests {
+
+    /// The clock of the spinners, asked for as a drawn spinner asks for it, over one second.
+    fn spin(still: bool, cx: &mut gpui::TestAppContext) -> u8 {
+        STILL.set(still);
+        let from = STEP.get();
+        for _ in 0..10 {
+            cx.update(|cx| {
+                turn(cx);
+            });
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        STEP.get() - from
+    }
+
+    #[gpui::test]
+    fn spinners_turn_and_stop_with_reduced_motion(cx: &mut gpui::TestAppContext) {
+        assert_eq!(spin(true, cx), 0);
+        // the still clock is asked for again only after a while
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+        cx.run_until_parked();
+        assert!(spin(false, cx) >= 5);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_answers_whether_motion_is_reduced() {
+        // a wrong signature of the message panics in a debug build
+        let _ = reduced_motion();
+    }
     use super::*;
     use serde_json::json;
 

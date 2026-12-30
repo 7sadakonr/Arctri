@@ -288,8 +288,10 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
     let menu_key = key.to_string();
     let click_store = store.clone();
     let click_key = key.to_string();
+    let named = key.to_string();
     Some(
         keep_press(div().id((SharedString::from(format!("tab-{group_name}")), index)))
+            .debug_selector(move || format!("tab-{named}"))
             .group(hover)
             .relative()
             .h(sz(30.0))
