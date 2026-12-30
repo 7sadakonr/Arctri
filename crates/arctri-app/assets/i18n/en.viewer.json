@@ -1,0 +1,10 @@
+{
+  "viewer.notUtf8": "This file is not valid UTF-8, so it is shown read-only",
+  "viewer.movedFolder": "The terminal moved to another folder. Go back to it to save or reload this file",
+  "viewer.openDiagram": "Open diagram in browser",
+  "viewer.imageFit": "Fit",
+  "viewer.imageActual": "Actual size",
+  "viewer.saveFailed": "The file could not be saved",
+  "viewer.quitUnsaved": "Some files have unsaved changes. Quit and discard them?",
+  "viewer.webImage": "Web image"
+}

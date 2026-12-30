@@ -6,6 +6,7 @@ use super::super::git::{
 use super::super::theme::{self, palette, sz};
 use super::{widgets, SidePanel};
 use crate::i18n::{t, tf};
+use crate::layout::FileMode;
 use gpui::{
     div, prelude::*, uniform_list, AnyElement, Context, ElementId, PromptButton, PromptLevel,
     SharedString, Window,
@@ -448,6 +449,7 @@ impl SidePanel {
         };
         let dir = dir_name(&file.path);
         let on = tick == Tick::On;
+        let deleted = mark == Mark::Deleted;
         let (ticked_path, clicked) = (file.path.clone(), file.path.clone());
         let lines = tf(
             cx,
@@ -526,15 +528,22 @@ impl SidePanel {
                     .child(mark.letter()),
             )
             .tooltip(widgets::tip(title))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                if let Some(data) = this.data_mut() {
-                    data.selected = Some(clicked.clone());
-                }
-                if event.click_count() == 2 {
-                    this.open_file(&clicked, cx);
-                }
-                cx.notify();
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if let Some(data) = this.data_mut() {
+                        data.selected = Some(clicked.clone());
+                    }
+                    // one click shows the change in the preview tab, two keep the tab
+                    let mode = if deleted {
+                        FileMode::File
+                    } else {
+                        FileMode::Diff
+                    };
+                    let preview = event.click_count() == 1;
+                    this.open_tab(clicked.clone(), mode, None, preview, window, cx);
+                    cx.notify();
+                }),
+            )
             .into_any_element()
     }
 }

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 /// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
 /// separated list of steps done first: `terminal`, `settings`, `palette`, `split-right`,
-/// `split-down`, `open:<file>`, `size:640x400`, or a keystroke in GPUI's notation.
+/// `split-down`, `open:<file>`, `size:640x400`, `click:<x>,<y>` or `dblclick:<x>,<y>` (window points), `drag:<x>,<y>,<x>,<y>`,
+/// or a keystroke in GPUI's notation.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -29,6 +30,20 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                         _ => None,
                     };
                     let size = step.strip_prefix("size:").and_then(|s| s.split_once('x'));
+                    if let Some((kind, at)) = step.split_once(':') {
+                        let n: Vec<f32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
+                        match (kind, n.as_slice()) {
+                            ("click", &[x, y]) => return click(window, cx, x, y, 1),
+                            ("dblclick", &[x, y]) => {
+                                click(window, cx, x, y, 1);
+                                return click(window, cx, x, y, 2);
+                            }
+                            ("drag", &[x, y, to_x, to_y]) => {
+                                return drag(window, cx, (x, y), (to_x, to_y))
+                            }
+                            _ => {}
+                        }
+                    }
                     if let Some((Ok(w), Ok(h))) = size.map(|(w, h)| (w.parse(), h.parse())) {
                         window.resize(gpui::size(gpui::px(w), gpui::px(h)));
                     } else if step == "terminal" {
@@ -63,4 +78,51 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
             });
         })
         .detach();
+}
+
+fn at(x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
+    gpui::point(gpui::px(x), gpui::px(y))
+}
+
+fn down(window: &mut Window, cx: &mut App, x: f32, y: f32, click_count: usize) {
+    let moved = gpui::MouseMoveEvent {
+        position: at(x, y),
+        pressed_button: None,
+        modifiers: Default::default(),
+    };
+    window.dispatch_event(gpui::PlatformInput::MouseMove(moved), cx);
+    let pressed = gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: at(x, y),
+        modifiers: Default::default(),
+        click_count,
+        first_mouse: false,
+    };
+    window.dispatch_event(gpui::PlatformInput::MouseDown(pressed), cx);
+}
+
+fn up(window: &mut Window, cx: &mut App, x: f32, y: f32, click_count: usize) {
+    let released = gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: at(x, y),
+        modifiers: Default::default(),
+        click_count,
+    };
+    window.dispatch_event(gpui::PlatformInput::MouseUp(released), cx);
+}
+
+fn click(window: &mut Window, cx: &mut App, x: f32, y: f32, count: usize) {
+    down(window, cx, x, y, count);
+    up(window, cx, x, y, count);
+}
+
+fn drag(window: &mut Window, cx: &mut App, from: (f32, f32), to: (f32, f32)) {
+    down(window, cx, from.0, from.1, 1);
+    let moved = gpui::MouseMoveEvent {
+        position: at(to.0, to.1),
+        pressed_button: Some(gpui::MouseButton::Left),
+        modifiers: Default::default(),
+    };
+    window.dispatch_event(gpui::PlatformInput::MouseMove(moved), cx);
+    up(window, cx, to.0, to.1, 1);
 }

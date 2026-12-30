@@ -4,6 +4,7 @@ use super::super::git::{self, base_name, dir_name, Commit, CommitFile};
 use super::super::theme::{self, palette, sz};
 use super::{widgets, SidePanel};
 use crate::i18n::t;
+use crate::layout::FileMode;
 use gpui::{div, prelude::*, uniform_list, AnyElement, Context, ElementId, SharedString};
 use serde_json::json;
 
@@ -174,6 +175,8 @@ impl SidePanel {
     }
 
     fn commit_file_row(&mut self, i: usize, f: CommitFile, cx: &mut Context<Self>) -> AnyElement {
+        let hash = self.data().and_then(|d| d.open_commit.clone());
+        let opened = f.path.clone();
         let p = palette(cx);
         let color = match f.status.as_str() {
             "A" => p.ok,
@@ -226,6 +229,15 @@ impl SidePanel {
                     .child(f.status.clone()),
             )
             .tooltip(widgets::tip(title))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .rounded(sz(theme::RADIUS_SM))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(hash) = hash.clone() {
+                    let path = opened.clone();
+                    this.open_tab(path, FileMode::Diff, Some(hash), false, window, cx);
+                }
+            }))
             .into_any_element()
     }
 }
