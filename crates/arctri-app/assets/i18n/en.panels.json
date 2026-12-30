@@ -2,5 +2,6 @@
   "panels.commitPlaceholder": "Commit message ({key} to commit)",
   "panels.filterFiles": "Filter files",
   "panels.oneChanged": "1 changed file",
-  "panels.changesTab": "Changes"
+  "panels.changesTab": "Changes",
+  "files.dragMany": "{count} items"
 }

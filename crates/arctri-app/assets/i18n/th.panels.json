@@ -2,5 +2,6 @@
   "panels.commitPlaceholder": "ข้อความ commit ({key} เพื่อ commit)",
   "panels.filterFiles": "กรองไฟล์",
   "panels.oneChanged": "ไฟล์ที่เปลี่ยน 1 ไฟล์",
-  "panels.changesTab": "แก้ไข"
+  "panels.changesTab": "แก้ไข",
+  "files.dragMany": "{count} รายการ"
 }

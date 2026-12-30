@@ -4,6 +4,7 @@ mod changes;
 mod clipboard;
 mod files;
 mod history;
+mod tree_input;
 mod widgets;
 
 use super::components::{icon, icon_button, panel};
@@ -142,6 +143,9 @@ pub struct SidePanel {
     clip: Option<clipboard::Clip>,
     hide_dotfiles: bool,
     tree_focus: gpui::FocusHandle,
+    tree_scroll: gpui::UniformListScrollHandle,
+    /// The closed folder a drag rests on, about to open.
+    hover_open: Option<(String, gpui::Task<()>)>,
     /// The git action running now.
     busy: Option<&'static str>,
     /// What went wrong last, until it is dismissed.
@@ -246,6 +250,8 @@ impl SidePanel {
             clip: None,
             hide_dotfiles: false,
             tree_focus: cx.focus_handle(),
+            tree_scroll: Default::default(),
+            hover_open: None,
             busy: None,
             notice: None,
             placeholders: SharedString::default(),
