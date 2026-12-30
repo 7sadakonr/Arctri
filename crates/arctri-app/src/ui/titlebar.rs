@@ -1,5 +1,5 @@
-//! The strip at the top: traffic lights (macOS) or menus and window buttons (Windows), the folder of the tab in
-//! front in the middle, its git branch, what waits for the person and the side panel.
+//! The ends of the top row: the logo beside the traffic lights (macOS) or menus and window buttons (Windows), what
+//! waits for the person and the side panel. On macOS the tab strips of the top panes fill the row between them.
 use super::actions::ToggleSidePanel;
 use super::components::{agent_logo, icon, icon_button};
 use super::theme::{self, palette, sz};
@@ -9,8 +9,8 @@ use crate::platform::menu::{self, Item};
 use crate::platform::System;
 use crate::store::Store;
 use gpui::{
-    deferred, div, img, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, Image,
-    ImageFormat, MouseButton, Stateful, Window, WindowControlArea,
+    deferred, div, img, prelude::*, AnyElement, App, Context, Entity, Image, ImageFormat,
+    MouseButton, Stateful, Window, WindowControlArea,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -289,28 +289,6 @@ impl TitleBar {
     }
 }
 
-/// A pill of the title bar: an icon and one line of text.
-fn pill(id: &'static str, name: &str, text: String, cx: &App) -> Stateful<gpui::Div> {
-    let p = palette(cx);
-    div()
-        .id(id)
-        .h(sz(26.0))
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(sz(7.0))
-        .px(sz(12.0))
-        .rounded_full()
-        .bg(p.surface)
-        .text_size(sz(11.5))
-        .text_color(p.muted)
-        .cursor_pointer()
-        .hover(|s| s.bg(p.hover).text_color(p.fg))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .when(!name.is_empty(), |s| s.child(icon(name, 12.0, p.muted)))
-        .child(div().min_w_0().truncate().child(text))
-}
-
 fn window_button(
     id: &'static str,
     name: &str,
@@ -343,118 +321,104 @@ fn window_button(
         .child(icon(name, 14.0, p.muted))
 }
 
+/// Empty parts of the top row move the window; a double click does what the system does for a title bar.
+pub fn drag_area<E: InteractiveElement>(el: E) -> E {
+    el.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count > 1 {
+            window.titlebar_double_click();
+        } else {
+            window.start_window_move();
+        }
+    })
+}
+
+/// Whether the tab strips of the top panes are the title bar. Where the menus are in the window they need a row of
+/// their own.
+pub fn merged() -> bool {
+    !windows_chrome()
+}
+
+/// The height of the top row (design px).
+pub const HEIGHT: f32 = 42.0;
+
+/// Room the traffic lights and the logo take at the left of the top row, in real pixels and design px.
+pub fn left_room(window: &Window) -> (f32, f32) {
+    // the lights leave with the title bar in full screen
+    let lights = if window.is_fullscreen() { 6.0 } else { 74.0 };
+    (lights, 30.0)
+}
+
+/// Room the bell and the side panel button take at the right of the top row (design px).
+pub const RIGHT_ROOM: f32 = 66.0;
+
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let windows = windows_chrome();
-        let store = self.store.read(cx);
-        let info = store.active_tab().map(|tab| &tab.info);
-        let folder = info
-            .and_then(|i| i.cwd.as_ref())
-            .map(|c| c.path().to_string());
-        let branch = info.and_then(|i| i.git_branch.clone());
-        let side_open = store.prefs.sidebar_open;
+        let side_open = self.store.read(cx).prefs.sidebar_open;
         let menus = windows.then(|| self.menus(cx));
         let bell = self.bell(cx);
         // the lights leave with the title bar in full screen
-        let lights = cfg!(target_os = "macos") && !windows && !window.is_fullscreen();
+        let lights = !windows && !window.is_fullscreen();
 
-        let location = match folder {
-            Some(path) => {
-                let copy = path.clone();
-                pill("location-path", "folder", path.clone(), cx)
-                    .max_w(sz(520.0))
-                    .on_click(move |event, _, cx| {
-                        if event.click_count() > 1 {
-                            cx.reveal_path(std::path::Path::new(&path));
-                        } else {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                        }
-                    })
-            }
-            None => pill("location-path", "", "Arctri".to_string(), cx),
-        };
-        let branch = branch.map(|name| {
-            let store = self.store.clone();
-            pill("location-branch", "git-branch", name, cx)
-                .max_w(sz(220.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.bg)
-                .on_click(move |_, _, cx| {
-                    commands::set_pref(
-                        &store,
-                        json!({ "sidebarOpen": true, "sidebarView": "branches" }),
-                        cx,
-                    )
-                })
-        });
-
-        div()
-            .id("titlebar")
-            .h(sz(42.0))
-            .w_full()
+        let left = div()
+            .flex()
+            .h_full()
+            .items_center()
+            .gap(sz(10.0))
+            // the traffic lights are placed by the system, in real pixels
+            .map(|s| {
+                if lights {
+                    s.pl(gpui::px(82.0))
+                } else {
+                    s.pl(sz(14.0))
+                }
+            })
+            .child(logo(18.0, cx))
+            .children(menus);
+        let right = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(sz(4.0))
+            .child(bell)
+            .child(
+                icon_button("toggle-side", "panel-right", cx)
+                    .when(side_open, |s| s.bg(p.surface))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ToggleSidePanel), cx)
+                    }),
+            )
+            .when(windows, |s| {
+                s.child(window_button("min", "minus", WindowControlArea::Min, cx))
+                    .child(window_button("max", "square", WindowControlArea::Max, cx))
+                    .child(window_button("close", "x", WindowControlArea::Close, cx))
+            })
+            .when(!windows, |s| s.pr(sz(10.0)));
+        let bar = div()
+            .h(sz(HEIGHT))
             .flex_none()
             .flex()
             .items_center()
-            .gap(sz(8.0))
-            .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count > 1 {
-                    window.titlebar_double_click();
-                } else {
-                    window.start_window_move();
-                }
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .gap(sz(10.0))
-                    // the traffic lights are placed by the system, in real pixels
-                    .map(|s| {
-                        if lights {
-                            s.pl(gpui::px(82.0))
-                        } else {
-                            s.pl(sz(14.0))
-                        }
-                    })
-                    .child(logo(18.0, cx))
-                    .children(menus),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(gpui::relative(0.42))
-                    .flex()
-                    .justify_center()
-                    .child(location),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(sz(4.0))
-                    .children(branch)
-                    .child(bell)
-                    .child(
-                        icon_button("toggle-side", "panel-right", cx)
-                            .when(side_open, |s| s.bg(p.surface))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(ToggleSidePanel), cx)
-                            }),
-                    )
-                    .when(windows, |s| {
-                        s.child(window_button("min", "minus", WindowControlArea::Min, cx))
-                            .child(window_button("max", "square", WindowControlArea::Max, cx))
-                            .child(window_button("close", "x", WindowControlArea::Close, cx))
-                    })
-                    .when(!windows, |s| s.pr(sz(10.0))),
-            )
+            .justify_between();
+        if windows {
+            // a row of its own
+            drag_area(bar.id("titlebar").w_full())
+                .window_control_area(WindowControlArea::Drag)
+                .child(left)
+                .child(right)
+                .into_any_element()
+        } else {
+            // laid over the top row: only the two ends take the pointer
+            bar.absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .child(left)
+                .child(right)
+                .into_any_element()
+        }
     }
 }

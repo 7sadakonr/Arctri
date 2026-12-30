@@ -1,0 +1,586 @@
+//! Keeps the tabs of every workspace and brings them back: `stores/workspace-persist.ts` and `spaces/restore.ts`.
+//! One snapshot per workspace, in the old app's form. Saved every second when something changed, and on quit, so
+//! that killing the app loses at most that second. A saved workspace that cannot be read is left exactly as it is.
+use crate::backend::Backend;
+use crate::layout::blocks_store;
+use crate::layout::snapshot::{self, restore_plan, Pane, Plan, Snapshot};
+use crate::layout::{Layout, TabRef};
+use crate::store::Store;
+use crate::terminal::blocks::{Block, Status};
+use crate::terminal::session::GridSize;
+use crate::windows;
+use arctri_core::types::{EnvPath, SessionInfo, SessionKind};
+use gpui::{AnyWindowHandle, App, AsyncApp, BorrowAppContext, Entity, Global};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
+
+const EVERY: Duration = Duration::from_secs(1);
+const SIZE: GridSize = GridSize { cols: 80, rows: 24 };
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Space {
+    id: String,
+    name: String,
+    kind: String,
+    path: EnvPath,
+    #[serde(default)]
+    session_ids: Vec<String>,
+}
+
+#[derive(Default)]
+struct Persist {
+    /// Nothing is saved until what was saved has been brought back: an empty window must not overwrite it.
+    ready: bool,
+    /// Workspaces whose saved tabs could not be read or opened: they are never written over.
+    keep: HashSet<String>,
+    /// What was sent last, per workspace, without the time of saving.
+    sent: HashMap<String, String>,
+    /// The old app's side panel state of each workspace.
+    ui: HashMap<String, Value>,
+    /// What each terminal's history looked like when it was last packed.
+    blocks: HashMap<String, (u64, usize, usize, bool)>,
+    spaces: Vec<Space>,
+}
+
+impl Global for Persist {}
+
+fn now() -> i64 {
+    crate::terminal::session::now_ms()
+}
+
+/// Everything a save needs, copied off the windows.
+struct State {
+    layout: Layout,
+    sessions: Vec<SessionInfo>,
+}
+
+fn state(cx: &App) -> State {
+    let mut layout = Layout::default();
+    let mut sessions = Vec::new();
+    for (i, store) in windows::stores(cx).iter().enumerate() {
+        let store = store.read(cx);
+        if i == 0 {
+            layout = store.layout.clone();
+        } else {
+            // the tabs of other windows come back as tabs of the main one
+            for tab in &store.tabs {
+                layout.ensure_session(&tab.info.id);
+            }
+        }
+        sessions.extend(store.tabs.iter().map(|t| t.info.clone()));
+    }
+    State { layout, sessions }
+}
+
+/// The snapshot of each workspace, `saved_at` left at 0 so that two can be compared.
+fn snapshots(
+    state: &State,
+    spaces: &[Space],
+    ui: &HashMap<String, Value>,
+) -> BTreeMap<String, Snapshot> {
+    let space_of = |s: &SessionInfo| -> Option<String> {
+        spaces
+            .iter()
+            .find(|sp| sp.session_ids.contains(&s.id))
+            .map(|sp| sp.id.clone())
+            .or_else(|| s.space_id.clone())
+    };
+    let known: HashSet<&str> = state.sessions.iter().map(|s| s.id.as_str()).collect();
+    let window = state.layout.only(&known);
+    spaces
+        .iter()
+        .map(|space| {
+            let own: Vec<&SessionInfo> = state
+                .sessions
+                .iter()
+                .filter(|s| space_of(s).as_ref() == Some(&space.id))
+                .collect();
+            let mut snap = snapshot::build(&state.layout, &own, 0);
+            snap.ui = ui.get(&space.id).cloned();
+            // an empty workspace must not hold on to a grid
+            snap.window = (!snap.panes.is_empty()).then(|| window.clone());
+            (space.id.clone(), snap)
+        })
+        .collect()
+}
+
+/// The ones that differ from what was sent, ready to send.
+fn changed(
+    snaps: BTreeMap<String, Snapshot>,
+    keep: &HashSet<String>,
+    sent: &HashMap<String, String>,
+) -> Vec<(String, String, String)> {
+    snaps
+        .into_iter()
+        .filter(|(id, _)| !keep.contains(id))
+        .filter_map(|(id, mut snap)| {
+            let same = serde_json::to_string(&snap).ok()?;
+            if sent.get(&id) == Some(&same) {
+                return None;
+            }
+            snap.saved_at = now();
+            Some((id, same, serde_json::to_string(&snap).ok()?))
+        })
+        .collect()
+}
+
+fn send(changed: Vec<(String, String, String)>, backend: &Backend, cx: &mut App) {
+    if changed.is_empty() {
+        return;
+    }
+    let mut payload = serde_json::Map::new();
+    cx.update_global::<Persist, _>(|p, _| {
+        for (id, same, json) in changed {
+            p.sent.insert(id.clone(), same);
+            payload.insert(id, Value::String(json));
+        }
+    });
+    backend.send("workspace:save", json!({ "snapshots": payload }));
+}
+
+/// The histories that changed since they were last packed.
+fn changed_blocks(cx: &mut App) -> Vec<(SessionInfo, Vec<Block>)> {
+    let mut out = Vec::new();
+    for store in windows::stores(cx) {
+        let mut found = Vec::new();
+        for tab in &store.read(cx).tabs {
+            let view = tab.view.read(cx);
+            let blocks = view.blocks();
+            if blocks.is_empty() {
+                continue;
+            }
+            let made = view.session.tracker.as_ref().map_or(0, |t| t.made);
+            let open = blocks.iter().filter(|b| !b.collapsed).count();
+            let running = blocks.last().is_some_and(|b| b.status == Status::Running);
+            let mark = (made, blocks.len(), open, running);
+            if cx.global::<Persist>().blocks.get(&tab.info.id) != Some(&mark) {
+                found.push((tab.info.clone(), blocks.to_vec(), mark));
+            }
+        }
+        for (info, blocks, mark) in found {
+            cx.update_global::<Persist, _>(|p, _| p.blocks.insert(info.id.clone(), mark));
+            out.push((info, blocks));
+        }
+    }
+    out
+}
+
+fn pack_blocks(list: Vec<(SessionInfo, Vec<Block>)>) -> Value {
+    let map: serde_json::Map<String, Value> = list
+        .into_iter()
+        .map(|(info, blocks)| {
+            let text = blocks_store::pack(&blocks, &info);
+            (info.id, Value::String(text))
+        })
+        .collect();
+    Value::Object(map)
+}
+
+fn closed_projects(before: &[Space], after: &[Space], backend: &Backend) {
+    for gone in before {
+        if gone.kind == "project" && !after.iter().any(|s| s.id == gone.id) {
+            backend.send(
+                "workspace:close",
+                json!({ "spaceId": gone.id, "name": gone.name, "path": gone.path }),
+            );
+        }
+    }
+}
+
+async fn list_spaces(backend: &Backend) -> Option<Vec<Space>> {
+    let answer = backend.call("spaces:list", Value::Null).await.ok()?.ok()?;
+    serde_json::from_value(answer).ok()
+}
+
+async fn save_loop(backend: Backend, cx: &mut AsyncApp) {
+    loop {
+        cx.background_executor().timer(EVERY).await;
+        let Some(spaces) = list_spaces(&backend).await else {
+            continue;
+        };
+        let (state, keep, sent, ui, blocks) = cx.update(|cx| {
+            let blocks = changed_blocks(cx);
+            let p = cx.global::<Persist>();
+            closed_projects(&p.spaces, &spaces, &backend);
+            (
+                state(cx),
+                p.keep.clone(),
+                p.sent.clone(),
+                p.ui.clone(),
+                blocks,
+            )
+        });
+        let listed = spaces.clone();
+        let (snaps, blocks) = cx
+            .background_executor()
+            .spawn(async move {
+                let snaps = changed(snapshots(&state, &listed, &ui), &keep, &sent);
+                (snaps, pack_blocks(blocks))
+            })
+            .await;
+        cx.update(|cx| {
+            cx.update_global::<Persist, _>(|p, _| p.spaces = spaces);
+            send(snaps, &backend, cx);
+            if blocks.as_object().is_some_and(|b| !b.is_empty()) {
+                backend.send("workspace:saveBlocks", json!({ "blocks": blocks }));
+            }
+        });
+    }
+}
+
+/// The last save, before the core is shut down: waits until it is written.
+pub fn save_now(cx: &mut App) {
+    let ready = cx.try_global::<Persist>().is_some_and(|p| p.ready);
+    let Some(main) = windows::stores(cx).first().cloned() else {
+        return;
+    };
+    if !ready {
+        return;
+    }
+    let backend = main.read(cx).backend.clone();
+    let spaces = futures::executor::block_on(list_spaces(&backend))
+        .unwrap_or_else(|| cx.global::<Persist>().spaces.clone());
+    let blocks = pack_blocks(changed_blocks(cx));
+    let state = state(cx);
+    let p = cx.global::<Persist>();
+    let snaps = changed(snapshots(&state, &spaces, &p.ui), &p.keep, &p.sent);
+    send(snaps, &backend, cx);
+    // the ordered queue runs this after the saves above
+    let done = backend.call("workspace:saveBlocks", json!({ "blocks": blocks }));
+    let _ = futures::executor::block_on(done);
+}
+
+/// The grid to put the reopened tabs back in.
+fn arrangement(found: &[(Space, Snapshot)]) -> Layout {
+    let whole = found
+        .iter()
+        .filter_map(|(_, s)| Some((s.saved_at, s.window.as_ref()?)))
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, l)| l.clone());
+    // the old app saved one grid per workspace: the first is shown, the others' tabs join it
+    let mut grid = whole.unwrap_or_else(|| {
+        found
+            .first()
+            .map_or_else(Layout::default, |(_, s)| s.layout.clone())
+    });
+    for (_, snap) in found {
+        for tab in snap.layout.tabs.values() {
+            if !grid.tabs.contains_key(tab.key()) {
+                grid.insert_tab(tab.clone(), None, None, false);
+            }
+        }
+    }
+    grid
+}
+
+async fn create(backend: &Backend, spec: Value) -> Option<SessionInfo> {
+    match backend.call("session:create", spec).await {
+        Ok(Ok(info)) => serde_json::from_value(info).ok(),
+        Ok(Err(e)) => {
+            eprintln!("could not reopen a tab: {e:?}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// Opens one saved tab again: the agent resuming, else a shell where it was.
+async fn reopen(
+    backend: &Backend,
+    pane: &Pane,
+    space: &Space,
+    profile: &str,
+) -> Option<SessionInfo> {
+    let cwd = pane.cwd.as_ref().unwrap_or(&space.path);
+    let shell = |cwd: &EnvPath| {
+        let mut spec = json!({ "profileId": profile, "kind": "shell", "presentation": "blocks", "cwd": cwd,
+                               "spaceId": space.id, "cols": SIZE.cols, "rows": SIZE.rows });
+        if pane.title_source == arctri_core::types::TitleSource::User {
+            spec["title"] = json!(pane.title);
+        }
+        spec
+    };
+    let plan = restore_plan(pane);
+    let mut info = None;
+    if let (Plan::Agent, Some(agent)) = (&plan, &pane.agent) {
+        let mut options = json!({ "resume": "last" });
+        if let Some(model) = &agent.model {
+            options["model"] = json!(model);
+        }
+        let spec = json!({ "profileId": profile, "kind": "agent", "cwd": cwd, "spaceId": space.id,
+                           "agent": { "adapterId": agent.adapter_id, "options": options },
+                           "cols": SIZE.cols, "rows": SIZE.rows });
+        info = create(backend, spec).await;
+    }
+    if info.is_none() {
+        info = create(backend, shell(cwd)).await;
+        // only in the folder it ran in: elsewhere "continue" would pick up another conversation
+        if let (Some(info), Plan::Shell { submit: Some(line) }) = (&info, plan) {
+            backend.send_when_ready(info.id.clone(), line);
+        }
+    }
+    match info {
+        Some(info) => Some(info),
+        None => create(backend, shell(&space.path)).await,
+    }
+}
+
+async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<()> {
+    let backend = cx.update(|cx| store.read(cx).backend.clone());
+    let profiles = backend
+        .call("profiles:list", json!({ "waitWsl": true }))
+        .await
+        .ok()?
+        .ok()?;
+    let fallback = profiles["defaultProfileId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let known: HashSet<String> = profiles["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["id"].as_str().map(str::to_string))
+        .collect();
+    let spaces = list_spaces(&backend).await?;
+    // when this fails nothing is ever saved: what is on disk may be all there is
+    let saved: HashMap<String, String> = serde_json::from_value(
+        backend
+            .call("workspace:load", Value::Null)
+            .await
+            .ok()?
+            .ok()?,
+    )
+    .ok()?;
+    let history: HashMap<String, String> = backend
+        .call("workspace:loadBlocks", Value::Null)
+        .await
+        .ok()?
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let live: Vec<SessionInfo> = backend
+        .call("session:list", Value::Null)
+        .await
+        .ok()?
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
+    let mut keep = HashSet::new();
+    let mut found: Vec<(Space, Snapshot)> = Vec::new();
+    for space in &spaces {
+        let Some(json) = saved.get(&space.id) else {
+            continue;
+        };
+        match snapshot::parse(json) {
+            Some(snap) => {
+                // what can be read comes back, and the file stays as it is
+                if snapshot::lost_panes(json, &snap) {
+                    eprintln!(
+                        "some saved tabs of {} cannot be read; the file is kept",
+                        space.name
+                    );
+                    keep.insert(space.id.clone());
+                }
+                found.push((space.clone(), snap));
+            }
+            None => {
+                eprintln!(
+                    "the saved tabs of {} cannot be read; kept as they are",
+                    space.name
+                );
+                keep.insert(space.id.clone());
+            }
+        }
+    }
+
+    let scrollback = cx.update(|cx| store.read(cx).prefs.scrollback as usize);
+    let mut ids: HashMap<String, String> = HashMap::new();
+    // terminals the background process kept are still running: nothing starts again
+    for info in &live {
+        ids.insert(info.id.clone(), info.id.clone());
+        let blocks = history
+            .get(&info.id)
+            .map_or_else(Vec::new, |j| blocks_store::unpack(j, true));
+        let info = info.clone();
+        window
+            .update(cx, |_, window, cx| {
+                store.update(cx, |s, cx| {
+                    s.push_tab(info, SIZE, scrollback, blocks, window, cx)
+                })
+            })
+            .ok()?;
+    }
+    for (space, snap) in &found {
+        for pane in &snap.panes {
+            if ids.contains_key(&pane.id) {
+                continue;
+            }
+            let profile = if known.contains(&pane.profile_id) {
+                &pane.profile_id
+            } else {
+                &fallback
+            };
+            let Some(info) = reopen(&backend, pane, space, profile).await else {
+                keep.insert(space.id.clone());
+                continue;
+            };
+            ids.insert(pane.id.clone(), info.id.clone());
+            // an agent's screen is its own; the command blocks of a shell are what is worth bringing back
+            let blocks = history
+                .get(&pane.id)
+                .filter(|_| info.kind == SessionKind::Shell)
+                .map_or_else(Vec::new, |j| blocks_store::unpack(j, false));
+            window
+                .update(cx, |_, window, cx| {
+                    store.update(cx, |s, cx| {
+                        s.push_tab(info, SIZE, scrollback, blocks, window, cx)
+                    })
+                })
+                .ok()?;
+        }
+    }
+
+    let grid = arrangement(&found).remap(&ids);
+    window
+        .update(cx, |_, window, cx| {
+            store.update(cx, |s, cx| {
+                // tabs opened while this ran stay
+                let opened = std::mem::replace(&mut s.layout, grid);
+                for tab in opened.tabs.values() {
+                    s.layout.insert_tab(tab.clone(), None, None, false);
+                }
+                let sessions: Vec<String> = s.tabs.iter().map(|t| t.info.id.clone()).collect();
+                for id in &sessions {
+                    s.layout.ensure_session(id);
+                }
+                let files: Vec<_> = s
+                    .layout
+                    .tabs
+                    .values()
+                    .filter_map(|t| match t {
+                        TabRef::File(f) if !s.files.contains_key(&f.key) => Some(f.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                for file in files {
+                    s.add_file_view(file, window, cx);
+                }
+                s.sync(window, cx);
+            })
+        })
+        .ok()?;
+    cx.update(|cx| {
+        cx.update_global::<Persist, _>(|p, _| {
+            p.keep = keep;
+            p.ui = found
+                .iter()
+                .filter_map(|(space, s)| Some((space.id.clone(), s.ui.clone()?)))
+                .collect();
+            p.spaces = spaces;
+            p.ready = true;
+        })
+    });
+    Some(())
+}
+
+/// Brings the saved tabs back into the main window, then keeps them saved.
+pub fn start(store: Entity<Store>, window: AnyWindowHandle, cx: &mut App) {
+    cx.set_global(Persist::default());
+    let backend = store.read(cx).backend.clone();
+    cx.spawn(async move |cx| {
+        if restore(&store, window, cx).await.is_none() {
+            eprintln!("the saved tabs could not be loaded; nothing will be saved over them");
+            return;
+        }
+        save_loop(backend, cx).await;
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn space(id: &str, sessions: &[&str]) -> Space {
+        Space {
+            id: id.into(),
+            name: id.into(),
+            kind: "project".into(),
+            path: serde_json::from_value(json!({ "env": "local", "path": "/p" })).unwrap(),
+            session_ids: sessions.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn info(id: &str) -> SessionInfo {
+        serde_json::from_value(json!({
+            "id": id, "title": "zsh", "titleSource": "auto", "profileId": "zsh", "env": { "kind": "local" },
+            "shell": "zsh", "kind": "shell", "presentation": "blocks", "integration": "active", "phase": "editing",
+            "pid": 1, "state": "running", "nonce": "n", "createdAt": 0
+        }))
+        .unwrap()
+    }
+
+    fn two_spaces() -> (State, Vec<Space>) {
+        let mut layout = Layout::default();
+        for id in ["a", "b"] {
+            layout.insert_tab(TabRef::session(id), None, None, true);
+        }
+        let g = layout.focused.clone().unwrap();
+        layout.drop_on_edge("s:b", &g, crate::layout::Edge::Right, 0.5);
+        let state = State {
+            layout,
+            sessions: vec![info("a"), info("b")],
+        };
+        (state, vec![space("one", &["a"]), space("two", &["b"])])
+    }
+
+    #[test]
+    fn each_workspace_holds_its_tabs_and_the_whole_grid_comes_back() {
+        let (state, spaces) = two_spaces();
+        let snaps = snapshots(&state, &spaces, &HashMap::new());
+        assert_eq!(snaps["one"].panes.len(), 1);
+        assert_eq!(snaps["one"].layout.group_ids().len(), 1);
+        let found: Vec<(Space, Snapshot)> = spaces
+            .iter()
+            .map(|s| {
+                let text = serde_json::to_string(&snaps[&s.id]).unwrap();
+                (s.clone(), snapshot::parse(&text).unwrap())
+            })
+            .collect();
+        assert_eq!(arrangement(&found), state.layout);
+        // what the old app saved has no whole grid: the tabs of the others join the first
+        let old: Vec<(Space, Snapshot)> = found
+            .into_iter()
+            .map(|(space, mut s)| {
+                s.window = None;
+                (space, s)
+            })
+            .collect();
+        let grid = arrangement(&old);
+        assert_eq!(grid.group_ids().len(), 1);
+        assert_eq!(grid.tabs.len(), 2);
+    }
+
+    #[test]
+    fn unchanged_and_unreadable_workspaces_are_not_written() {
+        let (state, spaces) = two_spaces();
+        let ui = HashMap::new();
+        let first = changed(
+            snapshots(&state, &spaces, &ui),
+            &HashSet::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(first.len(), 2);
+        let sent: HashMap<_, _> = first.into_iter().map(|(id, same, _)| (id, same)).collect();
+        assert!(changed(snapshots(&state, &spaces, &ui), &HashSet::new(), &sent).is_empty());
+        let keep = HashSet::from(["one".to_string()]);
+        let again = changed(snapshots(&state, &spaces, &ui), &keep, &HashMap::new());
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].0, "two");
+    }
+}

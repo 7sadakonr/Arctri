@@ -1,18 +1,18 @@
 //! What the window shows: the state every view reads, changed only here or through the methods here.
 use crate::backend::{Backend, Incoming};
 use crate::i18n::t;
-use crate::layout::{self, Edge, FileMode, Layout, OpenFile, TabRef};
+use crate::layout::{self, FileMode, FileTab, Layout, OpenFile, TabRef};
 use crate::platform::recent;
+use crate::terminal::blocks::Block;
 use crate::terminal::session::{GridSize, Session};
 use crate::terminal::view::{Metrics, TerminalView};
 use crate::ui::viewer::{FileEvent, FileView};
+use crate::windows;
 use arctri_core::types::{SessionInfo, ShellProfile};
-use futures::channel::mpsc::UnboundedReceiver;
-use futures::StreamExt;
 use gpui::{prelude::*, Context, Entity, EventEmitter, PromptButton, PromptLevel, Window};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `src/shared/prefs.ts`. The core validates and stores; this is the window's copy.
 #[derive(Clone, Debug, Deserialize)]
@@ -123,6 +123,8 @@ pub struct Launch {
     pub cwd: Option<Value>,
     /// A command line submitted once the shell is at its prompt.
     pub command: Option<String>,
+    /// Start an agent instead of a shell: the core's `AgentSpec`.
+    pub agent: Option<Value>,
 }
 
 pub struct Tab {
@@ -162,8 +164,12 @@ pub struct Store {
     pub overlay: Option<Overlay>,
     /// What went wrong last, shown until the next tab opens.
     pub error: Option<String>,
-    /// Output that came before `session:create` answered.
-    early: HashMap<String, String>,
+    /// A window a tab was moved to: no workspaces column, and its tabs end with it.
+    pub aux: bool,
+    /// Sessions whose tab stays at the left and is not closed with the others.
+    pub pinned: HashSet<String>,
+    /// The session whose tab title is being typed.
+    pub renaming: Option<String>,
     metrics: Metrics,
 }
 
@@ -172,19 +178,10 @@ impl EventEmitter<CoreEvent> for Store {}
 impl Store {
     pub fn new(
         backend: Backend,
-        mut incoming: UnboundedReceiver<Incoming>,
         prefs: Prefs,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.spawn(async move |this, cx| {
-            while let Some(message) = incoming.next().await {
-                if this.update(cx, |store, cx| store.on(message, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         let found = backend.call("profiles:list", json!({ "waitWsl": true }));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(found)) = found.await else {
@@ -210,7 +207,9 @@ impl Store {
             active: None,
             overlay: None,
             error: None,
-            early: HashMap::new(),
+            aux: false,
+            pinned: HashSet::new(),
+            renaming: None,
             metrics: Metrics::measure(window, cx),
         }
     }
@@ -280,6 +279,10 @@ impl Store {
                 };
                 let mut spec = json!({ "profileId": profile, "kind": "shell", "presentation": "blocks",
                                        "cols": size.cols, "rows": size.rows });
+                if let Some(agent) = &launch.agent {
+                    spec = json!({ "profileId": profile, "kind": "agent", "agent": agent,
+                                   "cols": size.cols, "rows": size.rows });
+                }
                 if let Some(cwd) = &launch.cwd {
                     spec["cwd"] = cwd.clone();
                 }
@@ -351,6 +354,24 @@ impl Store {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let id = info.id.clone();
+        self.push_tab(info, size, scrollback, Vec::new(), window, cx);
+        self.error = None;
+        self.layout
+            .insert_tab(TabRef::session(&id), None, None, true);
+        self.sync(window, cx);
+    }
+
+    /// A terminal view for a session, with the command blocks it had before; not yet in the grid.
+    pub(crate) fn push_tab(
+        &mut self,
+        info: SessionInfo,
+        size: GridSize,
+        scrollback: usize,
+        history: Vec<Block>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let link = Some((info.id.clone(), self.backend.clone()));
         let (session, events) = Session::new(link, size, scrollback);
         let metrics = self.metrics;
@@ -360,8 +381,14 @@ impl Store {
         view.update(cx, |view, cx| {
             view.attach(info.clone(), backend, window, cx)
         });
+        view.update(cx, |view, _| {
+            if let Some(tracker) = &mut view.session.tracker {
+                tracker.made = history.len() as u64;
+                tracker.blocks = history;
+            }
+        });
         // output that came early goes in after the marks can be followed
-        if let Some(chunk) = self.early.remove(&id) {
+        if let Some(chunk) = windows::take_early(&id, cx) {
             view.update(cx, |view, _| view.output(&chunk));
         }
         self.tabs.push(Tab {
@@ -369,14 +396,10 @@ impl Store {
             view,
             unread: false,
         });
-        self.error = None;
-        self.layout
-            .insert_tab(TabRef::session(&id), None, None, true);
-        self.sync(window, cx);
     }
 
     /// After the layout changed: the session in front, which terminals are drawn, and the keyboard.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.layout.active_session().map(str::to_string);
         if let Some(id) = active
             .as_ref()
@@ -443,17 +466,6 @@ impl Store {
         self.arrange(|l| l.step_tab(step), window, cx);
     }
 
-    /// A new terminal in a new pane at `edge` of the focused one, in the same folder.
-    pub fn split(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self
-            .active_tab()
-            .and_then(|t| t.info.cwd.as_ref())
-            .map(|c| c.path().to_string());
-        self.layout.open_empty_group(edge);
-        self.sync(window, cx);
-        self.open_terminal(cwd, window, cx);
-    }
-
     /// Opens a file of a session's folder, or a diff of it, in a tab.
     pub fn open_file(&mut self, file: OpenFile, window: &mut Window, cx: &mut Context<Self>) {
         let key = layout::file_key(&file.session_id, &file.rel);
@@ -463,21 +475,29 @@ impl Store {
         };
         match self.files.get(&key) {
             Some(view) => view.update(cx, |view, cx| view.show(tab, window, cx)),
-            None => {
-                let store = cx.entity();
-                let view = cx.new(|cx| FileView::new(store, tab, window, cx));
-                let edited = key.clone();
-                cx.subscribe(&view, move |store, view, _: &FileEvent, cx| {
-                    if view.read(cx).is_dirty() {
-                        store.layout.keep(&edited);
-                    }
-                    cx.notify();
-                })
-                .detach();
-                self.files.insert(key, view);
-            }
+            None => self.add_file_view(tab, window, cx),
         }
         self.sync(window, cx);
+    }
+
+    pub(crate) fn add_file_view(
+        &mut self,
+        tab: FileTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let store = cx.entity();
+        let key = tab.key.clone();
+        let view = cx.new(|cx| FileView::new(store, tab, window, cx));
+        let edited = key.clone();
+        cx.subscribe(&view, move |store, view, _: &FileEvent, cx| {
+            if view.read(cx).is_dirty() {
+                store.layout.keep(&edited);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.files.insert(key, view);
     }
 
     /// Opens the plain file of `rel` in the session in front.
@@ -561,6 +581,7 @@ impl Store {
             store.backend.send("session:close", json!({ "id": id }));
             store.tabs.retain(|t| t.info.id != id);
             store.agents.remove(&id);
+            store.pinned.remove(&id);
             store.arrange(
                 |l| {
                     for key in &keys {
@@ -588,8 +609,11 @@ impl Store {
             let answer = saved.await;
             let _ = this.update(cx, |store, cx| {
                 match answer {
-                    Ok(Ok(value)) => match serde_json::from_value(value) {
-                        Ok(prefs) => store.prefs = prefs,
+                    Ok(Ok(value)) => match serde_json::from_value::<Prefs>(value) {
+                        Ok(prefs) => {
+                            windows::share_prefs(&prefs, cx);
+                            store.prefs = prefs;
+                        }
                         Err(e) => store.error = Some(e.to_string()),
                     },
                     Ok(Err(e)) => store.error = Some(format!("{e:?}")),
@@ -601,18 +625,18 @@ impl Store {
         .detach();
     }
 
-    fn on(&mut self, message: Incoming, cx: &mut Context<Self>) {
+    pub(crate) fn on(&mut self, message: Incoming, cx: &mut Context<Self>) {
         match message {
-            Incoming::Data { id, chunk } => match self.tabs.iter_mut().find(|t| t.info.id == id) {
-                Some(tab) => {
+            // the router hands output only to the window that has the tab
+            Incoming::Data { id, chunk } => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.info.id == id) {
                     tab.view.update(cx, |view, _| view.output(&chunk));
                     if !tab.unread && !tab.view.read(cx).visible {
                         tab.unread = true;
                         cx.notify();
                     }
                 }
-                None => self.early.entry(id).or_default().push_str(&chunk),
-            },
+            }
             Incoming::Event { channel, payload } => {
                 if channel == "session:changed" {
                     self.changed(&payload, cx);

@@ -6,19 +6,18 @@ mod i18n;
 mod icons;
 mod layout;
 mod paths;
+mod persist;
 mod platform;
 #[cfg(feature = "screenshot")]
 mod shot;
 mod store;
 mod terminal;
 mod ui;
+mod windows;
 
 use arctri_core::Paths;
 use backend::Backend;
-use gpui::{
-    point, px, size, App, AppContext, Bounds, TitlebarOptions, WindowAppearance, WindowBounds,
-    WindowOptions,
-};
+use gpui::{App, AppContext, WindowAppearance};
 use serde_json::Value;
 use store::{Prefs, Store};
 
@@ -53,32 +52,31 @@ fn main() {
             ui::actions::bind_keys(cx);
             platform::commands::bind_keys(cx);
             cx.on_action(|_: &ui::actions::Quit, cx| cx.quit());
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            windows::init(incoming, cx);
+            // closing the main window quits; another window only takes its own terminals along
+            cx.on_window_closed(|cx, window| {
+                if windows::is_main(window, cx) {
+                    cx.quit();
+                } else {
+                    windows::closed(window, cx);
+                }
+            })
+            .detach();
             let quit = backend.clone();
-            cx.on_app_quit(move |_| {
+            cx.on_app_quit(move |cx| {
+                persist::save_now(cx);
                 quit.shutdown(false);
                 async {}
             })
             .detach();
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1200.0), px(760.0)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(640.0), px(400.0))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Arctri GPUI".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(14.0), px(14.0))),
-                }),
-                ..Default::default()
-            };
-            let opened = cx.open_window(options, move |window, cx| {
-                let store = cx.new(|cx| Store::new(backend, incoming, prefs, window, cx));
+            let options = windows::main_options(cx);
+            let opened = cx.open_window(options, |window, cx| {
+                let store = cx.new(|cx| Store::new(backend, prefs, window, cx));
                 let view = cx.new(|cx| ui::root::AppView::new(store.clone(), window, cx));
                 #[cfg(feature = "screenshot")]
-                shot::schedule(store, window, cx);
+                shot::schedule(store.clone(), window, cx);
+                windows::register(window.window_handle(), store.clone(), cx);
+                persist::start(store, window.window_handle(), cx);
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             });
             cx.spawn(async move |cx| {
