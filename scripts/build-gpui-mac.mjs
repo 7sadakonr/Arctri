@@ -102,9 +102,9 @@ Install
 
 Not finished yet
   A file path clicked in the terminal opens the file but does not jump to the line. The warning shown before
-  work starts has no "Update branch" button. Attachments have no large preview on hover. A file tab on its own
-  cannot be moved to a new window, and open tabs do not follow a renamed file. With a terminal open and nothing
-  happening the app uses about 1% of one CPU core.
+  work starts has no "Update branch" button. A file tab on its own cannot be moved to a new window. In the file
+  tree, files cannot be dragged to another folder and the arrow keys do not move the selection. There is no
+  list of keyboard shortcuts. With a terminal open and nothing happening the app uses about 1% of one CPU core.
 
 Not checked
   Real macOS notifications and the Dock badge, the update check, Quit from the Dock, and typing with a Thai
