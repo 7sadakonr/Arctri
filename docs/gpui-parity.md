@@ -116,7 +116,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| Markdown opens rendered, edits live in split view and follows the file on disk | missing | app | Only math and Mermaid are missing: they show as source. Drawing them needs new crates (commit 0711ffd, reverted until the user decides). Front matter, table, tasks, code, image, split edit, save, reload from disk and link all work. |
+| Markdown opens rendered, edits live in split view and follows the file on disk | fixed | app | Math and Mermaid were shown as source; now drawn (RaTeX, mermaid-rs-renderer). Front matter, table, tasks, code, image, split edit, save, reload from disk and link all seen working. |
 | PDF renders in the app, with selectable text, page jumps, zoom and search | pass | app | PDFKit: text selection, zoom, page box, search 1/2, reload on disk, error for a half-written file and recovery. |
 | PDF assets are served over IPC and a Thai PDF is readable | pass | app | Thai PDF with an embedded font renders and selects. PDFKit needs no asset channel, so that part of the old case does not apply. |
 
