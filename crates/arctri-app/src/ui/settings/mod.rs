@@ -422,9 +422,9 @@ impl Settings {
                 )
                 .child(
                     controls::action("check-updates", t(cx, "update.checkNow"), Kind::Primary, cx)
-                        .on_click(|_, _, cx| {
-                            cx.open_url(&format!("{}/releases", crate::platform::REPO))
-                        }),
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            crate::ui::update::check_now(&view.store, window, cx)
+                        })),
                 )
                 .into_any_element(),
             Control::ResetHints => {

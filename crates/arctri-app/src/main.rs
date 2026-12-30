@@ -28,11 +28,24 @@ fn main() {
     if std::env::args().any(|a| a == arctri_core::daemon::DAEMON_FLAG) {
         std::process::exit(arctri_core::daemon::run());
     }
+    // run by the installer right after it copies the app: no window, nothing else of the app
+    if std::env::args().any(|a| a == "--install-agent-skills") {
+        std::process::exit(install_skills());
+    }
     let user_data = paths::user_data();
     if let Err(e) = std::fs::create_dir_all(&user_data) {
         eprintln!("could not create {}: {e}", user_data.display());
         std::process::exit(1);
     }
+    // a profile of its own (tests, a second setup) may run beside the app
+    let later = if std::env::var_os("ARCTRI_USER_DATA").is_some() {
+        None
+    } else {
+        match platform::single::claim(&user_data) {
+            Some(later) => Some(later),
+            None => return,
+        }
+    };
     let (backend, incoming) = Backend::new(Paths {
         user_data,
         resources: paths::resources(),
@@ -52,7 +65,6 @@ fn main() {
             ui::theme::apply(&prefs.theme, WindowAppearance::Dark, cx);
             ui::actions::bind_keys(cx);
             platform::commands::bind_keys(cx);
-            cx.on_action(|_: &ui::actions::Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let quit = backend.clone();
             cx.on_app_quit(move |_| {
@@ -77,6 +89,7 @@ fn main() {
             let opened = cx.open_window(options, move |window, cx| {
                 let store = cx.new(|cx| Store::new(backend, incoming, prefs, window, cx));
                 let view = cx.new(|cx| ui::root::AppView::new(store.clone(), window, cx));
+                system(store.clone(), later, window, cx);
                 #[cfg(feature = "screenshot")]
                 shot::schedule(store, window, cx);
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
@@ -90,4 +103,51 @@ fn main() {
             .detach();
             cx.activate(true);
         });
+}
+
+/// What ties the window to the system: notifications, the question before quitting, updates, later starts.
+fn system(
+    store: gpui::Entity<Store>,
+    later: Option<futures::channel::mpsc::UnboundedReceiver<()>>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) {
+    ui::notify::follow(store.clone(), window, cx);
+    platform::quit::install(store.clone(), window, cx);
+    platform::update::follow(store.clone(), cx);
+    let backend = store.read(cx).backend.clone();
+    // the core resends what a new window has to know and installs the agents' commands, as the old shell did
+    backend.send("shell:pageLoaded", Value::Null);
+    if let Some(mut later) = later {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            use futures::StreamExt;
+            while later.next().await.is_some() {
+                let _ = handle.update(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+/// `--install-agent-skills`: puts Arctri's commands in the agents found on this computer and prints how each ended.
+fn install_skills() -> i32 {
+    let paths = Paths {
+        user_data: paths::user_data(),
+        resources: paths::resources(),
+    };
+    let done = arctri_core::install_agent_skills(&paths, &arctri_core::core::Machine::default());
+    match done.map(|status| serde_json::to_string(&status)) {
+        Some(Ok(json)) => {
+            println!("{json}");
+            0
+        }
+        other => {
+            eprintln!("installing agent skills failed: {other:?}");
+            1
+        }
+    }
 }

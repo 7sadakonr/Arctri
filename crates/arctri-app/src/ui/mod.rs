@@ -19,6 +19,7 @@ pub mod tabs;
 pub mod theme;
 mod titlebar;
 pub mod transcript;
+pub mod update;
 pub mod viewer;
 mod welcome;
 mod worktree;

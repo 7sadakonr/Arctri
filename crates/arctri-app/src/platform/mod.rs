@@ -1,10 +1,14 @@
 //! What the window needs from around it: the agents on this computer, the state of each agent tab, the menu bar,
 //! the commands and the alert sounds.
 pub mod commands;
+pub mod dock;
 pub mod fuzzy;
 pub mod menu;
+pub mod quit;
 pub mod recent;
+pub mod single;
 pub mod sound;
+pub mod update;
 
 use crate::store::{CoreEvent, Store};
 use arctri_core::types::EnvRef;

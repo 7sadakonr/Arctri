@@ -87,6 +87,18 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                             }
                             s.arrange(|l| l.open_transcript(&id, "a1", "reviewer"), window, cx);
                         });
+                    } else if step == "update" {
+                        // a release that does not exist, to see the button
+                        cx.set_global(crate::platform::update::Updates {
+                            phase: crate::platform::update::Phase::Available("99.0.0".into()),
+                        });
+                        store.update(cx, |_, cx| cx.notify());
+                    } else if step == "notify" {
+                        store.update(cx, |_, cx| {
+                            let payload = serde_json::json!({ "sessionId": "x", "title": "Claude Code: tests pass",
+                                                              "body": "proj" });
+                            cx.emit(crate::store::CoreEvent { channel: "agent:notify".into(), payload });
+                        });
                     } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));

@@ -439,6 +439,7 @@ impl Render for TitleBar {
                     .items_center()
                     .justify_end()
                     .gap(sz(4.0))
+                    .children(super::update::pill(cx))
                     .children(branch)
                     .child(bell)
                     .child(
