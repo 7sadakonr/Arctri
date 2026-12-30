@@ -33,6 +33,7 @@ actions!(
         ReportIssue,
         ReleaseNotes,
         About,
+        ShowShortcuts,
         CopyDiagnostics,
         CopyLog,
         StopAllAndQuit,
@@ -116,6 +117,8 @@ fn label(m: &Modifiers, key: &str) -> String {
     let key = match key {
         "tab" => "Tab".to_string(),
         "escape" => "Esc".to_string(),
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
         k => k.to_uppercase(),
     };
     let held = [
@@ -430,6 +433,12 @@ pub fn all(store: &Store, cx: &App) -> Vec<Command> {
         Box::new(ReleaseNotes),
     );
     add(t(cx, "menu.about"), "version รุ่น", "info", Box::new(About));
+    add(
+        t(cx, "menu.shortcuts"),
+        "keys help คีย์ลัด",
+        "info",
+        Box::new(ShowShortcuts),
+    );
     if store.prefs.background_daemon {
         add(
             t(cx, "cmd.app.quitAll"),
@@ -644,6 +653,9 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
     let el = on!(el, About, |s, _a, window, cx| open_settings(
         &s, "updates", window, cx
     ));
+    let el = on!(el, ShowShortcuts, |_s, _a, window, cx| {
+        crate::ui::shortcuts::show(window, cx)
+    });
     let el = on!(el, CheckUpdates, |s, _a, window, cx| {
         crate::ui::update::check_now(&s, window, cx)
     });

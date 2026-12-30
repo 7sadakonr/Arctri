@@ -50,7 +50,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", gpui::NoAction, Some("ArctriTerminal")),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        KeyBinding::new(chord("b"), ToggleSidePanel, None),
+        // the old app's keys, and Cmd+B as Mac apps have it (first, so that it is the one shown)
+        KeyBinding::new(plain("shift-e"), ToggleSidePanel, None),
+        KeyBinding::new(plain("shift-b"), ToggleRail, None),
         KeyBinding::new(chord("k"), OpenPalette, None),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
@@ -70,4 +72,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(plain("o"), OpenFolder, None),
         KeyBinding::new(plain("q"), Quit, None),
     ]);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-b", ToggleSidePanel, None)]);
+    }
 }

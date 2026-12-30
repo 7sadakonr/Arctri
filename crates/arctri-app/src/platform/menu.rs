@@ -177,6 +177,7 @@ pub fn model(store: &Store, cx: &App) -> Vec<(SharedString, Vec<Item>)> {
         item(cx, "menu.prevTab", PreviousTab),
     ];
     let help = vec![
+        item(cx, "menu.shortcuts", ShowShortcuts),
         item(cx, "env.docs", ShowDocs),
         item(cx, "env.support", ReportIssue),
         item(cx, "system.releaseNotes", ReleaseNotes),

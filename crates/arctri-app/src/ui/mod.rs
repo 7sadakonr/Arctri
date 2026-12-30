@@ -17,6 +17,7 @@ mod pane_ops;
 mod rail;
 pub mod root;
 mod settings;
+pub mod shortcuts;
 mod side_panel;
 mod statusbar;
 pub mod tabs;
