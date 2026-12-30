@@ -121,6 +121,7 @@
   "block.noOutput": "No output",
   "block.exit": "exit {code}",
   "block.running": "Running",
+  "block.stop": "Stop",
   "block.copied": "Copied",
   "live.running": "Running",
   "live.stop": "Stop (Ctrl+C)",

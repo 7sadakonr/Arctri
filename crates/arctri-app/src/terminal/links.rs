@@ -34,6 +34,11 @@ fn trim_end(mut word: &str) -> &str {
 
 /// The link that covers the `at`-th character of `line`.
 pub fn find(line: &str, at: usize) -> Option<Link> {
+    find_span(line, at).map(|(link, _)| link)
+}
+
+/// [`find`], with the characters of `line` the link is written in.
+pub fn find_span(line: &str, at: usize) -> Option<(Link, std::ops::Range<usize>)> {
     let chars: Vec<char> = line.chars().collect();
     if chars.get(at).is_none_or(|c| ends_a_word(*c)) {
         return None;
@@ -53,10 +58,18 @@ pub fn find(line: &str, at: usize) -> Option<Link> {
         if let Some(from) = word.find(scheme) {
             let url = trim_end(&word[from..]);
             let covers = clicked >= from && clicked < from + url.len();
-            return (covers && url.len() > scheme.len()).then(|| Link::Url(url.to_string()));
+            let first = start + word[..from].chars().count();
+            let span = first..first + url.chars().count();
+            return (covers && url.len() > scheme.len())
+                .then(|| (Link::Url(url.to_string()), span));
         }
     }
-    path(&word).map(Link::Path)
+    let written = path(&word)?;
+    // a path is shown from its first letter: brackets before it and git's `a/` are not part of it
+    let from = word.find(&written).unwrap_or(0);
+    let first = start + word[..from].chars().count();
+    let span = first..first + written.chars().count();
+    Some((Link::Path(written), span))
 }
 
 fn path(word: &str) -> Option<String> {

@@ -1,12 +1,14 @@
 //! One command block: its header, and its output drawn cell by cell like the grid it came from.
 use super::components::{chip, icon};
+use super::status::reduced_motion;
 use super::theme::{self, palette, sz};
 use crate::i18n::{format_duration, t, tf};
-use crate::terminal::blocks::Status;
+use crate::terminal::blocks::{Block, Status};
 use crate::terminal::paint::{Painter, Row};
 use crate::terminal::select::Cell;
+use crate::terminal::session::now_ms;
 use crate::terminal::theme::TermTheme;
-use crate::terminal::view::{follows_links, paint_cursor, TerminalView};
+use crate::terminal::view::{follows_link_key, follows_links, paint_cursor, TerminalView};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::TermMode;
@@ -32,6 +34,159 @@ fn leaf(path: &str) -> &str {
         .next()
         .filter(|l| !l.is_empty())
         .unwrap_or(path)
+}
+
+/// Running time as a clock: `0:42`, `1:02:03`.
+fn clock(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// A small fact in a block's header.
+fn meta(text: SharedString, color: Hsla) -> gpui::Div {
+    div()
+        .flex_none()
+        .text_size(sz(11.0))
+        .text_color(color)
+        .child(text)
+}
+
+/// The beating dot, the word and the clock of a command that runs.
+fn running_mark(block: &Block, ticks: u64, cx: &App) -> gpui::Div {
+    let p = palette(cx);
+    let id = block.id;
+    let seconds = (now_ms() - block.started_at).max(0) as u64 / 1000;
+    // one beat a second; it holds still when the system asks for less motion
+    let dim = ticks / 2 % 2 == 1 && !reduced_motion();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(sz(8.0))
+        .child(
+            div()
+                .size(sz(7.0))
+                .flex_none()
+                .rounded_full()
+                .bg(p.warn.opacity(if dim { 0.35 } else { 1.0 })),
+        )
+        .child(meta(t(cx, "block.running"), p.warn))
+        .child(meta(clock(seconds).into(), p.muted).debug_selector(move || format!("elapsed-{id}")))
+}
+
+/// Watches, while a command runs, whether its header is still below the top of the list.
+fn header_watch(id: u64, view: &Entity<TerminalView>) -> impl IntoElement {
+    let view = view.clone();
+    canvas(
+        move |bounds, window, cx| {
+            let off = bounds.top() < window.content_mask().bounds.top();
+            // the view cannot be told in the middle of laying it out
+            cx.defer(move |cx| {
+                view.update(cx, |view, cx| {
+                    let next = off.then_some(id);
+                    if view.header_off != next {
+                        view.header_off = next;
+                        cx.notify();
+                    }
+                });
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The running command's state kept at the top of the pane while its header is scrolled out of sight.
+pub fn sticky(
+    terminal: &TerminalView,
+    view: &Entity<TerminalView>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let block = terminal.blocks().last()?;
+    if block.status != Status::Running {
+        return None;
+    }
+    if terminal.header_off != Some(block.id) {
+        return None;
+    }
+    let p = palette(cx);
+    let id = block.id;
+    Some(
+        div()
+            .debug_selector(move || format!("sticky-{id}"))
+            .absolute()
+            .top(sz(6.0))
+            .right(sz(16.0))
+            .max_w_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(sz(8.0))
+            .px(sz(10.0))
+            .py(sz(4.0))
+            .rounded(sz(theme::RADIUS_MD))
+            .border_1()
+            .border_color(p.border_strong)
+            .bg(p.surface)
+            .child(
+                div()
+                    .max_w(sz(260.0))
+                    .truncate()
+                    .text_size(sz(12.0))
+                    .text_color(p.fg)
+                    .child(block.command.clone()),
+            )
+            .child(running_mark(block, terminal.ticks, cx))
+            .child(stop_button("sticky-stop", id, view, cx))
+            .into_any_element(),
+    )
+}
+
+/// Ctrl+C, said in words.
+fn stop_button(
+    name: &'static str,
+    id: u64,
+    view: &Entity<TerminalView>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let p = palette(cx);
+    let key = if cfg!(target_os = "macos") {
+        "⌃C"
+    } else {
+        "Ctrl+C"
+    };
+    let view = view.clone();
+    div()
+        .id((name, id))
+        .debug_selector(move || format!("{name}-{id}"))
+        .h(sz(20.0))
+        .px(sz(8.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(sz(5.0))
+        .rounded(sz(theme::RADIUS_XS))
+        .border_1()
+        .border_color(p.danger.opacity(0.5))
+        .bg(p.danger.opacity(0.16))
+        .text_size(sz(11.0))
+        .text_color(p.danger)
+        .cursor_pointer()
+        .hover(|s| s.bg(p.danger.opacity(0.3)))
+        .child(icon("square", 10.0, p.danger))
+        .child(t(cx, "block.stop"))
+        .child(div().opacity(0.7).child(key))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |view, cx| view.interrupt(cx));
+        })
 }
 
 /// A small square button of a block's header.
@@ -103,7 +258,13 @@ fn output(
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds: Bounds<Pixels>, hitbox, window, cx| {
-            window.set_cursor_style(CursorStyle::IBeam, &hitbox);
+            let link = view.read(cx).link_hover.filter(|h| h.block == Some(block));
+            let pointer = if link.is_some() {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            };
+            window.set_cursor_style(pointer, &hitbox);
             listen(&view, block, &rows, bounds, hitbox, cell, cols, window);
             let p = palette(cx);
             let theme = TermTheme::new(p.dark, p.panel);
@@ -134,6 +295,11 @@ fn output(
                         painter.row(line, at(row, 0), window, cx);
                     }
                     None => painter.row(line, at(row, 0), window, cx),
+                }
+                if let Some((from, to)) = link.and_then(|h| h.columns(row as i32, cols)) {
+                    let under = at(row, from) + point(px(0.0), cell.height - px(2.0));
+                    let area = gpui::size(cell.width * (to - from) as f32, px(1.0));
+                    window.paint_quad(fill(Bounds::new(under, area), p.fg));
                 }
             }
             if let Some(cursor) = cursor {
@@ -176,23 +342,36 @@ fn listen(
         return;
     }
     let (target, rows) = (view.clone(), rows.clone());
+    let pressed = hitbox.clone();
     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble
-            || e.button != MouseButton::Left
-            || !hitbox.is_hovered(window)
-        {
+        if phase != DispatchPhase::Bubble || !pressed.is_hovered(window) {
+            return;
+        }
+        // Ctrl+click arrives as a right click on a Mac
+        let ctrl_click = e.button == MouseButton::Right && crate::platform::control_held();
+        if e.button != MouseButton::Left && !ctrl_click {
             return;
         }
         let (edge, inside) = cell_under(e.position, bounds, cell, count, cols);
         if let Some(row) = rows.get(inside.0) {
-            let follow = follows_links(&e.modifiers);
+            let follow = ctrl_click || follows_links(&e.modifiers);
             target.update(cx, |view, cx| {
                 view.block_mouse_down(block, edge, inside, row, e.click_count, follow, cx);
             });
         }
     });
     let target = view.clone();
-    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+    let over = hitbox.clone();
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Bubble {
+            if over.is_hovered(window) {
+                let (_, inside) = cell_under(e.position, bounds, cell, count, cols);
+                let held = follows_link_key(&e.modifiers);
+                target.update(cx, |view, cx| view.hover_block(block, inside, held, cx));
+            } else {
+                target.update(cx, |view, cx| view.leave_block(block, cx));
+            }
+        }
         if phase == DispatchPhase::Bubble && e.pressed_button == Some(MouseButton::Left) {
             let (edge, _) = cell_under(e.position, bounds, cell, count, cols);
             target.update(cx, |view, cx| view.block_mouse_drag(block, edge, cx));
@@ -248,22 +427,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
     } else {
         p.surface.opacity(0.6)
     };
-    let meta = |text: SharedString, color: Hsla| {
-        div()
-            .flex_none()
-            .text_size(sz(11.0))
-            .text_color(color)
-            .child(text)
-    };
-
     let mut buttons = div().flex().flex_none().gap(sz(4.0));
-    // Stop does not wait for the pointer
-    if running && !revealed {
-        let target = view.clone();
-        buttons = buttons.child(action(("stop", id), "square", cx, move |_, cx| {
-            target.update(cx, |view, cx| view.interrupt(cx));
-        }));
-    }
     if revealed {
         let command = block.command.clone();
         buttons = buttons.child(action(("copy-command", id), "copy", cx, move |_, cx| {
@@ -281,11 +445,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
             ));
         }
         let target = view.clone();
-        if running {
-            buttons = buttons.child(action(("stop", id), "square", cx, move |_, cx| {
-                target.update(cx, |view, cx| view.interrupt(cx));
-            }));
-        } else {
+        if !running {
             let command = block.command.clone();
             buttons = buttons.child(action(
                 ("rerun", id),
@@ -300,6 +460,8 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
 
     let header = div()
         .id(("block-header", id))
+        .relative()
+        .children(running.then(|| header_watch(id, view)))
         .w_full()
         .flex()
         .items_start()
@@ -348,10 +510,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                 .flex_none()
                 .items_center()
                 .gap(sz(10.0))
-                .when(running, |s| {
-                    s.child(icon("loader-circle", 13.0, p.warn))
-                        .child(meta(t(cx, "block.running"), p.warn))
-                })
+                .children(running.then(|| running_mark(&block, terminal.ticks, cx)))
                 .children(block.exit_code.filter(|c| *c != 0).map(|code| {
                     chip(tf(cx, "block.exit", &[("code", &code.to_string())]), cx)
                         .bg(p.danger.opacity(0.16))
@@ -376,7 +535,9 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                 .when(block.used_alt_screen, |s| {
                     s.child(meta(t(cx, "block.interactive"), p.subtle))
                 })
-                .when(revealed || running, |s| s.child(buttons)),
+                .when(revealed, |s| s.child(buttons))
+                // stopping never waits for the pointer
+                .when(running, |s| s.child(stop_button("stop", id, view, cx))),
         )
         .on_click({
             let view = view.clone();
@@ -401,7 +562,12 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                     .text_color(p.warn)
                     .child(t(cx, "block.truncated"))
             }))
-            .child(output(id, rows.clone(), cursor, view, cx))
+            .child(
+                div()
+                    .debug_selector(move || format!("output-{id}"))
+                    .w_full()
+                    .child(output(id, rows.clone(), cursor, view, cx)),
+            )
     });
 
     // list padding 10 + border 1 + card padding 12 = BLOCK_INSET
@@ -413,6 +579,8 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
         .child(
             div()
                 .id(("block", id))
+                .relative()
+                .debug_selector(move || format!("card-{id}"))
                 .w_full()
                 .px(sz(12.0))
                 .py(sz(8.0))
@@ -434,6 +602,16 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                         });
                     }
                 })
+                .children(running.then(|| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(sz(theme::RADIUS_MD))
+                        .bottom(sz(theme::RADIUS_MD))
+                        .w(sz(3.0))
+                        .rounded_full()
+                        .bg(p.warn)
+                }))
                 .child(header)
                 .children(body),
         )

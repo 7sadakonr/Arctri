@@ -164,3 +164,24 @@ pub fn init(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     detect_agents(store, false, cx);
     menu::follow(store, window, cx);
 }
+
+/// Whether Ctrl is down right now. On a Mac GPUI turns Ctrl+click into a right click and drops the modifier.
+pub fn control_held() -> bool {
+    #[cfg(test)]
+    if CONTROL.with(|c| c.get()) {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    return objc2_app_kit::NSEvent::modifierFlags_class()
+        .contains(objc2_app_kit::NSEventModifierFlags::Control);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[cfg(test)]
+thread_local!(static CONTROL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+#[cfg(test)]
+pub fn hold_control_for_test(held: bool) {
+    CONTROL.with(|c| c.set(held));
+}

@@ -244,7 +244,7 @@ fn turn(cx: &App) -> f32 {
 }
 
 #[cfg(target_os = "macos")]
-fn reduced_motion() -> bool {
+pub(crate) fn reduced_motion() -> bool {
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject, Bool};
     let Some(class) = AnyClass::get(c"NSWorkspace") else {
@@ -262,7 +262,7 @@ fn reduced_motion() -> bool {
 }
 
 #[cfg(all(not(target_os = "macos"), not(test)))]
-fn reduced_motion() -> bool {
+pub(crate) fn reduced_motion() -> bool {
     false
 }
 

@@ -2,7 +2,7 @@
 //! integration shows its commands as blocks above a command bar; full-screen programs and agents show the grid.
 use super::attach::Attachments;
 use super::attachments::paste_image_key;
-use super::blocks::{Block, Snapshot};
+use super::blocks::{Block, Snapshot, Status};
 use super::input::{asks_attention, cluster_keeps, ThaiInput};
 use super::keys;
 use super::links::{self, Link};
@@ -11,6 +11,7 @@ use super::select::{self, BlockSelection, Cell};
 use super::session::{now_ms, GridSize, Msg, Session};
 use super::theme::{self, TermTheme};
 use crate::backend::Backend;
+use crate::platform;
 use crate::ui::agent_bar::AgentBar;
 use crate::ui::editor::{CommandEditor, EditorEvent};
 use crate::ui::theme::{palette, sz};
@@ -152,6 +153,12 @@ pub struct TerminalView {
     listed: (u64, usize),
     pub selected: Option<u64>,
     pub hovered: Option<u64>,
+    /// Half-seconds since the view was made, counted while a command runs: its block shows a clock.
+    pub ticks: u64,
+    /// The running block whose header is scrolled off the top, as the last frame laid it out.
+    pub header_off: Option<u64>,
+    /// The link under the pointer while the key that follows links is held.
+    pub link_hover: Option<LinkHover>,
     /// Wrapped output of finished blocks, by block and width.
     wrapped: HashMap<(u64, usize), Rc<Vec<Row>>>,
     /// Room left of the grid's text.
@@ -172,6 +179,48 @@ pub struct Pane {
     pub info: SessionInfo,
     pub backend: Backend,
     pub editor: Entity<CommandEditor>,
+}
+
+/// Cells `from..to` of a row, counted from the start of the soft-wrapped line that holds the link.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LinkHover {
+    /// The block whose output it is in; `None` for the grid.
+    pub block: Option<u64>,
+    /// The row (of the block's output, or of the screen) the line starts on; the screen's can be above it.
+    pub row: i32,
+    pub from: usize,
+    pub to: usize,
+}
+
+impl LinkHover {
+    /// The columns of `row` the link covers.
+    pub fn columns(&self, row: i32, cols: usize) -> Option<(usize, usize)> {
+        let start = usize::try_from(row - self.row).ok()?.checked_mul(cols)?;
+        let from = self.from.max(start);
+        let to = self.to.min(start + cols);
+        (from < to).then(|| (from - start, to - start))
+    }
+}
+
+/// The cell, among `cells`, that holds the `at`-th character of their text.
+fn cell_of_char(cells: &[String], at: usize) -> usize {
+    let mut chars = 0;
+    for (i, cell) in cells.iter().enumerate() {
+        chars += cell.chars().count();
+        if chars > at {
+            return i;
+        }
+    }
+    cells.len()
+}
+
+/// The link at `index` (a cell) of a line split into `cells`, and the cells it covers.
+fn link_in(cells: &[String], index: usize) -> Option<(Link, Range<usize>)> {
+    let at = cells.iter().take(index).map(|c| c.chars().count()).sum();
+    let (link, span) = links::find_span(&cells.concat(), at)?;
+    let from = cell_of_char(cells, span.start);
+    let to = cell_of_char(cells, span.end.saturating_sub(1)) + 1;
+    Some((link, from..to))
 }
 
 /// What the pane shows right now.
@@ -200,6 +249,13 @@ impl TerminalView {
         let blink = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(BLINK).await;
             let alive = this.update(cx, |view, cx| {
+                if view.visible && view.runs_a_block() {
+                    view.ticks += 1;
+                    // the clock shows whole seconds: redrawing more often would only cost
+                    if view.ticks % 2 == 0 {
+                        cx.notify();
+                    }
+                }
                 if view.visible && !view.mode().typing && view.cursor_blinks() {
                     let resting = cx.background_executor().now() - view.stirred >= CARET_REST;
                     let on = resting || !view.blink_on;
@@ -213,7 +269,7 @@ impl TerminalView {
                 break;
             }
         });
-        let list = ListState::new(0, ListAlignment::Top, px(400.0));
+        let list = ListState::new(0, ListAlignment::Bottom, px(400.0));
         list.set_follow_mode(FollowMode::Tail);
         Self {
             block_selection: None,
@@ -227,6 +283,9 @@ impl TerminalView {
             listed: (0, 0),
             selected: None,
             hovered: None,
+            ticks: 0,
+            header_off: None,
+            link_hover: None,
             wrapped: HashMap::new(),
             pad_left: px(PAD_LEFT),
             focus_handle: cx.focus_handle(),
@@ -477,6 +536,12 @@ impl TerminalView {
             pane.editor
                 .update(cx, |editor, cx| editor.send(command, false, window, cx));
         }
+    }
+
+    fn runs_a_block(&self) -> bool {
+        self.blocks()
+            .last()
+            .is_some_and(|b| b.status == Status::Running)
     }
 
     /// Ctrl+C to the running command.
@@ -781,40 +846,47 @@ impl TerminalView {
     }
 
     /// The link at a viewport cell of the grid; soft-wrapped rows are one line.
-    fn grid_link(&self, position: Point<Pixels>) -> Option<Link> {
+    fn grid_link(&self, position: Point<Pixels>) -> Option<(Link, LinkHover)> {
         let (point, _) = self.grid_point(position);
         let emulator = self.session.emulator();
         let grid = emulator.term.grid();
+        let cols = grid.columns();
         let last = grid.last_column();
         let wrapped = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
         let mut top = point.line;
         while top > grid.topmost_line() && point.line - top < 20 && wrapped(top - 1) {
             top -= 1;
         }
-        let mut text = String::new();
-        let mut at = None;
+        let mut cells = Vec::new();
         let mut line = top;
         loop {
-            for col in 0..grid.columns() {
+            for col in 0..cols {
                 let cell = &grid[line][Column(col)];
-                if line == point.line && col == point.column.0 {
-                    at = Some(text.chars().count());
-                }
+                let mut text = String::new();
                 if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER) {
                     text.push(cell.c);
                     text.extend(cell.zerowidth().unwrap_or_default());
                 }
+                cells.push(text);
             }
             if line >= grid.bottommost_line() || line - top >= 40 || !wrapped(line) {
                 break;
             }
             line += 1;
         }
-        links::find(&text, at?)
+        let index = (point.line - top).0 as usize * cols + point.column.0;
+        let (link, span) = link_in(&cells, index)?;
+        let hover = LinkHover {
+            block: None,
+            row: top.0 + grid.display_offset() as i32,
+            from: span.start,
+            to: span.end,
+        };
+        Some((link, hover))
     }
 
     /// The link at a cell of a block's wrapped output.
-    fn block_link(&self, block: u64, at: Cell) -> Option<(Link, Option<String>)> {
+    fn block_link(&self, block: u64, at: Cell) -> Option<(Link, Option<String>, LinkHover)> {
         let block = self.blocks().iter().find(|b| b.id == block)?;
         let cols = self.session.size.cols as usize;
         let mut row = 0;
@@ -825,14 +897,49 @@ impl TerminalView {
                     .iter()
                     .flat_map(|r| select::row_cells(r, cols))
                     .collect();
-                let upto = (at.0 - row) * cols + at.1.min(cols.saturating_sub(1));
-                let index = cells.iter().take(upto).map(|c| c.chars().count()).sum();
-                let link = links::find(&cells.concat(), index)?;
-                return Some((link, block.cwd.clone()));
+                let index = (at.0 - row) * cols + at.1.min(cols.saturating_sub(1));
+                let (link, span) = link_in(&cells, index)?;
+                let hover = LinkHover {
+                    block: Some(block.id),
+                    row: row as i32,
+                    from: span.start,
+                    to: span.end,
+                };
+                return Some((link, block.cwd.clone(), hover));
             }
             row += rows.len();
         }
         None
+    }
+
+    fn set_link_hover(&mut self, hover: Option<LinkHover>, cx: &mut Context<Self>) {
+        if self.link_hover != hover {
+            self.link_hover = hover;
+            cx.notify();
+        }
+    }
+
+    /// The pointer is over a cell of a block's output, the link key held or not.
+    pub fn hover_block(&mut self, block: u64, cell: Cell, held: bool, cx: &mut Context<Self>) {
+        let hover = held.then(|| self.block_link(block, cell)).flatten();
+        self.set_link_hover(hover.map(|h| h.2), cx);
+    }
+
+    /// The pointer left the output of `block`.
+    pub fn leave_block(&mut self, block: u64, cx: &mut Context<Self>) {
+        if self.link_hover.is_some_and(|h| h.block == Some(block)) {
+            self.set_link_hover(None, cx);
+        }
+    }
+
+    /// Ctrl+click, which a Mac reports as a right click.
+    fn on_right_down(&mut self, e: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !platform::control_held() {
+            return;
+        }
+        if let Some((link, _)) = self.grid_link(e.position) {
+            self.follow_link(link, None, cx);
+        }
     }
 
     fn follow_link(&self, link: Link, base: Option<String>, cx: &mut Context<Self>) {
@@ -860,7 +967,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if follow {
-            if let Some((link, base)) = self.block_link(block, cell) {
+            if let Some((link, base, _)) = self.block_link(block, cell) {
                 self.follow_link(link, base, cx);
             }
             return;
@@ -1032,7 +1139,7 @@ impl TerminalView {
         window.focus(&self.focus_handle, cx);
         self.block_selection = None;
         if follows_links(&e.modifiers) {
-            if let Some(link) = self.grid_link(e.position) {
+            if let Some((link, _)) = self.grid_link(e.position) {
                 return self.follow_link(link, None, cx);
             }
         }
@@ -1053,6 +1160,10 @@ impl TerminalView {
     }
 
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let hover = follows_link_key(&e.modifiers)
+            .then(|| self.grid_link(e.position))
+            .flatten();
+        self.set_link_hover(hover.map(|h| h.1), cx);
         if e.pressed_button != Some(MouseButton::Left) {
             self.selecting = false;
             return;
@@ -1214,6 +1325,11 @@ pub fn follows_links(modifiers: &gpui::Modifiers) -> bool {
     }
 }
 
+/// Whether a key is held that makes a click follow a link, for showing what it would open.
+pub fn follows_link_key(modifiers: &gpui::Modifiers) -> bool {
+    follows_links(modifiers) || (cfg!(target_os = "macos") && modifiers.control)
+}
+
 /// A path as a shell takes it: quoted when it holds anything a shell would read.
 fn quoted(path: &str) -> String {
     let plain = |c: char| c.is_alphanumeric() || "/._-+,:@%=".contains(c) || c >= '\u{80}';
@@ -1282,6 +1398,15 @@ impl Render for TerminalView {
             .on_action(cx.listener(|view, _: &Copy, _, cx| view.copy(cx)))
             .on_action(cx.listener(|view, _: &Paste, _, cx| view.paste_clipboard(cx)))
             .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
+            .when(self.link_hover.is_some_and(|h| h.block.is_none()), |s| {
+                s.cursor_pointer()
+            })
+            // letting go of the key takes the underline away without the pointer moving
+            .on_modifiers_changed(cx.listener(|view, e: &gpui::ModifiersChangedEvent, _, cx| {
+                if !follows_link_key(&e.modifiers) {
+                    view.set_link_hover(None, cx);
+                }
+            }))
             .on_drop(cx.listener(|view, files: &ExternalPaths, window, cx| {
                 window.focus(&view.focus_handle, cx);
                 view.take_files(files.paths().to_vec(), cx);
@@ -1290,6 +1415,7 @@ impl Render for TerminalView {
         let terminal = if !mode.blocks {
             terminal
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
                 .on_mouse_move(cx.listener(Self::on_mouse_move))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1298,12 +1424,22 @@ impl Render for TerminalView {
             let cards = cx.entity();
             terminal
                 .child(
-                    list(self.list.clone(), move |ix, window, cx| {
-                        crate::ui::blocks::card(&cards, ix, window, cx)
-                    })
-                    .flex_1()
-                    .min_h_0()
-                    .w_full(),
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(
+                            list(self.list.clone(), move |ix, window, cx| {
+                                crate::ui::blocks::card(&cards, ix, window, cx)
+                            })
+                            .flex_1()
+                            .min_h_0()
+                            .w_full(),
+                        )
+                        .children(crate::ui::blocks::sticky(self, &cx.entity(), cx)),
                 )
                 .children(
                     self.pane
@@ -1445,7 +1581,7 @@ fn draw(
     let theme = view.read(cx).term_theme(cx);
     // blocks leave room on both sides, a plain grid only on the left
     let pad_x = f32::from(inset) * if with_blocks { 2.0 } else { 1.0 };
-    let (frame, metrics, marked, blink_on, cursor_point) = view.update(cx, |view, _| {
+    let (frame, metrics, marked, blink_on, cursor_point, link) = view.update(cx, |view, _| {
         view.bounds = bounds;
         view.pad_left = inset;
         let grid = view.metrics.grid(bounds.size, pad_x, PAD_TOP);
@@ -1460,6 +1596,7 @@ fn draw(
             view.marked.clone(),
             view.blink_on,
             cursor,
+            view.link_hover.filter(|h| h.block.is_none()),
         )
     });
     let Some(frame) = frame else {
@@ -1482,6 +1619,12 @@ fn draw(
     }
     for (row, line) in frame.rows.iter().enumerate() {
         painter.row(line, at(row, 0), window, cx);
+        let cols = view.read(cx).session.size.cols as usize;
+        if let Some((from, to)) = link.and_then(|h| h.columns(row as i32, cols)) {
+            let under = at(row, from) + point(px(0.0), cell.height - px(2.0));
+            let area = size(cell.width * (to - from) as f32, px(1.0));
+            window.paint_quad(fill(Bounds::new(under, area), rgb(theme.fg)));
+        }
     }
     if let Some(cursor) = &frame.cursor {
         let focused = focus.is_focused(window) && window.is_window_active();

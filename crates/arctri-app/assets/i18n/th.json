@@ -121,6 +121,7 @@
   "block.noOutput": "ไม่มีผลลัพธ์",
   "block.exit": "จบด้วยรหัส {code}",
   "block.running": "กำลังรัน",
+  "block.stop": "หยุด",
   "block.copied": "คัดลอกแล้ว",
   "live.running": "กำลังรัน",
   "live.stop": "หยุด (Ctrl+C)",

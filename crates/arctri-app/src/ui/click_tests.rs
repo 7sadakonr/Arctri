@@ -123,3 +123,152 @@ fn the_buttons_of_a_block_copy_its_command_and_its_output(cx: &mut TestAppContex
         "copying does not unfold"
     );
 }
+
+fn block(id: u64, status: Status, text: &str) -> Block {
+    Block {
+        id,
+        command: "npm run dev".into(),
+        cwd: None,
+        status,
+        exit_code: None,
+        started_at: crate::terminal::session::now_ms(),
+        ended_at: (status != Status::Running).then(crate::terminal::session::now_ms),
+        used_alt_screen: false,
+        output: Snapshot {
+            lines: vec![StyledLine {
+                runs: vec![(text.into(), Default::default())],
+            }],
+            truncated: false,
+        },
+        collapsed: false,
+    }
+}
+
+/// A window with one shell tab holding these blocks.
+fn blocks(
+    made: Vec<Block>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<crate::terminal::view::TerminalView>,
+    &mut VisualTestContext,
+) {
+    let (store, cx) = window(cx);
+    tab(&store, "one", cx);
+    let view = store.read_with(cx, |s, _| s.tabs[0].view.clone());
+    view.update(cx, |view, cx| {
+        let tracker = view.session.tracker.as_mut().expect("a shell with blocks");
+        tracker.restore(made);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[gpui::test]
+fn blocks_that_do_not_fill_the_pane_rest_on_its_bottom(cx: &mut TestAppContext) {
+    let (_, cx) = blocks(vec![block(1, Status::Success, "done")], cx);
+    let card = cx.debug_bounds("card-1").expect("the block is drawn");
+    let window = cx.update(|window, _| window.viewport_size());
+    assert!(
+        card.top() > window.height / 2.0,
+        "the only block is at {:?} of {:?}",
+        card.top(),
+        window.height
+    );
+}
+
+#[gpui::test]
+fn a_running_block_shows_how_long_it_has_run(cx: &mut TestAppContext) {
+    let (view, cx) = blocks(vec![block(1, Status::Running, "ready")], cx);
+    assert!(cx.debug_bounds("elapsed-1").is_some(), "no clock");
+    assert!(cx.debug_bounds("stop-1").is_some(), "no stop button");
+    view.update(cx, |view, _| view.visible = true);
+    let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = redraws.clone();
+    let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+    // past the caret's blinking, which would redraw on its own
+    let pass = |cx: &mut VisualTestContext| {
+        for _ in 0..40 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(530));
+            cx.run_until_parked();
+        }
+        redraws.replace(0)
+    };
+    pass(cx);
+    assert!(
+        pass(cx) >= 15,
+        "the clock of a running command stands still"
+    );
+}
+
+#[gpui::test]
+fn ctrl_or_cmd_click_on_an_address_in_a_block_opens_it(cx: &mut TestAppContext) {
+    let (view, cx) = blocks(
+        vec![block(1, Status::Success, "http://localhost:3000/x")],
+        cx,
+    );
+    let at = cx
+        .debug_bounds("output-1")
+        .expect("the output is drawn")
+        .origin
+        + gpui::point(gpui::px(40.0), gpui::px(4.0));
+    // a plain right click opens nothing
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), None);
+    // Ctrl+click reaches the app as a right click while Ctrl is held
+    crate::platform::hold_control_for_test(true);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    crate::platform::hold_control_for_test(false);
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:3000/x"));
+
+    // with the key held the pointer underlines the whole address, and letting go takes it away
+    let held = Modifiers {
+        platform: true,
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    cx.simulate_mouse_move(at, None, held);
+    cx.run_until_parked();
+    let hover = view.read_with(cx, |v, _| v.link_hover).expect("underlined");
+    assert_eq!((hover.from, hover.to), (0, "http://localhost:3000/x".len()));
+    cx.simulate_modifiers_change(Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.link_hover), None);
+}
+
+#[gpui::test]
+fn stop_stays_on_screen_when_a_long_output_scrolls_the_header_away(cx: &mut TestAppContext) {
+    let (view, cx) = blocks(Vec::new(), cx);
+    // a real command through the marks the shell sends; `eA==` is "x"
+    let mark = |kind: &str| format!("\x1b]133;{kind};aid=n\x07");
+    view.update(cx, |view, cx| {
+        view.session.output(&format!(
+            "\x1b]6973;n;hello;zsh;5;1\x07{}{}$ x\r\n\x1b]6973;n;cmd;1;eA==\x07{}{}",
+            mark("A"),
+            mark("B"),
+            mark("C"),
+            "line\r\n".repeat(300),
+        ));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let id = view.read_with(cx, |view, _| view.blocks().last().unwrap().id);
+    let strip: &'static str = format!("sticky-{id}").leak();
+    assert!(cx.debug_bounds(strip).is_some(), "no way to stop it");
+    // scrolled back up to the header
+    view.update(cx, |view, cx| {
+        view.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: gpui::px(0.0),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds(strip).is_none(),
+        "the header is in sight: one is enough"
+    );
+}
