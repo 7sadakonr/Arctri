@@ -121,7 +121,8 @@ impl Core {
         // ARCTRI_E2E and give the agents a home of their own.
         let set = |name: &str| self.env.get(name).is_some_and(|v| !v.is_empty());
         let side_by_side = option_env!("ARCTRI_FLAVOR").is_some();
-        if (cfg!(debug_assertions) || side_by_side || set("ARCTRI_USER_DATA")) && !set("ARCTRI_E2E") {
+        if (cfg!(debug_assertions) || side_by_side || set("ARCTRI_USER_DATA")) && !set("ARCTRI_E2E")
+        {
             return;
         }
         let core = self.me.clone();
