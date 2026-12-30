@@ -35,6 +35,9 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(chord("t"), NewTab, None),
         KeyBinding::new(chord("w"), CloseTab, None),
+        // Tab belongs to the program in a terminal, not to the focus ring
+        KeyBinding::new("tab", gpui::NoAction, Some("ArctriTerminal")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("ArctriTerminal")),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(chord("b"), ToggleSidePanel, None),

@@ -1,4 +1,5 @@
 //! One terminal of the core, mirrored into an alacritty grid: output is parsed here, keys and sizes go back.
+use super::blocks::Tracker;
 use crate::backend::Backend;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
@@ -77,6 +78,9 @@ pub struct Session {
     unacked: usize,
     pub size: GridSize,
     pub has_output: bool,
+    /// Command blocks of a shell that has Arctri's integration.
+    pub tracker: Option<Tracker>,
+    scrollback: usize,
 }
 
 impl Session {
@@ -93,6 +97,8 @@ impl Session {
             unacked: 0,
             size,
             has_output: false,
+            tracker: None,
+            scrollback,
         };
         (session, rx)
     }
@@ -103,13 +109,36 @@ impl Session {
 
     /// Output of the program.
     pub fn output(&mut self, chunk: &str) {
-        self.emulator().feed(chunk.as_bytes());
+        let shared = self.emulator.clone();
+        let mut emulator = shared.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut self.tracker {
+            Some(tracker) => tracker.feed(&mut emulator, chunk, now_ms()),
+            None => emulator.feed(chunk.as_bytes()),
+        }
+        drop(emulator);
         self.unacked += chunk.encode_utf16().count();
         self.has_output = true;
         let _ = self.events.unbounded_send(Msg::Output);
     }
 
-    pub fn exited(&self, code: u32) {
+    /// Follows the shell-integration marks that carry `nonce`.
+    pub fn track(&mut self, nonce: String) {
+        self.tracker = Some(Tracker::new(nonce, self.scrollback));
+    }
+
+    pub fn set_scrollback(&mut self, scrollback: usize) {
+        self.scrollback = scrollback;
+        if let Some(tracker) = &mut self.tracker {
+            tracker.scrollback = scrollback;
+        }
+    }
+
+    pub fn exited(&mut self, code: u32) {
+        let shared = self.emulator.clone();
+        let emulator = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tracker) = &mut self.tracker {
+            tracker.closed(&emulator, now_ms());
+        }
         let _ = self.events.unbounded_send(Msg::Exit(code));
     }
 
@@ -141,6 +170,12 @@ impl Session {
             );
         }
     }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 #[cfg(test)]

@@ -113,6 +113,8 @@ impl Default for Prefs {
 pub struct Tab {
     pub info: SessionInfo,
     pub view: Entity<TerminalView>,
+    /// Output arrived while the tab was not on screen.
+    pub unread: bool,
 }
 
 /// Every event of the core, for the views that follow their own channels (`agentStatus:changed`, `fs:changed`, …).
@@ -232,7 +234,7 @@ impl Store {
                             .to_string()
                     }
                 };
-                let mut spec = json!({ "profileId": profile, "kind": "shell", "presentation": "classic",
+                let mut spec = json!({ "profileId": profile, "kind": "shell", "presentation": "blocks",
                                        "cols": size.cols, "rows": size.rows });
                 if let Some(path) = cwd {
                     let env = if cfg!(windows) { "windows" } else { "local" };
@@ -265,14 +267,23 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         let link = Some((info.id.clone(), self.backend.clone()));
-        let (mut session, events) = Session::new(link, size, scrollback);
-        if let Some(chunk) = self.early.remove(&info.id) {
-            session.output(&chunk);
-        }
+        let (session, events) = Session::new(link, size, scrollback);
         let metrics = self.metrics;
         let view = cx.new(|cx| TerminalView::new(session, events, metrics, cx));
         let id = info.id.clone();
-        self.tabs.push(Tab { info, view });
+        let backend = self.backend.clone();
+        view.update(cx, |view, cx| {
+            view.attach(info.clone(), backend, window, cx)
+        });
+        // output that came early goes in after the marks can be followed
+        if let Some(chunk) = self.early.remove(&id) {
+            view.update(cx, |view, _| view.output(&chunk));
+        }
+        self.tabs.push(Tab {
+            info,
+            view,
+            unread: false,
+        });
         self.error = None;
         self.activate(&id, window, cx);
     }
@@ -280,8 +291,12 @@ impl Store {
     /// Shows a tab and gives it the keyboard.
     pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.active = Some(id.to_string());
-        for tab in &self.tabs {
+        // the core keeps a finished agent unread until its tab is looked at
+        self.backend
+            .send("agentStatus:active", json!({ "sessionId": id }));
+        for tab in &mut self.tabs {
             let shown = tab.info.id == id;
+            tab.unread &= !shown;
             tab.view.update(cx, |view, cx| {
                 view.visible = shown;
                 cx.notify();
@@ -357,8 +372,14 @@ impl Store {
 
     fn on(&mut self, message: Incoming, cx: &mut Context<Self>) {
         match message {
-            Incoming::Data { id, chunk } => match self.tabs.iter().find(|t| t.info.id == id) {
-                Some(tab) => tab.view.update(cx, |view, _| view.output(&chunk)),
+            Incoming::Data { id, chunk } => match self.tabs.iter_mut().find(|t| t.info.id == id) {
+                Some(tab) => {
+                    tab.view.update(cx, |view, _| view.output(&chunk));
+                    if !tab.unread && self.active.as_ref() != Some(&tab.info.id) {
+                        tab.unread = true;
+                        cx.notify();
+                    }
+                }
                 None => self.early.entry(id).or_default().push_str(&chunk),
             },
             Incoming::Event { channel, payload } => {
@@ -379,6 +400,8 @@ impl Store {
                 let code = exit.code.unwrap_or(0) as u32;
                 tab.view.update(cx, |view, _| view.session.exited(code));
             }
+            tab.view
+                .update(cx, |view, cx| view.set_info(info.clone(), cx));
             tab.info = info;
             cx.notify();
         }
