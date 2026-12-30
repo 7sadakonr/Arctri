@@ -275,6 +275,7 @@ dependencies = [
  "anyhow",
  "arctri-core",
  "base64 0.22.1",
+ "block2 0.6.2",
  "futures",
  "gpui",
  "gpui-component",

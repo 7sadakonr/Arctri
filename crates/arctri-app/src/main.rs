@@ -122,6 +122,7 @@ fn system(
     window: &mut gpui::Window,
     cx: &mut App,
 ) {
+    platform::folder::prepare(cx);
     ui::notify::follow(store.clone(), window, cx);
     platform::quit::install(store.clone(), window, cx);
     platform::update::follow(store.clone(), cx);

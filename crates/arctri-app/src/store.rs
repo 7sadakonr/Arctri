@@ -264,6 +264,16 @@ impl Store {
         self.tabs.iter().find(|t| t.info.id == id)
     }
 
+    /// Where a dialog for another folder starts: beside the one the tab on screen is in.
+    pub fn folder_to_browse(&self) -> Option<std::path::PathBuf> {
+        match self.active_tab()?.info.cwd.as_ref()? {
+            arctri_core::types::EnvPath::Local { path } => {
+                std::path::Path::new(path).parent().map(Into::into)
+            }
+            _ => None,
+        }
+    }
+
     pub fn default_profile(&self) -> Option<&ShellProfile> {
         let wanted = self
             .prefs

@@ -104,20 +104,14 @@ impl AppView {
     }
 
     fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: None,
-        });
+        let start = self.store.read(cx).folder_to_browse();
+        let chosen = crate::platform::folder::choose(None, start, cx);
         let store = self.store.clone();
         cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
+            let Ok(Some(path)) = chosen.await else {
                 return;
             };
-            let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
-                return;
-            };
+            let path = path.to_string_lossy().into_owned();
             let _ = store.update_in(cx, |s, window, cx| s.open_terminal(Some(path), window, cx));
         })
         .detach();

@@ -250,20 +250,15 @@ impl Palette {
             return cx.notify();
         }
         self.close(window, cx);
-        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t(cx, "welcome.cloneStart")),
-        });
+        let start = self.store.read(cx).folder_to_browse();
+        let prompt = Some(t(cx, "welcome.cloneStart"));
+        let chosen = crate::platform::folder::choose(prompt, start, cx);
         let store = self.store.clone();
         cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
+            let Ok(Some(path)) = chosen.await else {
                 return;
             };
-            let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
-                return;
-            };
+            let path = path.to_string_lossy().into_owned();
             let env = if cfg!(windows) { "windows" } else { "local" };
             let launch = Launch {
                 cwd: Some(serde_json::json!({ "env": env, "path": path })),

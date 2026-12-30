@@ -471,19 +471,13 @@ impl Rail {
     }
 
     pub(super) fn add_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: None,
-        });
+        let start = self.store.read(cx).folder_to_browse();
+        let chosen = crate::platform::folder::choose(None, start, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
+            let Ok(Some(path)) = chosen.await else {
                 return;
             };
-            let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
-                return;
-            };
+            let path = path.to_string_lossy().into_owned();
             let env = if cfg!(windows) { "windows" } else { "local" };
             let _ = this.update_in(cx, |this, window, cx| {
                 let cwd = json!({ "cwd": { "env": env, "path": path } });

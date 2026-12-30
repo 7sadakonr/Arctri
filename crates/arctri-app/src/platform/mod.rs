@@ -2,6 +2,7 @@
 //! the commands and the alert sounds.
 pub mod commands;
 pub mod dock;
+pub mod folder;
 pub mod fuzzy;
 pub mod menu;
 pub mod quit;
