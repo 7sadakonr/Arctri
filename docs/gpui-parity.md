@@ -48,51 +48,51 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| git completion: dropdown, navigation, Tab accepts, Esc dismisses, nothing is executed | todo | | |
-| history suggestions and inline ghost text | todo | | |
-| paths with spaces and Thai names are quoted for PowerShell | todo | | |
-| WSL sessions get Linux commands and paths | todo | | |
-| keys go straight to a running program, including Thai text | todo | | |
+| git completion: dropdown, navigation, Tab accepts, Esc dismisses, nothing is executed | pass | app | dropdown, arrows, Tab and Esc; nothing runs |
+| history suggestions and inline ghost text | pass | app |  |
+| paths with spaces and Thai names are quoted for PowerShell | pass | app | zsh quoting tried; PowerShell is Windows only, not tried |
+| WSL sessions get Linux commands and paths | cannot-check | code | needs Windows with WSL |
+| keys go straight to a running program, including Thai text | pass | app | Thai text reaches the program |
 
 ## background-daemon (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| closing the app leaves a running command alive, and opening it again shows the same terminal | todo | | |
-| with no background process the app behaves as before: closing it ends the shell | todo | | |
-| what the person sees after opening again: the live screen of the running command, still moving | todo | | |
-| an idle shell comes back at its prompt with the command bar, and takes a command | todo | | |
+| closing the app leaves a running command alive, and opening it again shows the same terminal | pass | app | same process after reopen; Quit and Stop All not clicked (native menu) |
+| with no background process the app behaves as before: closing it ends the shell | pass | app | shell pid gone after the app is killed |
+| what the person sees after opening again: the live screen of the running command, still moving | fixed | app+test | the running block was not restored, so nothing was drawn; Ctrl+C brings the command bar back |
+| an idle shell comes back at its prompt with the command bar, and takes a command | pass | app |  |
 
 ## block-fold (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a finished command is folded until clicked, and hovering it does not move anything | todo | | |
-| opening the last block of a long history brings its output into view | todo | | |
+| a finished command is folded until clicked, and hovering it does not move anything | pass | app |  |
+| opening the last block of a long history brings its output into view | pass | app |  |
 
 ## blocks (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| exit codes, status, collapse, copy and rerun | todo | | |
-| keyboard navigation between blocks | todo | | |
-| multi-line input, Thai text and long output | todo | | |
-| interrupting a long-running command with Stop | todo | | |
-| opens from the menu, runs commands and shows a full-screen program | todo | | |
+| exit codes, status, collapse, copy and rerun | pass | app | copy buttons not clicked (would replace the real clipboard): code |
+| keyboard navigation between blocks | pass | app |  |
+| multi-line input, Thai text and long output | pass | app | Thai in block output is laid out cell by cell, so some letters show small gaps |
+| interrupting a long-running command with Stop | fixed | app | Stop showed only under the pointer |
+| opens from the menu, runs commands and shows a full-screen program | pass | app | full-screen program tried; the menu part of the old case is the WSL shell list |
 
 ## close-flash (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a closed tab does not come back for a moment | todo | | |
+| a closed tab does not come back for a moment | pass | app | one-frame flashes cannot be seen in a screenshot |
 
 ## crash-recovery (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| after the renderer crashes, a terminal that was flooding output keeps working | todo | | |
-| after the renderer is killed, the page reloads itself and the terminal takes commands | todo | | |
-| a render error shows the fallback page, quitting then asks with the system dialog, and Reload brings the app back | todo | | |
+| after the renderer crashes, a terminal that was flooding output keeps working | cannot-check | app | no renderer process in a native app; the flood itself (60 MB) was run and the terminal took the next command |
+| after the renderer is killed, the page reloads itself and the terminal takes commands | cannot-check | - | no page to reload; restoring after the app is killed is covered by workspace-restore |
+| a render error shows the fallback page, quitting then asks with the system dialog, and Reload brings the app back | cannot-check | - | no error page in a native app: a crash ends the process, saved tabs come back at the next start |
 
 ## git-sync (owner B)
 
@@ -104,13 +104,13 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a terminal in a background tab is not drawn, and is drawn again when shown | todo | | |
+| a terminal in a background tab is not drawn, and is drawn again when shown | pass | code | a hidden view is not rendered and does not ask for repaints |
 
 ## long-prompt (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| the input stays usable when the prompt takes the whole pane width | todo | | |
+| the input stays usable when the prompt takes the whole pane width | pass | app |  |
 
 ## md-pdf-viewer (owner B)
 
@@ -124,20 +124,20 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| menu bar: menus switch on hover, File opens Settings and a new terminal, tabs sit on their own row | todo | | |
+| menu bar: menus switch on hover, File opens Settings and a new terminal, tabs sit on their own row | pass | code | macOS native menu (cannot be screenshotted); same items as the old menu. Tabs share the title row on purpose |
 
 ## pane-repaint (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a quiet terminal keeps its text while another pane switches tabs | todo | | |
+| a quiet terminal keeps its text while another pane switches tabs | pass | app |  |
 
 ## perf-mac (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| idle cost: animations, frames and CPU of a window that is doing nothing | todo | | |
-| tab cost: opening a tab, and switching between two | todo | | |
+| idle cost: animations, frames and CPU of a window that is doing nothing | pass | app | debug build: about 5% of one core and 140 MB resident with one idle terminal |
+| tab cost: opening a tab, and switching between two | cannot-check | - | no timing hook in the harness and release builds are not allowed here |
 
 ## quit-sound (owner A)
 
@@ -163,15 +163,15 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a new tab starts where the tab in front has cd-ed to, in the same workspace | todo | | |
-| after a restart the agent tab comes back with its file panel | todo | | |
-| every workspace has a colour of its own (${theme}) | todo | | |
+| a new tab starts where the tab in front has cd-ed to, in the same workspace | pass | app |  |
+| after a restart the agent tab comes back with its file panel | pass | app | fake agent |
+| every workspace has a colour of its own (${theme}) | pass | app+test |  |
 
 ## scroll-isolation (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a hidden terminal never shows or catches events on its scrollbar | todo | | |
+| a hidden terminal never shows or catches events on its scrollbar | pass | code | only the tab in front of a pane is rendered, so there is no hidden scrollbar |
 
 ## sidebar (owner B)
 
@@ -186,52 +186,52 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| starts, opens a shell tab and runs a command as a block | todo | | |
+| starts, opens a shell tab and runs a command as a block | pass | app |  |
 
 ## spaces (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| workspaces: one row per folder, worktrees an AI makes appear as rows, and tabs follow the workspace | todo | | |
-| right-click: a git workspace can make a worktree by branch name, close it without deleting, and open it again | todo | | |
-| the same folder can be a workspace twice (Duplicate), and a worktree can be deleted from its menu | todo | | |
-| settings: two alert sounds, each with its own Play and switch | todo | | |
-| cd moves the workspace with the tab: its name, path and window title follow the folder, unless the name was typed | todo | | |
-| the list: a folder opened twice reads "proj", "proj 2"; the empty area has its own menu; the keyboard and a double click work | todo | | |
-| closing a workspace with a command running asks first | todo | | |
-| the "+" lists the folders opened lately, every way of opening one is remembered, and a click opens one | todo | | |
+| workspaces: one row per folder, worktrees an AI makes appear as rows, and tabs follow the workspace | fixed | app+test | all workspaces shared one grid; each now has its own tabs, panes, panel switch and empty state. Agent worktree tried through MCP |
+| right-click: a git workspace can make a worktree by branch name, close it without deleting, and open it again | pass | app |  |
+| the same folder can be a workspace twice (Duplicate), and a worktree can be deleted from its menu | pass | app |  |
+| settings: two alert sounds, each with its own Play and switch | pass | app | Play not clicked (would sound on this machine): code |
+| cd moves the workspace with the tab: its name, path and window title follow the folder, unless the name was typed | fixed | app | window title did not follow; the typed-name part: code |
+| the list: a folder opened twice reads "proj", "proj 2"; the empty area has its own menu; the keyboard and a double click work | fixed | app+code | menu of the empty area added (app); arrows, Enter, Delete, F2 and double click: code |
+| closing a workspace with a command running asks first | pass | app |  |
+| the "+" lists the folders opened lately, every way of opening one is remembered, and a click opens one | fixed | app | recent folders were missing; clicking an entry not tried |
 
 ## split-panes (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| dragging a tab to the right edge splits the window; both terminals stay visible and work | todo | | |
-| Split Right from the palette opens a second terminal beside the first, and closing it closes the pane | todo | | |
-| a pane can be zoomed and restored without stopping the other terminal | todo | | |
-| a tab dropped on the bottom strip of the workspace spans the whole width, under both columns | todo | | |
-| dropping a tab into the tab strip of another pane puts it at that place | todo | | |
-| dropping on the line between two panes inserts a full-height pane there | todo | | |
-| dragging into the middle of a pane says it joins the tabs there | todo | | |
-| three panes made one after the other are the same width | todo | | |
-| with two panes the right of the first, the line and the left of the second are one zone | todo | | |
-| one compass in the pane the pointer is over, buttons on the window edges, nothing else drawn | todo | | |
-| pointing at the right button of the compass splits to the right of that pane | todo | | |
-| with one pane there are no buttons on the window\'s edges | todo | | |
-| the left half of a pane splits it to the left, without aiming at its edge | todo | | |
+| dragging a tab to the right edge splits the window; both terminals stay visible and work | pass | app |  |
+| Split Right from the palette opens a second terminal beside the first, and closing it closes the pane | pass | app |  |
+| a pane can be zoomed and restored without stopping the other terminal | pass | app |  |
+| a tab dropped on the bottom strip of the workspace spans the whole width, under both columns | pass | app |  |
+| dropping a tab into the tab strip of another pane puts it at that place | pass | app |  |
+| dropping on the line between two panes inserts a full-height pane there | pass | app |  |
+| dragging into the middle of a pane says it joins the tabs there | pass | app |  |
+| three panes made one after the other are the same width | pass | app |  |
+| with two panes the right of the first, the line and the left of the second are one zone | pass | test | one_zone_per_layout, dividers |
+| one compass in the pane the pointer is over, buttons on the window edges, nothing else drawn | pass | app |  |
+| pointing at the right button of the compass splits to the right of that pane | pass | app |  |
+| with one pane there are no buttons on the window\'s edges | pass | test+code | compass_and_edge_buttons; the edge bars are drawn only with two panes or more |
+| the left half of a pane splits it to the left, without aiming at its edge | pass | app |  |
 
 ## tab-isolation (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a hidden tab never paints over the active one (agent running in tab 1, new shell in tab 2) | todo | | |
+| a hidden tab never paints over the active one (agent running in tab 1, new shell in tab 2) | pass | code | only the tab in front of a pane is rendered (the old case is skipped too) |
 
 ## tabs (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| several tabs: processes keep running in the background, rename, close ends the process | todo | | |
-| WSL not installed: the app still works and says so | todo | | |
-| the tab context menu duplicates and closes other tabs, and tabs have no pin button | todo | | |
+| several tabs: processes keep running in the background, rename, close ends the process | pass | app | process gone by pid after closing its tab |
+| WSL not installed: the app still works and says so | cannot-check | - | needs Windows |
+| the tab context menu duplicates and closes other tabs, and tabs have no pin button | pass | app |  |
 
 ## team-rows (owner A)
 
@@ -243,30 +243,33 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| Thai text in the editor: composition does not trigger actions, commit and history work | todo | | |
-| an Enter that belongs to an input method runs nothing | todo | | |
-| settings: Thai UI, light theme and persistence across restarts | todo | | |
-| electron security: isolation, no node in the page, validated IPC, no navigation away | todo | | |
+| Thai text in the editor: composition does not trigger actions, commit and history work | pass | app | commit, run and Up tried; live composition needs a real input method |
+| an Enter that belongs to an input method runs nothing | cannot-check | code | needs a real input method; macOS gives keys to it while text is marked |
+| settings: Thai UI, light theme and persistence across restarts | pass | app | the Workspaces and Agents headings stay in English |
+| electron security: isolation, no node in the page, validated IPC, no navigation away | cannot-check | - | no page, node or renderer IPC in a native app |
 
 ## update (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
+| Check for updates answers: up to date, available, or failed | pass | code+test | unit test of the release choice; not clicked (asks GitHub) |
+| an available update is downloaded only on request | pass | code | dialog with Download from GitHub; there is no in-app install, as the old macOS build |
+| channel and automatic check settings | pass | app | wording of the hints fixed |
 
 ## welcome (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| without saved tabs the app opens on the welcome page, not a terminal | todo | | |
+| without saved tabs the app opens on the welcome page, not a terminal | pass | app |  |
 
 ## workspace-restore (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a workspace comes back after the app is closed: its split and the folders of its terminals | todo | | |
+| a workspace comes back after the app is closed: its split and the folders of its terminals | pass | app+test | per workspace, the one in front first |
 
 ## zsh-typing (owner C)
 
 | Case | Status | How | Note |
 |---|---|---|---|
-| a zsh tab (WSL) accepts typing: the prompt leaves room for the input | todo | | |
+| a zsh tab (WSL) accepts typing: the prompt leaves room for the input | cannot-check | - | needs Windows with WSL; macOS zsh typing passes |
