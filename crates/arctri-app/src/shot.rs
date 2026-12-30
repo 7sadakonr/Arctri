@@ -6,7 +6,7 @@ use std::time::Duration;
 /// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
 /// separated list of steps done first: `terminal`, `settings`, `palette`, `split-right`,
 /// `split-down`, `open:<file>`, `size:640x400`, `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2`,
-/// `click:x,y` (window points), or a keystroke in GPUI's notation.
+/// `click:x,y`, `rclick:x,y` (window points), `cwd:<folder>`, or a keystroke in GPUI's notation.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -53,6 +53,11 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                             };
                             window.dispatch_keystroke(key, cx);
                         }
+                    } else if let Some(dir) = step.strip_prefix("cwd:") {
+                        let dir = dir.to_string();
+                        store.update(cx, |s, cx| s.open_terminal(Some(dir), window, cx));
+                    } else if let Some(at) = step.strip_prefix("rclick:") {
+                        mouse_with(gpui::MouseButton::Right, at, window, cx);
                     } else if let Some(at) = step.strip_prefix("drag:") {
                         mouse(at, window, cx);
                     } else if let Some(at) = step.strip_prefix("click:") {
@@ -108,7 +113,11 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
 
 /// A press at the first point, a move to the last and a release there.
 fn mouse(at: &str, window: &mut Window, cx: &mut App) {
-    use gpui::{px, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    mouse_with(gpui::MouseButton::Left, at, window, cx)
+}
+
+fn mouse_with(button: gpui::MouseButton, at: &str, window: &mut Window, cx: &mut App) {
+    use gpui::{px, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
     let n: Vec<f32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
     let (Some(x), Some(y)) = (n.first(), n.get(1)) else {
         return;
@@ -119,18 +128,18 @@ fn mouse(at: &str, window: &mut Window, cx: &mut App) {
         _ => from,
     };
     let down = MouseDownEvent {
-        button: MouseButton::Left,
+        button,
         position: from,
         click_count: 1,
         ..Default::default()
     };
     let moved = MouseMoveEvent {
         position: to,
-        pressed_button: Some(MouseButton::Left),
+        pressed_button: Some(button),
         ..Default::default()
     };
     let up = MouseUpEvent {
-        button: MouseButton::Left,
+        button,
         position: to,
         click_count: 1,
         ..Default::default()

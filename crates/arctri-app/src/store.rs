@@ -8,13 +8,15 @@ use crate::terminal::session::{GridSize, Session};
 use crate::terminal::view::{AgentAction, Metrics, TermEvent, TerminalView};
 use crate::ui::transcript::TranscriptView;
 use crate::ui::viewer::{FileEvent, FileView};
-use arctri_core::types::{SessionInfo, ShellProfile};
+use arctri_core::types::{SessionInfo, SessionState, ShellProfile};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
-use gpui::{prelude::*, Context, Entity, EventEmitter, PromptButton, PromptLevel, Window};
+use gpui::{
+    prelude::*, AnyWindowHandle, Context, Entity, EventEmitter, PromptButton, PromptLevel, Window,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// `src/shared/prefs.ts`. The core validates and stores; this is the window's copy.
 #[derive(Clone, Debug, Deserialize)]
@@ -166,6 +168,13 @@ pub struct Store {
     pub overlay: Option<Overlay>,
     /// What went wrong last, shown until the next tab opens.
     pub error: Option<String>,
+    window: AnyWindowHandle,
+    /// Tabs closed here, so that a late report about one does not open it again.
+    closed: VecDeque<String>,
+    /// Sessions the core reported that have no tab yet.
+    arriving: HashMap<String, SessionInfo>,
+    /// A session to bring to the front once its tab is there.
+    awaited: Option<String>,
     /// Output that came before `session:create` answered.
     early: HashMap<String, String>,
     metrics: Metrics,
@@ -216,6 +225,10 @@ impl Store {
             overlay: None,
             error: None,
             early: HashMap::new(),
+            window: window.window_handle(),
+            closed: VecDeque::new(),
+            arriving: HashMap::new(),
+            awaited: None,
             metrics: Metrics::measure(window, cx),
         }
     }
@@ -364,6 +377,10 @@ impl Store {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the core may have reported the session before the call that made it answered
+        if self.tabs.iter().any(|t| t.info.id == info.id) {
+            return self.activate(&info.id.clone(), window, cx);
+        }
         let link = Some((info.id.clone(), self.backend.clone()));
         let (session, events) = Session::new(link, size, scrollback);
         let metrics = self.metrics;
@@ -387,6 +404,85 @@ impl Store {
         self.layout
             .insert_tab(TabRef::session(&id), None, None, true);
         self.sync(window, cx);
+    }
+
+    /// A session the core made by itself (a worktree, a merge, another agent): it gets a tab, beside the one it
+    /// asked for and without taking the keyboard.
+    fn adopt(&mut self, info: SessionInfo, window: &mut Window, cx: &mut Context<Self>) {
+        let id = info.id.clone();
+        if self.tabs.iter().any(|t| t.info.id == id) || self.closed.contains(&id) {
+            return;
+        }
+        let front = self.layout.active_session().map(str::to_string);
+        let placement = info.placement.clone();
+        let (size, scrollback) = self.new_grid();
+        self.add_tab(info, size, scrollback, window, cx);
+        if let Some(p) = placement {
+            let edge = match p.edge {
+                arctri_core::types::Edge::Right => Edge::Right,
+                arctri_core::types::Edge::Bottom => Edge::Bottom,
+            };
+            let key = layout::session_key(&id);
+            let beside = layout::session_key(&p.beside);
+            self.arrange(
+                |l| {
+                    l.close_tab(&key);
+                    l.insert_beside(TabRef::session(&id), &beside, edge);
+                },
+                window,
+                cx,
+            );
+        }
+        if self.awaited.as_deref() == Some(id.as_str()) {
+            self.awaited = None;
+            self.activate(&id, window, cx);
+        } else if let Some(front) = front {
+            self.activate(&front, window, cx);
+        }
+    }
+
+    /// Shows a session that may still be on its way here.
+    pub fn show_when_it_arrives(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.iter().any(|t| t.info.id == id) {
+            self.activate(&id, window, cx);
+        } else {
+            self.awaited = Some(id);
+        }
+    }
+
+    /// The running agent of a workspace, now or when its tab arrives.
+    pub fn show_agent_of(&mut self, space: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.backend.call("spaces:list", Value::Null);
+        let space = space.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(spaces)) = asked.await else {
+                return;
+            };
+            let ids: Vec<String> = spaces
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| s["id"] == space.as_str())
+                .flat_map(|s| s["sessionIds"].as_array().into_iter().flatten())
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect();
+            let _ = this.update_in(cx, |store, window, cx| {
+                let agent = store
+                    .tabs
+                    .iter()
+                    .find(|t| ids.contains(&t.info.id) && t.info.has_agent());
+                let id = agent.map(|t| t.info.id.clone());
+                if let Some(id) = id.or_else(|| ids.last().cloned()) {
+                    store.show_when_it_arrives(id, window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// After the layout changed: the session in front, which terminals are drawn, and the keyboard.
@@ -597,6 +693,10 @@ impl Store {
         let id = id.to_string();
         self.unless_unsaved(&keys.clone(), window, cx, move |store, window, cx| {
             store.backend.send("session:close", json!({ "id": id }));
+            store.closed.push_back(id.clone());
+            if store.closed.len() > 64 {
+                store.closed.pop_front();
+            }
             store.tabs.retain(|t| t.info.id != id);
             store.agents.remove(&id);
             store.arrange(
@@ -694,6 +794,33 @@ impl Store {
                 .update(cx, |view, cx| view.set_info(info.clone(), cx));
             tab.info = info;
             cx.notify();
+        } else if matches!(info.state, SessionState::Starting | SessionState::Running) {
+            // the newest report wins; only the first one starts the wait
+            let id = info.id.clone();
+            if self.arriving.insert(id.clone(), info).is_some() {
+                return;
+            }
+            // a tab this window asked for gets its answer first
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let _ = this.update(cx, |store, cx| {
+                    let (window, entity) = (store.window, cx.entity());
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            entity.update(cx, |store, cx| {
+                                if let Some(info) = store.arriving.remove(&id) {
+                                    store.adopt(info, window, cx);
+                                }
+                            });
+                        });
+                    });
+                });
+            })
+            .detach();
+        } else {
+            self.arriving.remove(&info.id);
         }
     }
 }

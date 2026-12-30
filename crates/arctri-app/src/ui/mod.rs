@@ -21,3 +21,4 @@ mod titlebar;
 pub mod transcript;
 pub mod viewer;
 mod welcome;
+mod worktree;
