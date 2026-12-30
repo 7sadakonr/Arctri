@@ -269,7 +269,7 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
                 s.invisible().group_hover(hover.clone(), |s| s.visible())
             })
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            .child(icon(if pinned { "pin" } else { "x" }, 12.0, p.muted))
+            .child(icon(if pinned { "pin-filled" } else { "x" }, 12.0, p.muted))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 match session.as_ref().filter(|_| pinned) {
