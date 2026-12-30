@@ -5,27 +5,36 @@ pub fn user_data() -> PathBuf {
     if let Some(dir) = std::env::var_os("ARCTRI_USER_DATA") {
         return dir.into();
     }
-    // a build installed beside Arctri (ARCTRI_FLAVOR at compile time) keeps its data apart, so neither writes the other's
-    let dir = app_data().join(match option_env!("ARCTRI_FLAVOR") {
+    // a development build typed into a Space's terminal gets a profile of its own
+    let development =
+        cfg!(debug_assertions).then(|| std::env::var("ARCTRI_SPACE").unwrap_or_default());
+    app_data().join(folder_name(
+        option_env!("ARCTRI_FLAVOR"),
+        development.as_deref(),
+    ))
+}
+
+/// The name of the data folder. A release without a flavour is plain `Arctri`, the folder the Electron and Tauri
+/// apps used, so upgrading needs no migration. A flavour (a build installed beside Arctri, ARCTRI_FLAVOR at compile
+/// time) and a development build (`development` holds the Space it was started from, or nothing) are kept apart.
+fn folder_name(flavor: Option<&str>, development: Option<&str>) -> String {
+    let name = match flavor {
         Some(flavor) => format!("Arctri {flavor}"),
         None => "Arctri".to_string(),
-    });
-    if !cfg!(debug_assertions) {
-        return dir;
-    }
-    // a development build typed into a Space's terminal gets a profile of its own too
-    let space: String = std::env::var("ARCTRI_SPACE")
-        .unwrap_or_default()
+    };
+    let Some(space) = development else {
+        return name;
+    };
+    let space: String = space
         .to_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .take(40)
         .collect();
-    let suffix = match space.trim_matches('-') {
-        "" => "-dev".to_string(),
-        space => format!("-dev-{space}"),
-    };
-    PathBuf::from(format!("{}{suffix}", dir.display()))
+    match space.trim_matches('-') {
+        "" => format!("{name}-dev"),
+        space => format!("{name}-dev-{space}"),
+    }
 }
 
 /// Electron's `appData`.
@@ -69,6 +78,14 @@ fn repository_resources(manifest_dir: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_as_arctri_opens_the_folder_of_the_earlier_apps() {
+        assert_eq!(folder_name(None, None), "Arctri");
+        assert_eq!(folder_name(Some("GPUI"), None), "Arctri GPUI");
+        assert_eq!(folder_name(None, Some("")), "Arctri-dev");
+        assert_eq!(folder_name(None, Some("Proj 2")), "Arctri-dev-proj-2");
+    }
 
     #[test]
     fn resources_are_a_path_an_agent_hook_accepts() {

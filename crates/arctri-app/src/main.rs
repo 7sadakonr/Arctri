@@ -83,7 +83,12 @@ fn main() {
                 async {}
             })
             .detach();
-            let options = windows::main_options(cx);
+            #[allow(unused_mut)]
+            let mut options = windows::main_options(cx);
+            #[cfg(feature = "screenshot")]
+            if shot::hidden() {
+                (options.show, options.focus) = (false, false);
+            }
             let opened = cx.open_window(options, |window, cx| {
                 let store = cx.new(|cx| Store::new(backend, prefs, window, cx));
                 let view = cx.new(|cx| ui::root::AppView::new(store.clone(), window, cx));
@@ -101,6 +106,10 @@ fn main() {
                 }
             })
             .detach();
+            #[cfg(feature = "screenshot")]
+            if shot::hidden() {
+                return;
+            }
             cx.activate(true);
         });
 }

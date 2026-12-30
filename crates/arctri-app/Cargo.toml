@@ -55,4 +55,5 @@ windows = { version = "0.61", features = ["Data_Pdf", "Foundation", "Storage_Str
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dev-dependencies]
+tempfile = "3"
 gpui = { version = "=0.3.0", features = ["test-support"] }

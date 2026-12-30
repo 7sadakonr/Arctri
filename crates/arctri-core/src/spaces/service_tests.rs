@@ -651,6 +651,31 @@ fn closing_keeps_the_checkout_and_it_opens_again() {
 }
 
 #[test]
+fn opening_a_folder_again_shows_its_workspace() {
+    let t = setup();
+    let a = t.project();
+    std::fs::create_dir(t.dir.join("sub")).unwrap();
+    assert_eq!(t.svc.open_workspace(&t.cwd).unwrap().id, a.id);
+    // a folder inside the repository belongs to the repository's workspace
+    let below = local(&t.dir.join("sub"));
+    assert_eq!(t.svc.open_workspace(&below).unwrap().id, a.id);
+    // Duplicate still makes a second one, and opening then shows the first
+    let b = t.svc.duplicate(&a.id).unwrap();
+    assert_eq!(t.svc.open_workspace(&t.cwd).unwrap().id, a.id);
+    assert_eq!(t.svc.list().len(), 2);
+    t.svc.close_space(&a.id).unwrap();
+    assert_eq!(t.svc.open_workspace(&t.cwd).unwrap().id, b.id);
+    // a workspace around the folder is not the folder's: one for a home folder must not take every project
+    let outside = tempfile::tempdir().unwrap();
+    let around = local(&outside.path().canonicalize().unwrap());
+    std::fs::create_dir(outside.path().join("inner")).unwrap();
+    let parent = t.svc.open_workspace(&around).unwrap();
+    let inner = local(&outside.path().canonicalize().unwrap().join("inner"));
+    let child = t.svc.open_workspace(&inner).unwrap();
+    assert_ne!(child.id, parent.id);
+}
+
+#[test]
 fn the_same_folder_can_be_several_workspaces() {
     let t = setup();
     let a = t.project();
