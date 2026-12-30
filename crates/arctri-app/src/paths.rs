@@ -46,14 +46,34 @@ fn app_data() -> PathBuf {
 /// repository for a build run from `target`.
 pub fn resources() -> PathBuf {
     let exe = std::env::current_exe().ok();
-    let beside = exe.as_deref().and_then(|e| e.parent()).map(|dir| {
+    let beside = exe.as_deref().and_then(|e| e.parent()).and_then(|dir| {
         if cfg!(target_os = "macos") {
-            dir.join("../Resources")
+            Some(dir.parent()?.join("Resources"))
         } else {
-            dir.to_path_buf()
+            Some(dir.to_path_buf())
         }
     });
     beside
         .filter(|d| d.join("shell-integration").is_dir())
-        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources")))
+        .unwrap_or_else(|| repository_resources(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// `resources` of the repository a development build was made from. No `..` in the result: the core refuses to
+/// hand such a path to an agent, which would then report no status at all.
+fn repository_resources(manifest_dir: &str) -> PathBuf {
+    let dir = std::path::Path::new(manifest_dir);
+    let root = dir.parent().and_then(|p| p.parent()).unwrap_or(dir);
+    root.join("resources")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resources_are_a_path_an_agent_hook_accepts() {
+        let dir = resources();
+        assert!(dir.join("agent-hooks/arctri-hook.sh").is_file(), "{dir:?}");
+        assert!(!dir.components().any(|c| c.as_os_str() == ".."), "{dir:?}");
+    }
 }

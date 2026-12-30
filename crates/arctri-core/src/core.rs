@@ -1,6 +1,6 @@
 //! The running core: what `src/main/index.ts` wires together, and the channels of `src/main/ipc/register.ts`.
 
-use crate::agents::launch::{shell_status_env, ShellStatusInput};
+use crate::agents::launch::{is_safe_hook_path, shell_status_env, ShellStatusInput};
 use crate::agents::manager::{AgentManager, LaunchContext, Settings};
 use crate::agents::parse::{Source, State as AgentState};
 use crate::agents::status::{Status, StatusDeps, StatusService};
@@ -411,6 +411,13 @@ impl SessionHooks for Hooks {
                 .then_some(plugin.as_path()),
         };
         let env = shell_status_env(&input, &|d, p| core.wsl.to_posix(d, p));
+        // a path the hooks cannot carry turns status off for every agent: say so instead of staying quiet
+        if env.is_none() && input.script.to_str().is_some_and(|p| !is_safe_hook_path(p)) {
+            core.logger.warn(
+                "agent status is off: the hook script's path cannot be used",
+                json!({ "path": input.script }),
+            );
+        }
         if env.is_some() {
             core.agent_status.expect_hooks(c.id);
         } else {
