@@ -172,9 +172,9 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                 let others = cx.windows().into_iter().filter(|h| h.window_id() != own);
                 for (i, other) in others.enumerate() {
                     let path = format!("{path}.{}.png", i + 2);
-                    let _ = other.update(cx, |_, window, _| save(window, &path));
+                    let _ = other.update(cx, |_, window, cx| save(window, &path, cx));
                 }
-                save(window, &path);
+                save(window, &path, cx);
             });
         })
         .detach();
@@ -201,7 +201,10 @@ pub fn hidden() -> bool {
 
 const MOUSE: [&str; 6] = ["click", "click2", "rclick", "down", "move", "up"];
 
-fn save(window: &Window, path: &str) {
+fn save(window: &mut Window, path: &str, cx: &mut App) {
+    // a hidden window is not repainted by itself: its picture would be an old one
+    window.refresh();
+    window.draw(cx).clear(cx);
     match window.render_to_image().map(|image| image.save(path)) {
         Ok(Ok(())) => println!("saved {path}"),
         Ok(Err(e)) => eprintln!("could not save the screenshot: {e}"),
