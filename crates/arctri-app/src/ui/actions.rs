@@ -64,6 +64,8 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
         KeyBinding::new("f2", RenameTab, None),
+        // in the file tree it renames the file
+        KeyBinding::new("f2", gpui::NoAction, Some("ArctriTree")),
         KeyBinding::new("shift-f2", RenameWorkspace, None),
         KeyBinding::new(plain("shift-n"), NewWorkspace, None),
         KeyBinding::new("ctrl-alt-down", NextWorkspace, None),

@@ -9,8 +9,8 @@ pub mod shell;
 pub mod watch;
 
 use super::git::{self, Changes};
-use crate::i18n::t;
 use crate::backend::Backend;
+use crate::i18n::t;
 use crate::layout::{FileMode, FileTab, OpenFile};
 use crate::store::{CoreEvent, Store};
 use base64::Engine as _;

@@ -8,7 +8,8 @@ use std::time::Duration;
 /// `split-down`, `open:<file>`, `size:640x400`, the mouse at a point of the window (`click:x,y`, `click2:x,y`,
 /// `rclick:x,y`, and `down:x,y` `move:x,y` `up:x,y` to drag), or a keystroke in GPUI's notation. Other windows are
 /// saved beside the image as `<path>.2.png` and so on; `window:2` sends the steps after it to that one.
-/// Also `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`.
+/// Also `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`. `hold:alt` (or `cmd`,
+/// `shift`, `none`) is the modifier held in the mouse steps after it.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -27,6 +28,7 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
             let timer = |ms| executor.timer(Duration::from_millis(ms));
             timer(800).await;
             let mut held = false;
+            let mut mods = gpui::Modifiers::default();
             let mut target = None;
             for step in steps.split_whitespace() {
                 if let Some(n) = step
@@ -38,6 +40,15 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                         let mut others = cx.windows().into_iter().filter(|h| h.window_id() != own);
                         target = n.checked_sub(2).and_then(|i| others.nth(i));
                     });
+                    continue;
+                }
+                if let Some(key) = step.strip_prefix("hold:") {
+                    mods = gpui::Modifiers {
+                        alt: key == "alt",
+                        platform: key == "cmd",
+                        shift: key == "shift",
+                        ..Default::default()
+                    };
                     continue;
                 }
                 let mut run = |window: &mut Window, cx: &mut App| {
@@ -76,10 +87,10 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                     } else if let Some(at) = step.strip_prefix("drag:") {
                         let n: Vec<&str> = at.split(',').collect();
                         if let [x, y, to_x, to_y] = n[..] {
-                            mouse("down", &format!("{x},{y}"), &mut held, window, cx);
+                            mouse("down", &format!("{x},{y}"), &mut held, mods, window, cx);
                             window.draw(cx).clear(cx);
-                            mouse("move", &format!("{to_x},{to_y}"), &mut held, window, cx);
-                            mouse("up", &format!("{to_x},{to_y}"), &mut held, window, cx);
+                            mouse("move", &format!("{to_x},{to_y}"), &mut held, mods, window, cx);
+                            mouse("up", &format!("{to_x},{to_y}"), &mut held, mods, window, cx);
                         }
                     } else if let Some(id) = step.strip_prefix("agent:") {
                         let id = id.to_string();
@@ -124,7 +135,7 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                     } else if let Some((kind, at)) =
                         step.split_once(':').filter(|(k, _)| MOUSE.contains(k))
                     {
-                        mouse(kind, at, &mut held, window, cx);
+                        mouse(kind, at, &mut held, mods, window, cx);
                     } else if let Ok(key) = gpui::Keystroke::parse(step) {
                         window.dispatch_keystroke(key.clone(), cx);
                         // buttons click when the key comes up
@@ -165,7 +176,14 @@ fn save(window: &Window, path: &str) {
 }
 
 /// Events made in the app itself: the pointer of the computer is not moved.
-fn mouse(kind: &str, at: &str, held: &mut bool, window: &mut Window, cx: &mut App) {
+fn mouse(
+    kind: &str,
+    at: &str,
+    held: &mut bool,
+    modifiers: gpui::Modifiers,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some((Ok(x), Ok(y))) = at.split_once(',').map(|(x, y)| (x.parse(), y.parse())) else {
         return;
     };
@@ -180,20 +198,20 @@ fn mouse(kind: &str, at: &str, held: &mut bool, window: &mut Window, cx: &mut Ap
         gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position,
             pressed_button: held.then_some(gpui::MouseButton::Left),
-            modifiers: Default::default(),
+            modifiers,
         })
     };
     let down = gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
         button,
         position,
-        modifiers: Default::default(),
+        modifiers,
         click_count,
         first_mouse: false,
     });
     let up = gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
         button,
         position,
-        modifiers: Default::default(),
+        modifiers,
         click_count,
     });
     match kind {

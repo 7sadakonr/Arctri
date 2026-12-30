@@ -36,6 +36,10 @@ pub fn parent_of(path: &str, sep: char) -> &str {
     path.rsplit_once(sep).map_or("", |(dir, _)| dir)
 }
 
+pub fn base(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 /// `path` is `base` or lies inside it.
 pub fn is_under(path: &str, base: &str, sep: char) -> bool {
     path == base

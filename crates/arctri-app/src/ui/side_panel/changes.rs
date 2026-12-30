@@ -267,9 +267,7 @@ impl SidePanel {
                 .cursor_pointer()
                 .hover(|s| s.bg(p.border))
                 .child(t(cx, "sync.retry"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.remote(Remote::Fetch, window, cx)
-                }))
+                .on_click(cx.listener(|this, _, window, cx| this.remote(Remote::Fetch, window, cx)))
         });
         Some(
             div()
