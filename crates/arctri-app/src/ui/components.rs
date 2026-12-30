@@ -1,7 +1,11 @@
 //! The few shapes the whole interface is made of. Screens build on these so that corners, sizes and hover states
 //! stay the same everywhere.
 use super::theme::{self, palette, sz};
-use gpui::{div, prelude::*, svg, App, ElementId, Hsla, SharedString, Stateful, Svg};
+use gpui::{
+    div, prelude::*, svg, App, Context, DismissEvent, ElementId, Global, Hsla, SharedString,
+    Stateful, Svg, WeakEntity, Window,
+};
+use gpui_component::menu::PopupMenu;
 
 /// A lucide icon by its file name, e.g. `git-branch`.
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
@@ -138,4 +142,50 @@ pub fn chip(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
         .text_size(sz(11.0))
         .text_color(p.muted)
         .child(label.into())
+}
+
+/// The context menu that is open. A tooltip of what it was opened from would lie on top of it.
+struct OpenMenu(Option<WeakEntity<PopupMenu>>);
+
+impl Global for OpenMenu {}
+
+/// Called by the builder of a context menu whose trigger has a tooltip.
+pub fn menu_opened(window: &mut Window, cx: &mut Context<PopupMenu>) {
+    let menu = cx.entity();
+    cx.set_global(OpenMenu(Some(menu.downgrade())));
+    window
+        .subscribe(&menu, cx, |_, _: &DismissEvent, window, cx| {
+            cx.set_global(OpenMenu(None));
+            window.refresh();
+        })
+        .detach();
+    window.refresh();
+}
+
+pub fn menu_is_open(cx: &App) -> bool {
+    cx.try_global::<OpenMenu>()
+        .and_then(|m| m.0.as_ref())
+        .is_some_and(|m| m.upgrade().is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_context_menu_is_open_until_it_is_dismissed(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let menu = cx.update(|window, cx| {
+            assert!(!menu_is_open(cx));
+            PopupMenu::build(window, cx, |menu, window, cx| {
+                menu_opened(window, cx);
+                menu
+            })
+        });
+        cx.update(|_, cx| assert!(menu_is_open(cx)));
+        cx.update(|_, cx| menu.update(cx, |_, cx| cx.emit(DismissEvent)));
+        cx.update(|_, cx| assert!(!menu_is_open(cx)));
+    }
 }

@@ -1,6 +1,6 @@
 //! The row of tabs of one pane (`GroupTabBar.tsx`): title, what is in it, activity, pin and close; the tab's menu,
 //! the tabs that do not fit, a new tab and the zoom of the pane.
-use super::components::{agent_logo, file_image, icon, icon_button};
+use super::components::{agent_logo, file_image, icon, icon_button, menu_is_open, menu_opened};
 use super::drag::{probe, width_probe, Measured, TabDrag};
 use super::status::{self, TabStatus};
 use super::theme::{self, palette, sz};
@@ -324,6 +324,8 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
                     .flex()
                     .items_center()
                     .gap(sz(6.0))
+                    // a narrow tab cuts the status mark off and does not draw it over the close button
+                    .overflow_hidden()
                     .text_color(if active { p.fg } else { p.muted })
                     .when(active, |s| s.font_family(theme::FONT_MEDIUM))
                     .child(
@@ -343,7 +345,9 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
                     .as_ref()
                     .and_then(|id| state.tabs.iter().find(|t| t.info.id == *id))
                     .map(|t| status::details(&t.info, cx))
-                    .or_else(|| (full.chars().count() > 14).then(|| full.clone())),
+                    .or_else(|| (full.chars().count() > 14).then(|| full.clone()))
+                    // not over the tab's menu
+                    .filter(|_| !menu_is_open(cx)),
                 |s, text| s.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)),
             )
             .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
@@ -367,7 +371,10 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
                     }
                 });
             })
-            .context_menu(move |menu, _, cx| tab_menu(menu, &menu_store, &menu_key, cx))
+            .context_menu(move |menu, window, cx| {
+                menu_opened(window, cx);
+                tab_menu(menu, &menu_store, &menu_key, cx)
+            })
             .into_any_element(),
     )
 }

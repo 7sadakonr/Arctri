@@ -106,7 +106,7 @@ impl Attention {
                         let agent = tab?.info.agent_in_tab()?;
                         Some(meta(agent).name.to_string())
                     })
-                    .unwrap_or_else(|| "Agent".into());
+                    .unwrap_or_else(|| t(cx, "transcript.agent").to_string());
                 let what = match kind {
                     "hint" => "agent.needsAttention".to_string(),
                     "error" => "agent.state.error".to_string(),

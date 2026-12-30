@@ -149,6 +149,52 @@ mod tests {
         assert!(missing.is_empty(), "{missing:?}");
     }
 
+    /// Product names, commands and git's own verbs stay as they are in Thai, as in the old app.
+    const SAME_IN_THAI: &[&str] = &[
+        "system.english",
+        "system.category.git",
+        "app.name",
+        "launcher.windows",
+        "launcher.wsl",
+        "launcher.agents",
+        "settings.agents",
+        "sidebar.commit",
+        "sidebar.commitN",
+        "sidebar.publish",
+        "sidebar.push",
+        "sidebar.pushN",
+        "sidebar.pull",
+        "sidebar.pullN",
+        "sidebar.fetch",
+        "sidebar.gitFailed",
+        "sidebar.branches",
+        "about.electron",
+        "about.node",
+        "settings.conpty",
+        "agent.richInput",
+        "agent.remoteControl",
+        "agent.source.antigravity-title",
+        "agent.statusDetail",
+        "settings.agentSkills.claude",
+        "settings.agentSkills.codex",
+        "settings.agentSkills.antigravity",
+        "attention.project",
+    ];
+
+    #[test]
+    fn a_thai_string_is_in_thai_unless_it_is_a_name() {
+        let i18n = I18n::new();
+        let mut english: Vec<_> = i18n
+            .th
+            .iter()
+            .filter(|(_, v)| !v.chars().any(|c| ('\u{e00}'..='\u{e7f}').contains(&c)))
+            .filter(|(_, v)| v.chars().any(|c| c.is_ascii_alphabetic()))
+            .filter(|(k, _)| !SAME_IN_THAI.contains(&k.as_str()))
+            .collect();
+        english.sort();
+        assert!(english.is_empty(), "{english:?}");
+    }
+
     #[test]
     fn fills_placeholders_and_formats_durations() {
         assert_eq!(

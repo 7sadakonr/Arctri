@@ -139,9 +139,10 @@ fn output(
                 let start = at(cursor.row, cursor.col);
                 paint_cursor(
                     &painter,
-                    start,
+                    at(cursor.row, 0),
+                    cursor.col,
+                    rows.get(cursor.row),
                     cursor.shape,
-                    (' ', &[], Flags::empty()),
                     focused,
                     blink_on,
                     window,

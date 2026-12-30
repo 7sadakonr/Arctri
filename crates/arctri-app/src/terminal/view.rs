@@ -1314,10 +1314,6 @@ struct Cursor {
     row: usize,
     col: usize,
     shape: CursorShape,
-    /// What stands under it.
-    c: char,
-    zerowidth: Vec<char>,
-    flags: Flags,
 }
 
 /// Copies what is on screen out of the grid, so the lock is not held while shaping.
@@ -1361,26 +1357,24 @@ fn snapshot(session: &Session) -> Frame {
     let cursor = content.cursor;
     let row = cursor.point.line.0 + offset;
     if cursor.shape != CursorShape::Hidden && (0..session.size.rows as i32).contains(&row) {
-        let under = &emulator.term.grid()[cursor.point];
         frame.cursor = Some(Cursor {
             row: row as usize,
             col: cursor.point.column.0,
             shape: cursor.shape,
-            c: under.c,
-            zerowidth: under.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
-            flags: under.flags & DRAWN,
         });
     }
     frame
 }
 
-/// The cursor at `at`. A block shows the character under it in the background colour.
+/// The cursor at column `col` of the row at `origin`. A block shows what `row` has in that cell in the background
+/// colour.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_cursor(
     painter: &Painter,
-    at: Point<Pixels>,
+    origin: Point<Pixels>,
+    col: usize,
+    row: Option<&Row>,
     shape: CursorShape,
-    under: (char, &[char], Flags),
     focused: bool,
     blink_on: bool,
     window: &mut Window,
@@ -1390,6 +1384,7 @@ pub fn paint_cursor(
     let color = painter
         .theme
         .slot(NamedColor::Cursor as usize, painter.colors);
+    let at = origin + point(cell.width * col as f32, px(0.0));
     let whole = Bounds::new(at, cell);
     match shape {
         // a bar that does not have the keyboard is not drawn at all, as in Arctri
@@ -1406,12 +1401,8 @@ pub fn paint_cursor(
         }
         CursorShape::Block if focused && blink_on => {
             window.paint_quad(fill(whole, rgb(color)));
-            let (c, marks, flags) = under;
-            if c != ' ' {
-                let mut text = String::from(c);
-                text.extend(marks);
-                let cells = (!c.is_ascii() || !marks.is_empty()).then_some(1);
-                painter.text(&text, flags, painter.theme.bg, at, cells, window, cx);
+            if let Some(row) = row {
+                painter.inside(row, col, painter.theme.bg, origin, window, cx);
             }
         }
         CursorShape::Block | CursorShape::HollowBlock if !focused => {
@@ -1478,9 +1469,10 @@ fn draw(
         let focused = focus.is_focused(window) && window.is_window_active();
         paint_cursor(
             &painter,
-            at(cursor.row, cursor.col),
+            at(cursor.row, 0),
+            cursor.col,
+            frame.rows.get(cursor.row),
             cursor.shape,
-            (cursor.c, &cursor.zerowidth, cursor.flags),
             focused,
             blink_on,
             window,
