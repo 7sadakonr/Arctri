@@ -12,7 +12,11 @@ pub fn user_data() -> PathBuf {
     if let Some(dir) = std::env::var_os("ARCTRI_USER_DATA") {
         return dir.into();
     }
-    let dir = app_data().join("Arctri");
+    // a build installed beside Arctri (ARCTRI_FLAVOR at compile time) keeps its data apart, so neither writes the other's
+    let dir = app_data().join(match option_env!("ARCTRI_FLAVOR") {
+        Some(flavor) => format!("Arctri {flavor}"),
+        None => "Arctri".to_string(),
+    });
     if !cfg!(debug_assertions) {
         return dir;
     }

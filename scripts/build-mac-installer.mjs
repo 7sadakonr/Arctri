@@ -38,6 +38,10 @@ if (!['arm64', 'x64'].includes(arch)) {
 }
 
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+// `--flavor Rust` makes "Arctri Rust": another name and icon, installed beside Arctri instead of over it.
+const flavor = option('--flavor');
+const appName = flavor ? `Arctri ${flavor}` : 'Arctri';
+const iconPng = option('--icon') ? resolve(option('--icon')) : join(ROOT, 'build/icon.png');
 const payload = option('--payload');
 const unpackedCandidates = arch === 'arm64'
   ? ['mac-arm64/Arctri.app', 'mac/Arctri.app']
@@ -89,8 +93,8 @@ function buildIcns(pngPath, outIcns) {
   }
 }
 
-const outApp = join(buildDir, 'Install Arctri.app');
-const outDmg = join(versionDir, `Arctri-${version}${option('--suffix') ?? ''}-${arch}.dmg`);
+const outApp = join(buildDir, `Install ${appName}.app`);
+const outDmg = join(versionDir, `${appName.replace(' ', '-')}-${version}${option('--suffix') ?? ''}-${arch}.dmg`);
 mkdirSync(versionDir, { recursive: true });
 
 rmSync(outApp, { recursive: true, force: true });
@@ -110,13 +114,25 @@ mkdirSync(payloadDir, { recursive: true });
 // 1. Compile native Swift installer binary
 const swiftTarget = arch === 'arm64' ? 'arm64-apple-macos12.0' : 'x86_64-apple-macos12.0';
 const binPath = join(macosDir, 'InstallArctri');
+let swiftSource = join(ROOT, 'installer/macos/main.swift');
+if (flavor) {
+  const work = mkdtempSync(join(tmpdir(), 'arctri-flavor-'));
+  swiftSource = join(work, 'main.swift');
+  const source = readFileSync(join(ROOT, 'installer/macos/main.swift'), 'utf8')
+    .replaceAll('Arctri.app', `${appName}.app`)
+    .replaceAll('dev.arctri.app', `dev.arctri.${flavor.toLowerCase()}`)
+    .replaceAll('Install Arctri', `Install ${appName}`)
+    // the agents keep the commands of the Arctri that is already installed
+    .replace('let skills = self.installAgentSkills(app: targetApp)', 'let skills: [String: String]? = nil');
+  writeFileSync(swiftSource, source);
+}
 console.log(`Compiling native installer (${swiftTarget})...`);
 run('swiftc', [
   '-O',
   '-target', swiftTarget,
   '-framework', 'Cocoa',
   '-framework', 'WebKit',
-  join(ROOT, 'installer/macos/main.swift'),
+  swiftSource,
   '-o', binPath,
 ]);
 
@@ -128,17 +144,17 @@ const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Install Arctri</string>
+  <string>Install ${appName}</string>
   <key>CFBundleExecutable</key>
   <string>InstallArctri</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>dev.arctri.installer</string>
+  <string>dev.arctri.installer${flavor ? `.${flavor.toLowerCase()}` : ''}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Install Arctri</string>
+  <string>Install ${appName}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -156,11 +172,12 @@ writeFileSync(join(contentsDir, 'Info.plist'), infoPlist, 'utf8');
 
 // 3. Build AppIcon.icns
 console.log('Building AppIcon.icns...');
-buildIcns(join(ROOT, 'build/icon.png'), join(resourcesDir, 'AppIcon.icns'));
+buildIcns(iconPng, join(resourcesDir, 'AppIcon.icns'));
 
 // 4. Copy UI assets + local fonts + installer-meta.json
-copyFileSync(join(ROOT, 'installer/macos/ui.html'), join(uiDir, 'index.html'));
-copyFileSync(join(ROOT, 'build/icon.png'), join(uiDir, 'icon.png'));
+const ui = readFileSync(join(ROOT, 'installer/macos/ui.html'), 'utf8');
+writeFileSync(join(uiDir, 'index.html'), flavor ? ui.replace(/\bArctri\b/g, appName) : ui);
+copyFileSync(iconPng, join(uiDir, 'icon.png'));
 
 const fontFiles = [
   ['@fontsource/roboto/files/roboto-latin-400-normal.woff2', 'roboto-latin-400-normal.woff2'],
@@ -185,7 +202,7 @@ writeFileSync(join(uiDir, 'installer-meta.json'), JSON.stringify(meta, null, 2) 
 
 // 5. Embed Arctri.app payload via ditto (preserves symlinks & signatures)
 console.log(`Embedding payload (${installSizeMB} MB)...`);
-run('/usr/bin/ditto', [payloadSource, join(payloadDir, 'Arctri.app')]);
+run('/usr/bin/ditto', [payloadSource, join(payloadDir, `${appName}.app`)]);
 
 // 6. Ad-hoc sign the installer wrapper (without --deep so embedded Arctri.app stays untouched)
 console.log('Signing Install Arctri.app (ad-hoc)...');
@@ -200,7 +217,7 @@ const settingsDir = mkdtempSync(join(tmpdir(), 'arctri-dmg-'));
 try {
   const settings = join(settingsDir, 'settings.json');
   writeFileSync(settings, JSON.stringify({
-    title: 'Install Arctri',
+    title: `Install ${appName}`,
     icon: join(resourcesDir, 'AppIcon.icns'),
     background: join(ROOT, 'build/dmg-installer-background.png'),
     format: 'UDZO',
@@ -209,7 +226,7 @@ try {
     window: { position: { x: 400, y: 200 }, size: { width: 660, height: 456 } },
     contents: [{ x: 330, y: 206, type: 'file', path: outApp }],
   }));
-  execFileSync(wrapper, ['-s', settings, 'Install Arctri', outDmg], { stdio: 'inherit', env });
+  execFileSync(wrapper, ['-s', settings, `Install ${appName}`, outDmg], { stdio: 'inherit', env });
 } finally {
   rmSync(settingsDir, { recursive: true, force: true });
 }
