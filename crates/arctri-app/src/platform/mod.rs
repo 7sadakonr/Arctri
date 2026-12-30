@@ -169,14 +169,15 @@ pub fn init(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
 /// Whether Ctrl is down right now. On a Mac GPUI turns Ctrl+click into a right click and drops the modifier.
 pub fn control_held() -> bool {
     #[cfg(test)]
-    if CONTROL.with(|c| c.get()) {
-        return true;
-    }
+    let forced = CONTROL.with(|c| c.get());
+    #[cfg(not(test))]
+    let forced = false;
     #[cfg(target_os = "macos")]
-    return objc2_app_kit::NSEvent::modifierFlags_class()
+    let down = objc2_app_kit::NSEvent::modifierFlags_class()
         .contains(objc2_app_kit::NSEventModifierFlags::Control);
     #[cfg(not(target_os = "macos"))]
-    false
+    let down = false;
+    forced || down
 }
 
 #[cfg(test)]
