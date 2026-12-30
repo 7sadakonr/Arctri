@@ -53,6 +53,8 @@ pub struct Rail {
     renaming: Option<String>,
     /// What the keyboard moves between.
     row_focus: HashMap<String, FocusHandle>,
+    /// The title the window was last given.
+    title: String,
     renaming_since: Instant,
     name: Entity<InputState>,
     folded: HashSet<Five>,
@@ -130,6 +132,7 @@ impl Rail {
             front: None,
             renaming: None,
             row_focus: HashMap::new(),
+            title: String::new(),
             renaming_since: Instant::now(),
             name,
             folded: HashSet::new(),
@@ -1059,6 +1062,15 @@ impl Render for Rail {
             .as_ref()
             .and_then(|id| self.space_of.get(id))
             .cloned();
+        // the window goes by the workspace in front, as the system lists windows
+        let title = match active_space.as_ref().and_then(|id| names.get(id)) {
+            Some(name) => format!("{name} \u{2014} Arctri"),
+            None => "Arctri".into(),
+        };
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
         let spaces = self.spaces.clone();
         let space_rows: Vec<AnyElement> = model::rail_tree(&spaces)
             .into_iter()
