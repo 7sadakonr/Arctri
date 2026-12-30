@@ -124,23 +124,32 @@ pub fn apply(pref: &str, system: WindowAppearance, cx: &mut App) {
         None,
         cx,
     );
-    let theme = Theme::global_mut(cx);
-    theme.font_family = FONT.into();
-    theme.mono_font_family = FONT_MONO.into();
-    let c = &mut theme.colors;
-    c.background = p.panel;
-    c.foreground = p.fg;
-    c.border = p.border;
-    c.input = p.border_strong;
-    c.ring = p.border_strong;
-    c.muted = p.surface;
-    c.muted_foreground = p.muted;
-    c.primary = p.accent;
-    c.primary_foreground = p.accent_fg;
-    c.popover = p.panel;
-    c.popover_foreground = p.fg;
-    c.accent = p.hover;
-    c.accent_foreground = p.fg;
-    c.caret = p.fg;
-    cx.refresh_windows();
+    // `update` also carries these to the copy the Markdown, tooltip and scrollbar styles read.
+    Theme::update(cx, |theme| {
+        theme.font_family = FONT.into();
+        theme.mono_font_family = FONT_MONO.into();
+        let c = &mut theme.colors;
+        c.background = p.panel;
+        c.foreground = p.fg;
+        c.border = p.border;
+        c.input = p.border_strong;
+        c.ring = p.border_strong;
+        c.muted = p.surface;
+        c.muted_foreground = p.muted;
+        c.primary = p.accent;
+        c.primary_foreground = p.accent_fg;
+        c.popover = p.panel;
+        c.popover_foreground = p.fg;
+        c.accent = p.hover;
+        c.accent_foreground = p.fg;
+        c.caret = p.fg;
+        c.table = p.panel;
+        c.table_head = p.surface;
+        c.table_head_foreground = p.fg;
+        c.table_row_border = p.border;
+        // The editor and the diff sit on the panel, gutter included.
+        let style = &mut std::sync::Arc::make_mut(&mut theme.highlight_theme).style;
+        style.editor_background = Some(p.panel);
+        style.editor_gutter_background = Some(p.panel);
+    });
 }
