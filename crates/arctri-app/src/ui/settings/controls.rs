@@ -359,11 +359,13 @@ impl Settings {
 pub fn preview(prefs: &Prefs, cx: &App) -> AnyElement {
     let p = palette(cx);
     let size = prefs.font_size as f32;
-    let fg = rgb(terminal::FOREGROUND);
-    let green = rgb(terminal::indexed(2));
-    let blue = rgb(terminal::indexed(4));
+    let dark = p.bg.l < 0.5;
+    let colors = terminal::TermTheme::new(dark, p.panel);
+    let fg = rgb(colors.fg);
+    let green = rgb(colors.indexed(2));
+    let blue = rgb(colors.indexed(4));
     let cell = px(size * 0.6);
-    let cursor = div().flex_none().bg(rgb(terminal::CURSOR));
+    let cursor = div().flex_none().bg(rgb(colors.cursor));
     let cursor = match prefs.cursor_style.as_str() {
         "block" => cursor.w(cell).h(px(size * 1.25)),
         "underline" => cursor.w(cell).h(px(2.0)).mt(px(size * 1.1)),
@@ -376,7 +378,7 @@ pub fn preview(prefs: &Prefs, cx: &App) -> AnyElement {
         .overflow_hidden()
         .p(sz(14.0))
         .rounded(sz(theme::RADIUS_MD))
-        .bg(rgb(terminal::BACKGROUND))
+        .bg(rgb(colors.bg))
         .border_1()
         .border_color(p.border_strong)
         .font(crate::fonts::terminal_font())

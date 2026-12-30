@@ -1,60 +1,85 @@
-//! A terminal pane: keyboard, IME, mouse, selection, clipboard and drawing of one [`Session`].
-use super::session::{GridSize, Msg, Session};
-use super::{boxdraw, keys, theme};
+//! A terminal pane: keyboard, IME, mouse, selection, clipboard and drawing of one [`Session`]. A shell with Arctri's
+//! integration shows its commands as blocks above a command bar; full-screen programs and agents show the grid.
+use super::blocks::{Block, Snapshot};
+use super::keys;
+use super::paint::{Painter, Row, Style, DRAWN};
+use super::session::{now_ms, GridSize, Msg, Session};
+use super::theme::{self, TermTheme};
+use crate::backend::Backend;
+use crate::ui::editor::{CommandEditor, EditorEvent};
+use crate::ui::theme::{palette, sz};
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{viewport_to_point, TermMode};
-use alacritty_terminal::vte::ansi::{CursorShape, NamedColor};
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::term::{viewport_to_point, Config, TermMode};
+use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, NamedColor};
+use arctri_core::types::{
+    IntegrationStatus, Presentation, SessionInfo, SessionKind, SessionState, ShellPhase,
+};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use gpui::{
-    canvas, div, fill, outline, point, prelude::*, px, rgb, size, App, BorderStyle, Bounds,
+    canvas, div, fill, list, outline, point, prelude::*, px, rgb, size, App, BorderStyle, Bounds,
     ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
-    Focusable, Font, FontStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Size, StrikethroughStyle, Task,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    Focusable, FollowMode, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Size, Task,
+    UTF16Selection, Window,
 };
+use serde_json::json;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 pub const FONT_SIZE: f32 = 14.0;
 pub const PAD_LEFT: f32 = 8.0;
 pub const PAD_TOP: f32 = 6.0;
+/// Room on each side of the text of a command block (design px): list padding, border and card padding. The grid of
+/// a shell with blocks keeps the same room, so the shell has one width whichever of the two shows.
+pub const BLOCK_INSET: f32 = 23.0;
+const BLINK: Duration = Duration::from_millis(530);
 
 /// Size of one cell, rounded to device pixels as xterm does.
 #[derive(Clone, Copy)]
 pub struct Metrics {
     pub cell: Size<Pixels>,
+    pub font_size: Pixels,
 }
 
 impl Metrics {
     pub fn measure(window: &Window, cx: &App) -> Self {
+        Self::measure_at(FONT_SIZE, window, cx)
+    }
+
+    pub fn measure_at(font_size: f32, window: &Window, cx: &App) -> Self {
         let text = cx.text_system();
         let id = text.resolve_font(&crate::fonts::terminal_font());
         let scale = window.scale_factor();
         let advance = text
-            .advance(id, px(FONT_SIZE), 'W')
-            .map_or(FONT_SIZE * 0.6, |a| f32::from(a.width));
-        let ascent = f32::from(text.ascent(id, px(FONT_SIZE))).abs();
-        let descent = f32::from(text.descent(id, px(FONT_SIZE))).abs();
+            .advance(id, px(font_size), 'W')
+            .map_or(font_size * 0.6, |a| f32::from(a.width));
+        let ascent = f32::from(text.ascent(id, px(font_size))).abs();
+        let descent = f32::from(text.descent(id, px(font_size))).abs();
         Self {
             cell: size(
                 px((advance * scale).floor() / scale),
                 px(((ascent + descent) * scale).ceil() / scale),
             ),
+            font_size: px(font_size),
         }
     }
 
-    pub fn grid(&self, area: Size<Pixels>) -> GridSize {
+    /// The grid that fits in `area` with `pad_x` and `pad_top` left free.
+    pub fn grid(&self, area: Size<Pixels>, pad_x: f32, pad_top: f32) -> GridSize {
         let fit = |length: Pixels, pad: f32, cell: Pixels, min: u16| {
             (((f32::from(length) - pad) / f32::from(cell)).floor() as u16).max(min)
         };
         GridSize {
-            cols: fit(area.width, PAD_LEFT, self.cell.width, 2),
-            rows: fit(area.height, PAD_TOP, self.cell.height, 1),
+            cols: fit(area.width, pad_x, self.cell.width, 2),
+            rows: fit(area.height, pad_top, self.cell.height, 1),
         }
     }
 }
@@ -67,7 +92,18 @@ pub struct TerminalView {
     pub visible: bool,
     /// The half of the blink cycle in which the cursor shows.
     pub blink_on: bool,
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// What the pane knows of its session and the command bar; `None` in tests.
+    pub pane: Option<Pane>,
+    pub list: ListState,
+    /// (blocks made, blocks kept) as the list last saw them.
+    listed: (u64, usize),
+    pub selected: Option<u64>,
+    pub hovered: Option<u64>,
+    /// Wrapped output of finished blocks, by block and width.
+    wrapped: HashMap<(u64, usize), Rc<Vec<Row>>>,
+    /// Room left of the grid's text.
+    pad_left: Pixels,
     /// Where the grid was last drawn.
     bounds: Bounds<Pixels>,
     /// Text the IME is still composing.
@@ -77,6 +113,22 @@ pub struct TerminalView {
     scroll_remainder: f32,
     ack_scheduled: bool,
     _reader: Task<()>,
+    _blink: Task<()>,
+}
+
+pub struct Pane {
+    pub info: SessionInfo,
+    pub backend: Backend,
+    pub editor: Entity<CommandEditor>,
+}
+
+/// What the pane shows right now.
+#[derive(Clone, Copy, PartialEq)]
+struct Mode {
+    /// Command blocks; otherwise the grid.
+    blocks: bool,
+    /// The command bar is up.
+    typing: bool,
 }
 
 impl TerminalView {
@@ -93,8 +145,29 @@ impl TerminalView {
                 }
             }
         });
+        let blink = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(BLINK).await;
+            let alive = this.update(cx, |view, cx| {
+                if view.visible && !view.mode().typing && view.cursor_blinks() {
+                    view.blink_on = !view.blink_on;
+                    cx.notify();
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        });
+        let list = ListState::new(0, ListAlignment::Top, px(400.0));
+        list.set_follow_mode(FollowMode::Tail);
         Self {
             session,
+            pane: None,
+            list,
+            listed: (0, 0),
+            selected: None,
+            hovered: None,
+            wrapped: HashMap::new(),
+            pad_left: px(PAD_LEFT),
             focus_handle: cx.focus_handle(),
             title: "shell".into(),
             visible: false,
@@ -107,14 +180,242 @@ impl TerminalView {
             scroll_remainder: 0.0,
             ack_scheduled: false,
             _reader: reader,
+            _blink: blink,
         }
+    }
+
+    /// Gives the view its session's facts: from here on a shell with integration shows blocks.
+    pub fn attach(
+        &mut self,
+        info: SessionInfo,
+        backend: Backend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if info.presentation == Presentation::Blocks
+            && info.kind == SessionKind::Shell
+            && self.session.tracker.is_none()
+        {
+            self.session.track(info.nonce.clone());
+        }
+        let editor = cx.new(|cx| CommandEditor::new(info.id.clone(), backend.clone(), window, cx));
+        cx.subscribe(&editor, Self::on_editor).detach();
+        self.pane = Some(Pane {
+            info,
+            backend,
+            editor,
+        });
+        if let Some(pane) = &self.pane {
+            let info = pane.info.clone();
+            self.set_info(info, cx);
+        }
+    }
+
+    pub fn set_info(&mut self, info: SessionInfo, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.pane else {
+            return;
+        };
+        // a terminal taken over after a restart has not shown its marks to this window: the core knows where it is
+        if info.integration == IntegrationStatus::Active && !self.session.has_output {
+            if let Some(tracker) = &mut self.session.tracker {
+                tracker.resume(info.phase, now_ms());
+            }
+        }
+        pane.info = info.clone();
+        pane.editor
+            .update(cx, |editor, cx| editor.set_info(&info, cx));
+        cx.notify();
+    }
+
+    /// Font size and cursor style of the preferences.
+    pub fn set_look(
+        &mut self,
+        font_size: f32,
+        cursor_style: &str,
+        scrollback: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shape = match cursor_style {
+            "block" => CursorShape::Block,
+            "underline" => CursorShape::Underline,
+            _ => CursorShape::Beam,
+        };
+        self.session.set_scrollback(scrollback);
+        self.session.emulator().term.set_options(Config {
+            scrolling_history: scrollback,
+            default_cursor_style: CursorStyle {
+                shape,
+                blinking: true,
+            },
+            ..Config::default()
+        });
+        if self.metrics.font_size != px(font_size) {
+            self.metrics = Metrics::measure_at(font_size, window, cx);
+            self.list.remeasure();
+        }
+        cx.notify();
+    }
+
+    fn info(&self) -> Option<&SessionInfo> {
+        self.pane.as_ref().map(|p| &p.info)
+    }
+
+    fn mode(&self) -> Mode {
+        let plain = Mode {
+            blocks: false,
+            typing: false,
+        };
+        let (Some(info), Some(tracker)) = (self.info(), &self.session.tracker) else {
+            return plain;
+        };
+        if info.integration != IntegrationStatus::Active {
+            return plain;
+        }
+        let ended = matches!(info.state, SessionState::Exited | SessionState::Failed);
+        let phase = tracker.sm.phase;
+        let full_screen = phase == ShellPhase::Executing
+            && (info.running_agent.is_some() || self.term_mode().contains(TermMode::ALT_SCREEN));
+        if full_screen || (phase == ShellPhase::Unknown && !ended) {
+            return plain;
+        }
+        Mode {
+            blocks: true,
+            typing: !ended && matches!(phase, ShellPhase::Prompt | ShellPhase::Editing),
+        }
+    }
+
+    pub fn blocks(&self) -> &[Block] {
+        self.session.tracker.as_ref().map_or(&[], |t| &t.blocks)
+    }
+
+    /// The output of a block laid out in the pane's width.
+    pub fn output_rows(&mut self, ix: usize) -> Rc<Vec<Row>> {
+        let cols = self.session.size.cols as usize;
+        let Some(tracker) = &self.session.tracker else {
+            return Rc::default();
+        };
+        let Some(block) = tracker.blocks.get(ix) else {
+            return Rc::default();
+        };
+        let wrap = |out: &Snapshot| {
+            Rc::new(
+                out.lines
+                    .iter()
+                    .flat_map(|l| l.wrap(cols))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        if block.status == super::blocks::Status::Running {
+            return wrap(&tracker.live(&self.session.emulator()));
+        }
+        self.wrapped
+            .entry((block.id, cols))
+            .or_insert_with(|| wrap(&block.output))
+            .clone()
+    }
+
+    /// Brings the list in step with the tracker's blocks.
+    fn sync_list(&mut self) {
+        let Some(tracker) = &self.session.tracker else {
+            return;
+        };
+        let (made, len) = (tracker.made, tracker.blocks.len());
+        let (seen, kept) = self.listed;
+        let added = ((made - seen) as usize).min(len);
+        let dropped = (kept + added).saturating_sub(len);
+        if dropped > 0 {
+            self.list.splice(0..dropped, 0);
+        }
+        if added > 0 {
+            self.list.splice(len - added..len - added, added);
+        }
+        self.listed = (made, len);
+        // only the last block can still be growing
+        if len > 0 {
+            self.list.remeasure_items(len - 1..len);
+        }
+    }
+
+    pub fn toggle_block(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(tracker) = &mut self.session.tracker else {
+            return;
+        };
+        let Some(ix) = tracker.blocks.iter().position(|b| b.id == id) else {
+            return;
+        };
+        tracker.blocks[ix].collapsed = !tracker.blocks[ix].collapsed;
+        self.list.remeasure_items(ix..ix + 1);
+        // output opening at the bottom would otherwise land below the pane
+        self.list.scroll_to_reveal_item(ix);
+        cx.notify();
+    }
+
+    /// Moves the selection one block up (-1) or down (1).
+    fn step_block(&mut self, step: isize, cx: &mut Context<Self>) {
+        let blocks = self.blocks();
+        if blocks.is_empty() {
+            return;
+        }
+        let last = blocks.len() - 1;
+        let at = blocks.iter().position(|b| Some(b.id) == self.selected);
+        let next = match at {
+            None if step < 0 => last,
+            None => return,
+            Some(at) => (at as isize + step).clamp(0, last as isize) as usize,
+        };
+        self.selected = Some(blocks[next].id);
+        self.list.scroll_to_reveal_item(next);
+        cx.notify();
+    }
+
+    fn on_editor(&mut self, _: Entity<CommandEditor>, event: &EditorEvent, cx: &mut Context<Self>) {
+        match event {
+            EditorEvent::Step(step) => self.step_block(*step, cx),
+            EditorEvent::Toggle => {
+                if let Some(id) = self.selected {
+                    self.toggle_block(id, cx);
+                }
+            }
+            EditorEvent::Clear => {
+                if let Some(tracker) = &mut self.session.tracker {
+                    tracker.blocks.clear();
+                }
+                self.listed.1 = 0;
+                self.list.reset(0);
+                self.wrapped.clear();
+                cx.notify();
+            }
+            EditorEvent::Submitted => {
+                self.selected = None;
+                self.list.scroll_to_end();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Runs a block's command again; the command bar says so if the shell cannot take it.
+    pub fn rerun(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = &self.pane {
+            pane.editor
+                .update(cx, |editor, cx| editor.send(command, false, window, cx));
+        }
+    }
+
+    /// Ctrl+C to the running command.
+    pub fn interrupt(&mut self, cx: &mut Context<Self>) {
+        self.input(b"\x03", cx);
+    }
+
+    /// Text the IME is composing, drawn at the cursor.
+    pub fn composing(&self) -> &str {
+        &self.marked
     }
 
     pub fn output(&mut self, chunk: &str) {
         self.session.output(chunk);
     }
 
-    #[allow(dead_code)] // the pane layout drives the blink
     pub fn cursor_blinks(&self) -> bool {
         self.session.emulator().term.cursor_style().blinking
     }
@@ -122,6 +423,7 @@ impl TerminalView {
     fn on_msg(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Output => {
+                self.sync_list();
                 if self.visible {
                     cx.notify();
                 }
@@ -130,6 +432,7 @@ impl TerminalView {
             }
             Msg::Exit(code) => {
                 self.title = format!("exited {code}").into();
+                self.sync_list();
                 cx.notify();
             }
             Msg::Term(event) => self.on_term_event(event, cx),
@@ -192,7 +495,9 @@ impl TerminalView {
                 cx.notify();
             }
             Event::ColorRequest(index, reply) => {
-                let color = theme::slot(index, self.session.emulator().term.colors());
+                let color = self
+                    .term_theme(cx)
+                    .slot(index, self.session.emulator().term.colors());
                 self.session.write(reply(theme::to_rgb(color)).as_bytes());
             }
             Event::TextAreaSizeRequest(reply) => {
@@ -205,12 +510,26 @@ impl TerminalView {
                 });
                 self.session.write(answer.as_bytes());
             }
+            // a bell is only a hint, and only an agent's tab may raise one
+            Event::Bell => {
+                if let Some(pane) = &self.pane {
+                    if pane.info.agent_in_tab().is_some() {
+                        pane.backend
+                            .send("agentStatus:signal", json!({ "sessionId": pane.info.id }));
+                    }
+                }
+            }
             // OSC 52 is off by default in Arctri; the rest needs no answer here
             _ => {}
         }
     }
 
-    fn mode(&self) -> TermMode {
+    fn term_theme(&self, cx: &App) -> TermTheme {
+        let p = palette(cx);
+        TermTheme::new(p.dark, p.panel)
+    }
+
+    fn term_mode(&self) -> TermMode {
         *self.session.emulator().term.mode()
     }
 
@@ -227,7 +546,7 @@ impl TerminalView {
     }
 
     pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
-        let data = if self.mode().contains(TermMode::BRACKETED_PASTE) {
+        let data = if self.term_mode().contains(TermMode::BRACKETED_PASTE) {
             format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
         } else {
             text.replace("\r\n", "\r").replace('\n', "\r")
@@ -243,9 +562,10 @@ impl TerminalView {
             .filter(|s| !s.is_empty())
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
-        if !self.marked.is_empty() {
+        // keys typed into the command bar pass through here too
+        if !self.focus_handle.is_focused(window) || !self.marked.is_empty() {
             return; // the IME owns the keys while it composes
         }
         if k.modifiers.platform {
@@ -263,17 +583,38 @@ impl TerminalView {
                 _ => return, // tab and pane chords bubble up to the workspace
             }
             cx.stop_propagation();
-        } else if let Some(bytes) = keys::encode(k, self.mode()) {
+        } else if let Some(bytes) = keys::encode(k, self.term_mode()) {
+            self.report_agent_key(k.key.as_str(), k.modifiers.control);
             self.input(&bytes, cx);
             cx.stop_propagation();
         }
+    }
+
+    /// Esc or Ctrl+C while an agent works, Enter after it finished: the core decides what that means per agent.
+    fn report_agent_key(&self, key: &str, control: bool) {
+        let Some(pane) = &self.pane else {
+            return;
+        };
+        if pane.info.agent_in_tab().is_none() {
+            return;
+        }
+        let kind = match key {
+            "escape" => "interrupt",
+            "c" if control => "interrupt",
+            "enter" => "submit",
+            _ => return,
+        };
+        pane.backend.send(
+            "agentStatus:input",
+            json!({ "sessionId": pane.info.id, "kind": kind }),
+        );
     }
 
     /// The viewport cell under a window position, and which half of it.
     fn cell_at(&self, position: Point<Pixels>) -> (usize, usize, Side) {
         let cell = self.metrics.cell;
         let size = self.session.size;
-        let x = f32::from(position.x - self.bounds.origin.x) - PAD_LEFT;
+        let x = f32::from(position.x - self.bounds.origin.x - self.pad_left);
         let y = f32::from(position.y - self.bounds.origin.y) - PAD_TOP;
         let col = (x / f32::from(cell.width)).max(0.0);
         let row = (y / f32::from(cell.height)).max(0.0) as usize;
@@ -300,7 +641,7 @@ impl TerminalView {
 
     /// Sends a mouse event to a program that asked for them (Shift keeps it for selection).
     fn report_mouse(&mut self, button: u8, position: Point<Pixels>, pressed: bool) {
-        let mode = self.mode();
+        let mode = self.term_mode();
         let (col, row, _) = self.cell_at(position);
         let report = if mode.contains(TermMode::SGR_MOUSE) {
             let end = if pressed { 'M' } else { 'm' };
@@ -322,7 +663,7 @@ impl TerminalView {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
-        if self.mode().intersects(TermMode::MOUSE_MODE) && !e.modifiers.shift {
+        if self.term_mode().intersects(TermMode::MOUSE_MODE) && !e.modifiers.shift {
             self.reporting_button = Some(0);
             self.report_mouse(0, e.position, true);
         } else {
@@ -345,7 +686,7 @@ impl TerminalView {
         }
         if let Some(button) = self.reporting_button {
             if self
-                .mode()
+                .term_mode()
                 .intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
             {
                 self.report_mouse(button + 32, e.position, true);
@@ -374,7 +715,7 @@ impl TerminalView {
             return;
         }
         self.scroll_remainder -= lines as f32;
-        let mode = self.mode();
+        let mode = self.term_mode();
         if mode.intersects(TermMode::MOUSE_MODE) && !e.modifiers.shift {
             for _ in 0..lines.unsigned_abs() {
                 self.report_mouse(if lines > 0 { 64 } else { 65 }, e.position, true);
@@ -472,7 +813,7 @@ impl EntityInputHandler for TerminalView {
         Some(Bounds::new(
             element.origin
                 + point(
-                    px(PAD_LEFT) + cell.width * cursor.column.0 as f32,
+                    self.pad_left + cell.width * cursor.column.0 as f32,
                     px(PAD_TOP) + cell.height * cursor.line.0.max(0) as f32,
                 ),
             cell,
@@ -496,324 +837,264 @@ impl Focusable for TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.mode();
+        self.sync_list();
+        // the keyboard goes where typing goes: the command bar at a prompt, the program while one runs
+        if let Some(pane) = &self.pane {
+            if mode.typing && self.focus_handle.is_focused(window) {
+                pane.editor.update(cx, |e, cx| e.focus(window, cx));
+            } else if !mode.typing
+                && self.focus_handle.contains_focused(window, cx)
+                && !self.focus_handle.is_focused(window)
+            {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
         let view = cx.entity();
-        div()
+        let rem = window.rem_size();
+        let with_blocks = self.session.tracker.is_some();
+        let inset = if with_blocks {
+            sz(BLOCK_INSET).to_pixels(rem)
+        } else {
+            px(PAD_LEFT)
+        };
+        // the whole pane, also behind the command bar: the grid keeps its size when the bar comes and goes
+        let grid = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                draw(&view, bounds, inset, with_blocks, !mode.blocks, window, cx)
+            },
+        )
+        .absolute()
+        .size_full();
+        let root = div()
             .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .key_context("ArctriTerminal")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_scroll(cx.listener(Self::on_scroll))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| draw(&view, bounds, window, cx),
-                )
-                .size_full(),
-            )
+            .child(grid);
+        if !mode.blocks {
+            return root
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                .on_mouse_move(cx.listener(Self::on_mouse_move))
+                .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                .on_scroll(cx.listener(Self::on_scroll));
+        }
+        let cards = cx.entity();
+        root.child(
+            list(self.list.clone(), move |ix, window, cx| {
+                crate::ui::blocks::card(&cards, ix, window, cx)
+            })
+            .flex_1()
+            .min_h_0()
+            .w_full(),
+        )
+        .children(
+            self.pane
+                .as_ref()
+                .filter(|_| mode.typing)
+                .map(|p| p.editor.clone()),
+        )
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Style {
-    fg: u32,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strike: bool,
+/// What of the grid is on screen.
+struct Frame {
+    rows: Vec<Row>,
+    cursor: Option<Cursor>,
+    colors: Colors,
 }
 
-/// Text drawn with one shaping call: a stretch of ASCII, or a single other cell with its combining marks.
-struct Piece {
+struct Cursor {
     row: usize,
     col: usize,
-    text: String,
-    style: Style,
-    ascii: bool,
-    /// How many cells the text covers.
-    cells: usize,
-}
-
-struct Frame {
-    backgrounds: Vec<(usize, usize, usize, u32)>, // row, col, cells, colour
-    pieces: Vec<Piece>,
-    cursor: Option<(usize, usize, CursorShape, u32)>,
-    background: u32,
+    shape: CursorShape,
+    /// What stands under it.
+    c: char,
+    zerowidth: Vec<char>,
+    flags: Flags,
 }
 
 /// Copies what is on screen out of the grid, so the lock is not held while shaping.
 fn snapshot(session: &Session) -> Frame {
     let emulator = session.emulator();
     let content = emulator.term.renderable_content();
-    let colors = content.colors;
     let offset = content.display_offset as i32;
-    let background = theme::slot(NamedColor::Background as usize, colors);
     let mut frame = Frame {
-        backgrounds: Vec::new(),
-        pieces: Vec::new(),
+        rows: vec![Row::default(); session.size.rows as usize],
         cursor: None,
-        background,
+        colors: *content.colors,
     };
     for indexed in content.display_iter {
         let cell = indexed.cell;
         let row = (indexed.point.line.0 + offset) as usize;
-        let col = indexed.point.column.0;
         let flags = cell.flags;
         if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
             continue;
         }
-        let bold = flags.contains(Flags::BOLD);
-        let mut fg = theme::resolve(cell.fg, colors, bold);
-        let mut bg = theme::resolve(cell.bg, colors, false);
-        if flags.contains(Flags::DIM) {
-            fg = theme::dim(fg);
-        }
-        if flags.contains(Flags::INVERSE) {
-            std::mem::swap(&mut fg, &mut bg);
-        }
-        if content.selection.is_some_and(|s| s.contains(indexed.point)) {
-            bg = theme::SELECTION;
-        }
+        let style = Style {
+            fg: cell.fg,
+            bg: cell.bg,
+            flags: flags & DRAWN,
+            selected: content.selection.is_some_and(|s| s.contains(indexed.point)),
+        };
         let width = if flags.contains(Flags::WIDE_CHAR) {
             2
         } else {
             1
         };
-        if bg != background {
-            match frame.backgrounds.last_mut() {
-                Some((r, c, n, color)) if *r == row && *c + *n == col && *color == bg => {
-                    *n += width
-                }
-                _ => frame.backgrounds.push((row, col, width, bg)),
-            }
+        if let Some(line) = frame.rows.get_mut(row) {
+            line.push(
+                indexed.point.column.0,
+                cell.c,
+                cell.zerowidth().unwrap_or_default(),
+                style,
+                width,
+            );
         }
-        if flags.contains(Flags::HIDDEN) {
-            continue;
-        }
-        let style = Style {
-            fg,
-            bold,
-            italic: flags.contains(Flags::ITALIC),
-            underline: flags.intersects(Flags::ALL_UNDERLINES),
-            strike: flags.contains(Flags::STRIKEOUT),
-        };
-        let zerowidth = cell.zerowidth();
-        if cell.c == ' ' && zerowidth.is_none() && !style.underline && !style.strike {
-            continue;
-        }
-        let ascii = cell.c.is_ascii() && zerowidth.is_none();
-        if ascii {
-            if let Some(last) = frame.pieces.last_mut() {
-                if last.ascii
-                    && last.row == row
-                    && last.col + last.text.len() == col
-                    && last.style == style
-                {
-                    last.text.push(cell.c);
-                    last.cells += 1;
-                    continue;
-                }
-            }
-        }
-        // SARA AM is shaped with its consonant, so that a tone mark there goes above the nikhahit and not under it
-        if cell.c == '\u{e33}' {
-            if let Some(last) = frame.pieces.last_mut() {
-                if !last.ascii && last.row == row && last.col + 1 == col && last.style == style {
-                    last.text.push(cell.c);
-                    last.cells += 1;
-                    continue;
-                }
-            }
-        }
-        let mut text = String::from(if cell.c == '\t' { ' ' } else { cell.c });
-        text.extend(zerowidth.into_iter().flatten());
-        frame.pieces.push(Piece {
-            row,
-            col,
-            text,
-            style,
-            ascii,
-            cells: width,
-        });
     }
     let cursor = content.cursor;
     let row = cursor.point.line.0 + offset;
     if cursor.shape != CursorShape::Hidden && (0..session.size.rows as i32).contains(&row) {
-        frame.cursor = Some((
-            row as usize,
-            cursor.point.column.0,
-            cursor.shape,
-            theme::slot(NamedColor::Cursor as usize, colors),
-        ));
+        let under = &emulator.term.grid()[cursor.point];
+        frame.cursor = Some(Cursor {
+            row: row as usize,
+            col: cursor.point.column.0,
+            shape: cursor.shape,
+            c: under.c,
+            zerowidth: under.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
+            flags: under.flags & DRAWN,
+        });
     }
     frame
 }
 
-fn draw(view: &Entity<TerminalView>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+/// The cursor at `at`. A block shows the character under it in the background colour.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_cursor(
+    painter: &Painter,
+    at: Point<Pixels>,
+    shape: CursorShape,
+    under: (char, &[char], Flags),
+    focused: bool,
+    blink_on: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let cell = painter.cell;
+    let color = painter
+        .theme
+        .slot(NamedColor::Cursor as usize, painter.colors);
+    let whole = Bounds::new(at, cell);
+    match shape {
+        // a bar that does not have the keyboard is not drawn at all, as in Arctri
+        CursorShape::Beam if focused && blink_on => {
+            let bar = Bounds::new(at, size(px(1.0), cell.height));
+            window.paint_quad(fill(bar, rgb(color)));
+        }
+        CursorShape::Underline if focused && blink_on => {
+            let line = Bounds::new(
+                at + point(px(0.0), cell.height - px(2.0)),
+                size(cell.width, px(2.0)),
+            );
+            window.paint_quad(fill(line, rgb(color)));
+        }
+        CursorShape::Block if focused && blink_on => {
+            window.paint_quad(fill(whole, rgb(color)));
+            let (c, marks, flags) = under;
+            if c != ' ' {
+                let mut text = String::from(c);
+                text.extend(marks);
+                let cells = (!c.is_ascii() || !marks.is_empty()).then_some(1);
+                painter.text(&text, flags, painter.theme.bg, at, cells, window, cx);
+            }
+        }
+        CursorShape::Block | CursorShape::HollowBlock if !focused => {
+            window.paint_quad(outline(whole, rgb(color), BorderStyle::Solid));
+        }
+        _ => {}
+    }
+}
+
+/// Sizes the terminal to the pane, takes text input, acknowledges output and, when `show`, draws the grid.
+fn draw(
+    view: &Entity<TerminalView>,
+    bounds: Bounds<Pixels>,
+    inset: Pixels,
+    with_blocks: bool,
+    show: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let focus = view.read(cx).focus_handle.clone();
     window.handle_input(&focus, ElementInputHandler::new(bounds, view.clone()), cx);
-    let (frame, cell, marked, blink_on, cursor_point) = view.update(cx, |view, _| {
+    let theme = view.read(cx).term_theme(cx);
+    // blocks leave room on both sides, a plain grid only on the left
+    let pad_x = f32::from(inset) * if with_blocks { 2.0 } else { 1.0 };
+    let (frame, metrics, marked, blink_on, cursor_point) = view.update(cx, |view, _| {
         view.bounds = bounds;
-        let grid = view.metrics.grid(bounds.size);
+        view.pad_left = inset;
+        let grid = view.metrics.grid(bounds.size, pad_x, PAD_TOP);
         view.session.resize(grid);
         // acknowledged once it is about to be on screen
         view.session.ack();
-        let frame = snapshot(&view.session);
+        let frame = show.then(|| snapshot(&view.session));
         let cursor = view.session.emulator().term.grid().cursor.point;
         (
             frame,
-            view.metrics.cell,
+            view.metrics,
             view.marked.clone(),
             view.blink_on,
             cursor,
         )
     });
-    let origin = bounds.origin + point(px(PAD_LEFT), px(PAD_TOP));
+    let Some(frame) = frame else {
+        return;
+    };
+    let cell = metrics.cell;
+    let painter = Painter {
+        theme,
+        colors: &frame.colors,
+        cell,
+        font_size: metrics.font_size,
+    };
+    let origin = bounds.origin + point(inset, px(PAD_TOP));
     let at =
         |row: usize, col: usize| origin + point(cell.width * col as f32, cell.height * row as f32);
-    window.paint_quad(fill(bounds, rgb(frame.background)));
-    for &(row, col, cells, color) in &frame.backgrounds {
-        let area = size(cell.width * cells as f32, cell.height);
-        window.paint_quad(fill(Bounds::new(at(row, col), area), rgb(color)));
+    let background = theme.slot(NamedColor::Background as usize, &frame.colors);
+    // the panel behind already has this colour, unless the program changed it
+    if background != theme.bg {
+        window.paint_quad(fill(bounds, rgb(background)));
     }
-    let focused = focus.is_focused(window) && window.is_window_active();
-    let mut inverted = None;
-    if let Some((row, col, shape, color)) = frame.cursor {
-        let whole = Bounds::new(at(row, col), cell);
-        match shape {
-            // a bar that does not have the keyboard is not drawn at all, as in Arctri
-            CursorShape::Beam if focused && blink_on => {
-                let bar = Bounds::new(whole.origin, size(px(1.0), cell.height));
-                window.paint_quad(fill(bar, rgb(color)));
-            }
-            CursorShape::Underline if focused && blink_on => {
-                let line = Bounds::new(
-                    whole.origin + point(px(0.0), cell.height - px(2.0)),
-                    size(cell.width, px(2.0)),
-                );
-                window.paint_quad(fill(line, rgb(color)));
-            }
-            CursorShape::Block if focused && blink_on => {
-                window.paint_quad(fill(whole, rgb(color)));
-                inverted = Some((row, col));
-            }
-            CursorShape::Block | CursorShape::HollowBlock if !focused => {
-                window.paint_quad(outline(whole, rgb(color), BorderStyle::Solid));
-            }
-            _ => {}
-        }
+    for (row, line) in frame.rows.iter().enumerate() {
+        painter.row(line, at(row, 0), window, cx);
     }
-    let font = crate::fonts::terminal_font();
-    for piece in &frame.pieces {
-        let mut style = piece.style;
-        if inverted == Some((piece.row, piece.col)) {
-            style.fg = frame.background;
-        }
-        let origin = at(piece.row, piece.col);
-        match piece.text.chars().next() {
-            Some(c) if !piece.ascii && boxdraw::is_drawn(c) => {
-                let area = Bounds::new(origin, cell);
-                boxdraw::draw(c, area, rgb(style.fg).into(), window);
-            }
-            _ => paint_text(
-                &piece.text,
-                style,
-                &font,
-                origin,
-                cell,
-                (!piece.ascii).then_some(piece.cells),
-                window,
-                cx,
-            ),
-        }
+    if let Some(cursor) = &frame.cursor {
+        let focused = focus.is_focused(window) && window.is_window_active();
+        paint_cursor(
+            &painter,
+            at(cursor.row, cursor.col),
+            cursor.shape,
+            (cursor.c, &cursor.zerowidth, cursor.flags),
+            focused,
+            blink_on,
+            window,
+            cx,
+        );
     }
     if !marked.is_empty() {
         let start = at(cursor_point.line.0.max(0) as usize, cursor_point.column.0);
-        let style = Style {
-            fg: theme::FOREGROUND,
-            bold: false,
-            italic: false,
-            underline: true,
-            strike: false,
-        };
         let cells = marked.chars().count() as f32;
         window.paint_quad(fill(
             Bounds::new(start, size(cell.width * cells, cell.height)),
-            rgb(frame.background),
+            rgb(background),
         ));
-        paint_text(&marked, style, &font, start, cell, None, window, cx);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_text(
-    text: &str,
-    style: Style,
-    font: &Font,
-    origin: Point<Pixels>,
-    cell: Size<Pixels>,
-    // the cells a cluster that is not ASCII must fit into; `None` lays the text out on the cell grid
-    cells: Option<usize>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let mut font = font.clone();
-    if style.bold {
-        font = crate::fonts::bold_font();
-    }
-    if style.italic {
-        font.style = FontStyle::Italic;
-    }
-    let color = rgb(style.fg).into();
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color,
-        background_color: None,
-        underline: style.underline.then_some(UnderlineStyle {
-            color: Some(color),
-            thickness: px(1.0),
-            wavy: false,
-        }),
-        strikethrough: style.strike.then_some(StrikethroughStyle {
-            color: Some(color),
-            thickness: px(1.0),
-        }),
-    };
-    let text = SharedString::from(text.to_string());
-    let shape = |size: Pixels, run: TextRun, window: &mut Window| {
-        let grid = cells.is_none().then_some(cell.width);
-        window
-            .text_system()
-            .shape_line(text.clone(), size, &[run], grid)
-    };
-    let mut size = px(FONT_SIZE);
-    // Thai letters are wider than a cell of the monospace face. They are all drawn at one smaller size, the one at
-    // which an ordinary consonant fits, so that a word does not change size from letter to letter.
-    if cells.is_some() && text.starts_with(|c| ('\u{e00}'..='\u{e7f}').contains(&c)) {
-        let consonant = TextRun {
-            len: 'ก'.len_utf8(),
-            ..run.clone()
-        };
-        let width = window
-            .text_system()
-            .shape_line("ก".into(), size, &[consonant], None)
-            .width;
-        size *= (cell.width / width).min(1.0);
-    }
-    let mut line = shape(size, run.clone(), window);
-    // what is still much wider than its cells (the widest letters, a symbol from a fallback face) is shrunk to fit
-    if let Some(cells) = cells {
-        let room = cell.width * cells as f32;
-        if line.width > room * 1.25 {
-            line = shape(size * (room * 1.25 / line.width), run, window);
-        }
-    }
-    if let Err(e) = line.paint(origin, cell.height, TextAlign::Left, None, window, cx) {
-        eprintln!("could not draw text: {e}");
+        painter.text(&marked, Flags::UNDERLINE, theme.fg, start, None, window, cx);
     }
 }
 
@@ -829,7 +1110,9 @@ mod tests {
         session.output("สวัสดี ที่นี่");
         let metrics = Metrics {
             cell: size(px(8.0), px(16.0)),
+            font_size: px(14.0),
         };
+        cx.update(|cx| cx.set_global(crate::ui::theme::Palette::dark()));
         let (view, cx) =
             cx.add_window_view(|_, cx| TerminalView::new(session, events, metrics, cx));
         let at = |x: f32| point(px(PAD_LEFT + x), px(PAD_TOP + 4.0));
