@@ -88,7 +88,8 @@ fn row(r: &Row) -> Result<Option<Space>> {
 pub fn load(db: &Connection) -> Result<Vec<Space>> {
     let mut st = db.prepare("SELECT * FROM spaces ORDER BY created_at")?;
     let rows = st.query_map([], row)?;
-    rows.filter_map(Result::transpose).collect()
+    // one row that cannot be read must not lose the others
+    Ok(rows.filter_map(|r| r.ok().flatten()).collect())
 }
 
 #[cfg(test)]
@@ -126,7 +127,15 @@ mod tests {
             created_at: 5,
         };
         save(&db, &space).unwrap();
-        assert_eq!(load(&db).unwrap(), [space]);
+        assert_eq!(load(&db).unwrap(), std::slice::from_ref(&space));
+        db.execute(
+            "INSERT INTO spaces (id, repo_env, repo_path, name, branch, base_branch, path, created_by, session_ids, state, created_at)
+             VALUES ('broken', 'local', '/r', 'n', 'b', '', '/r', 'user', x'00ff', 'ready', 'soon')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(load(&db).unwrap(), std::slice::from_ref(&space));
+        delete(&db, "broken").unwrap();
         delete(&db, "a").unwrap();
         assert!(load(&db).unwrap().is_empty());
     }
