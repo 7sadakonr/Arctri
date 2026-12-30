@@ -887,6 +887,11 @@ impl Store {
     /// [`Store::close_tab`] without its question, for a caller that has asked already.
     pub(crate) fn drop_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.backend.send("session:close", json!({ "id": id }));
+        self.forget_tab(id, window, cx);
+    }
+
+    /// Takes the tab of an ended session off the window.
+    pub(crate) fn forget_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.closed.push_back(id.to_string());
         if self.closed.len() > 64 {
             self.closed.pop_front();
@@ -1264,6 +1269,43 @@ pub(crate) mod tests {
             s.add_tab(info("a"), size, scrollback, window, cx);
             s.push_tab(info("a"), size, scrollback, Vec::new(), window, cx);
             assert_eq!(s.tabs.len(), 1);
+        });
+    }
+
+    /// Merging or deleting a worktree, and an agent closing one it started, end the session in the core.
+    #[gpui::test]
+    fn a_session_the_core_closed_leaves_no_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path());
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::ui::theme::Palette::dark());
+            crate::windows::init(futures::channel::mpsc::unbounded().1, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let store =
+            cx.update(|window, cx| cx.new(|cx| Store::new(backend, Prefs::default(), window, cx)));
+        store.update_in(cx, |s, window, cx| {
+            let (size, scrollback) = s.new_grid();
+            s.add_tab(info("a"), size, scrollback, window, cx);
+            s.add_tab(info("b"), size, scrollback, window, cx);
+        });
+        cx.update(|window, cx| {
+            crate::windows::register(window.window_handle(), store.clone(), cx);
+        });
+        // as the app does: from outside any window
+        cx.cx.update(|cx| {
+            let closed = Incoming::Event {
+                channel: "session:closed".into(),
+                payload: "a".into(),
+            };
+            crate::windows::deliver(closed, cx);
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            let left: Vec<_> = s.tabs.iter().map(|t| t.info.id.as_str()).collect();
+            assert_eq!(left, ["b"]);
         });
     }
 }

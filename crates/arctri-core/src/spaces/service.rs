@@ -491,6 +491,10 @@ impl SpaceService {
         if let Some(known) = self.space_for_cwd(cwd) {
             return Ok(known);
         }
+        // a tab can outlive its folder (a deleted worktree): that must not leave a workspace behind
+        if matches!(cwd, EnvPath::Local { .. }) && !Path::new(cwd.path()).is_dir() {
+            return Err("That folder no longer exists.".into());
+        }
         let env = env_ref_of(cwd);
         let here = resolve_repo(&env, cwd.path());
         let root = here.as_ref().map_or(cwd.path(), |h| h.root.as_str());

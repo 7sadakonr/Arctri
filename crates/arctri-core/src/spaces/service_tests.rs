@@ -725,6 +725,16 @@ fn restore_starts_no_agent_where_the_window_has_saved_tabs() {
     assert!(again.get(&a.id).unwrap().session_ids.is_empty());
 }
 
+#[test]
+fn a_deleted_folder_gets_no_workspace() {
+    let t = setup();
+    let a = t.named("merged", Some("boss")).unwrap();
+    let gone = a.path.clone();
+    t.svc.remove(&a.id, true, None).unwrap();
+    assert!(t.svc.ensure_project(&gone).is_err());
+    assert!(t.svc.list().iter().all(|s| s.path.path() != gone.path()));
+}
+
 // --- worktree.test.ts
 
 #[test]

@@ -46,7 +46,7 @@ pub fn owner(session: &str, cx: &App) -> Option<Entity<Store>> {
         .cloned()
 }
 
-fn deliver(message: Incoming, cx: &mut App) {
+pub(crate) fn deliver(message: Incoming, cx: &mut App) {
     match message {
         Incoming::Data { id, chunk } => match owner(&id, cx) {
             Some(store) => store.update(cx, |s, cx| s.on(Incoming::Data { id, chunk }, cx)),
@@ -58,10 +58,17 @@ fn deliver(message: Incoming, cx: &mut App) {
             }),
         },
         Incoming::Event { channel, payload } => {
-            if channel == "session:closed" {
-                if let Some(id) = payload.as_str() {
-                    let id = id.to_string();
-                    cx.update_global::<Windows, _>(|w, _| w.early.remove(&id));
+            let closed = payload.as_str().filter(|_| channel == "session:closed");
+            if let Some(id) = closed.map(str::to_string) {
+                cx.update_global::<Windows, _>(|w, _| w.early.remove(&id));
+                // the core ends sessions of its own accord (a worktree merged or deleted): their tabs go too
+                for (window, store) in cx.global::<Windows>().list.clone() {
+                    if !store.read(cx).tabs.iter().any(|t| t.info.id == id) {
+                        continue;
+                    }
+                    let _ = window.update(cx, |_, window, cx| {
+                        store.update(cx, |s, cx| s.forget_tab(&id, window, cx));
+                    });
                 }
             }
             for store in stores(cx) {
