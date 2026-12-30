@@ -266,6 +266,7 @@ impl Core {
             "spaces:openCheckout" => outcome(spaces.open_checkout(&a.id, a.path.as_deref().unwrap_or(""))),
             "spaces:ensureProject" => outcome(spaces.ensure_project(cwd()?)),
             "spaces:addWorkspace" => outcome(spaces.add_workspace(cwd()?)),
+            "spaces:openWorkspace" => outcome(spaces.open_workspace(cwd()?)),
             "spaces:duplicate" => outcome(spaces.duplicate(&a.id)),
             "spaces:rename" => {
                 check(a.name.chars().count() <= 60, "name")?;

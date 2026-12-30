@@ -533,6 +533,30 @@ impl SpaceService {
         Ok(self.new_project(repo_root, root_path, name, branch))
     }
 
+    /// The workspace of this folder (of its repository), the oldest when there are several; else a new one. A
+    /// workspace of a folder further out does not count.
+    pub fn open_workspace(&self, cwd: &EnvPath) -> Outcome<Space> {
+        let found = {
+            let env = env_ref_of(cwd);
+            let here = resolve_repo(&env, cwd.path());
+            let root = here.as_ref().map_or(cwd.path(), |h| h.root.as_str());
+            let at = env_path_of(&env, root);
+            let place = real(&at);
+            self.list()
+                .into_iter()
+                .filter(|s| {
+                    s.path.kind_name() == at.kind_name()
+                        && distro_of(&s.path) == distro_of(&at)
+                        && real(&s.path) == place
+                })
+                .min_by_key(|s| (s.kind != SpaceKind::Project, s.created_at))
+        };
+        match found {
+            Some(space) => Ok(space),
+            None => self.add_workspace(cwd),
+        }
+    }
+
     /// The same folder again, as another workspace.
     pub fn duplicate(&self, id: &str) -> Outcome<Space> {
         match self.get(id) {

@@ -190,7 +190,8 @@ fn recent_items(
                     "env": project.env, "path": project.path, "distro": project.distro,
                 }});
                 let _ = rail.update(cx, |this, cx| {
-                    this.make("spaces:addWorkspace", cwd, window, cx);
+                    // a folder that is a workspace already is shown, not opened a second time
+                    this.make("spaces:openWorkspace", cwd, window, cx);
                 });
             }),
         );
