@@ -403,6 +403,7 @@ impl Settings {
                             Kind::Secondary,
                             cx,
                         )
+                        .debug_selector(move || format!("play-{id}"))
                         .on_click(move |_, _, _| sound::play(kind)),
                     )
                     .child(controls::toggle(id, on, cx).on_click(

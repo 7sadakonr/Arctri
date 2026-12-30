@@ -8,7 +8,7 @@ use std::time::Duration;
 /// `split-down`, `open:<file>`, `size:640x400`, the mouse at a point of the window (`click:x,y`, `click2:x,y`,
 /// `rclick:x,y`, `mclick:x,y`, and `down:x,y` `move:x,y` `up:x,y` to drag), or a keystroke in GPUI's notation. Other windows are
 /// saved beside the image as `<path>.2.png` and so on; `window:2` sends the steps after it to that one.
-/// Also `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`. `hold:alt` (or `cmd`,
+/// Also `badge:<n>` (sets the Dock badge and prints what it says), `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`. `hold:alt` (or `cmd`,
 /// `shift`, `none`) is the modifier held in the mouse steps after it.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
@@ -136,6 +136,11 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                                                               "body": "proj" });
                             cx.emit(crate::store::CoreEvent { channel: "agent:notify".into(), payload });
                         });
+                    } else if let Some(n) = step.strip_prefix("badge:") {
+                        // the Dock is not in the window's picture: ask AppKit what the icon says
+                        crate::platform::dock::badge(n.parse().unwrap_or(0));
+                        #[cfg(target_os = "macos")]
+                        println!("badge {:?}", crate::platform::dock::label());
                     } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));

@@ -57,7 +57,7 @@ fn ids(store: &Entity<Store>, cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-fn click(selector: &'static str, button: MouseButton, cx: &mut VisualTestContext) {
+pub(super) fn click(selector: &'static str, button: MouseButton, cx: &mut VisualTestContext) {
     let at = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not on screen"))

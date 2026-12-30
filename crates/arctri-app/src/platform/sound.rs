@@ -51,7 +51,19 @@ fn wav(kind: Alert) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a test was asked to play: tests make no sound.
+    pub static PLAYED: std::cell::RefCell<Vec<Alert>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub fn play(kind: Alert) {
+    PLAYED.with_borrow_mut(|played| played.push(kind));
+}
+
 /// Plays on a thread of its own. Never fails loudly: no sound is better than a broken window.
+#[cfg(not(test))]
 pub fn play(kind: Alert) {
     std::thread::spawn(move || {
         let file: PathBuf =
@@ -89,5 +101,23 @@ mod tests {
             file.len() - 44
         );
         assert!(file.len() > RATE as usize / 2);
+    }
+
+    /// Without playing it: the system's own tool reads the file that `afplay` is given.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_can_read_both_alerts() {
+        for kind in [Alert::Done, Alert::Attention] {
+            let file = std::env::temp_dir().join(format!("arctri-check-{kind:?}.wav"));
+            std::fs::write(&file, wav(kind)).unwrap();
+            let info = std::process::Command::new("/usr/bin/afinfo")
+                .arg(&file)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&info.stdout);
+            assert!(info.status.success(), "{text}");
+            assert!(text.contains("44100 Hz") && text.contains("WAVE"), "{text}");
+            std::fs::remove_file(file).unwrap();
+        }
     }
 }
