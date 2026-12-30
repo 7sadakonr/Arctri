@@ -1,4 +1,6 @@
 //! Rows of styled cells and how they are drawn: the live grid and the output in command blocks share this.
+use std::borrow::Cow;
+
 use super::boxdraw;
 use super::theme::TermTheme;
 use alacritty_terminal::term::cell::Flags;
@@ -67,6 +69,23 @@ impl Style {
         }
         (fg, bg)
     }
+}
+
+/// The characters of one cell that are shaped. Written text stacks a few marks; a program can send any number, and
+/// every frame would shape all of them.
+const MAX_SHAPED: usize = 16;
+
+/// What is drawn of a cell's text. The row keeps all of it, so that a selection copies what was printed.
+fn shaped(text: &str) -> Cow<'_, str> {
+    let Some((end, _)) = text.char_indices().nth(MAX_SHAPED) else {
+        return Cow::Borrowed(text);
+    };
+    let mut kept = text[..end].to_string();
+    // a SARA AM drawn with its consonant comes after the marks
+    if text.ends_with('\u{e33}') {
+        kept.push('\u{e33}');
+    }
+    Cow::Owned(kept)
 }
 
 /// Text drawn with one shaping call: a stretch of ASCII, or a single other cell with its combining marks.
@@ -200,7 +219,11 @@ impl Painter<'_> {
                 boxdraw::draw(c, area, rgb(color).into(), window);
             }
             _ => self.text(
-                &piece.text,
+                &if piece.ascii {
+                    Cow::Borrowed(piece.text.as_str())
+                } else {
+                    shaped(&piece.text)
+                },
                 piece.style.flags,
                 color,
                 at,
@@ -347,6 +370,18 @@ mod tests {
         assert_eq!(texts(&split, 0), ["น", "ำ"]);
         assert_eq!(texts(&split, 1), ["น", "ำ"]);
         assert!(texts(&split, 4).is_empty());
+    }
+
+    #[test]
+    fn marks_piled_on_one_cell_are_not_all_shaped() {
+        let mut row = Row::default();
+        row.push(0, 'ก', &vec!['\u{e48}'; 100_000], Style::default(), 1);
+        row.push(1, '\u{e33}', &[], Style::default(), 1);
+        let text = &row.pieces[0].text;
+        assert_eq!(text.chars().count(), 100_002, "a selection copies them all");
+        let drawn = shaped(text);
+        assert_eq!(drawn.chars().count(), MAX_SHAPED + 1);
+        assert!(drawn.ends_with('\u{e33}'));
     }
 
     #[test]
