@@ -2,6 +2,7 @@
 #![allow(dead_code)] // while the screens are being built; removed when the port is complete
 mod backend;
 mod fonts;
+mod grids;
 mod i18n;
 mod icons;
 mod layout;

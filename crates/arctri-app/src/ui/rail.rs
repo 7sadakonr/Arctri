@@ -262,6 +262,7 @@ impl Rail {
             })
             .detach();
         }
+        self.sort_grids(cx);
         // the folder and branch of the tab in front of each workspace (else of the one last there)
         if let Some(id) = &active {
             if let Some(space) = self.space_of.get(id) {
@@ -281,6 +282,51 @@ impl Rail {
             }
         }
         self.tick(cx);
+    }
+
+    /// Keeps the grid of each workspace to its own tabs, and leaves one that is gone.
+    fn sort_grids(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let folders: HashMap<String, Value> = self
+            .spaces
+            .iter()
+            .filter_map(|s| Some((s.id.clone(), serde_json::to_value(&s.path).ok()?)))
+            .collect();
+        let active = store.active.clone();
+        let mut moves: Vec<(String, String)> = store
+            .tabs
+            .iter()
+            .filter_map(|t| Some((t.info.id.clone(), self.space_of.get(&t.info.id)?.clone())))
+            .filter(|(id, space)| self.has(space) && !store.is_in(id, space))
+            .collect();
+        // the one in front first: it names the grid on screen
+        moves.sort_by_key(|(id, _)| Some(id) != active.as_ref());
+        let gone = store.here.as_ref().filter(|here| !self.has(here)).map(|_| {
+            let held = |s: &&Space| !self.tabs_of(&s.id, cx).is_empty();
+            let next = self.spaces.iter().find(held).or(self.spaces.first());
+            next.map(|s| s.id.clone())
+        });
+        let changed = folders != store.folders;
+        if moves.is_empty() && gone.is_none() && !changed {
+            return;
+        }
+        let entity = self.store.clone();
+        let window = store.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                entity.update(cx, |s, cx| {
+                    s.folders = folders;
+                    for (id, space) in moves {
+                        s.place(&id, &space, window, cx);
+                    }
+                    match gone {
+                        Some(Some(next)) => s.show_space(&next, window, cx),
+                        Some(None) => s.here = None,
+                        None => {}
+                    }
+                });
+            });
+        });
     }
 
     fn rows(&self, cx: &Context<Self>) -> Vec<AgentRow> {
@@ -330,6 +376,8 @@ impl Rail {
         match to {
             Some(id) => self.store.update(cx, |s, cx| s.activate(&id, window, cx)),
             None => {
+                self.store
+                    .update(cx, |s, cx| s.show_space(space, window, cx));
                 let Some(path) = self
                     .spaces
                     .iter()
@@ -377,7 +425,10 @@ impl Rail {
 
     fn front_space(&self, cx: &Context<Self>) -> Option<String> {
         let store = self.store.read(cx);
-        self.space_of.get(store.active.as_ref()?).cloned()
+        store
+            .here
+            .clone()
+            .or_else(|| self.space_of.get(store.active.as_ref()?).cloned())
     }
 
     /// Shows the workspace above or below the one in front, in the order the column lists them.
@@ -1055,13 +1106,7 @@ impl Render for Rail {
         let rows = self.rows(cx);
         let names = model::unique_names(&self.spaces, &self.at);
         let colors = model::space_colors(&self.spaces, p.spaces.len());
-        let active_space = self
-            .store
-            .read(cx)
-            .active
-            .as_ref()
-            .and_then(|id| self.space_of.get(id))
-            .cloned();
+        let active_space = self.front_space(cx);
         // the window goes by the workspace in front, as the system lists windows
         let title = match active_space.as_ref().and_then(|id| names.get(id)) {
             Some(name) => format!("{name} \u{2014} Arctri"),

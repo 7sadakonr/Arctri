@@ -173,6 +173,14 @@ pub struct Store {
     pub tabs: Vec<Tab>,
     /// Where every tab is. Changed through the methods here, which keep the rest in step.
     pub layout: Layout,
+    /// The grids of the workspaces that are not on screen (see `grids.rs`).
+    pub(crate) shelf: HashMap<String, Layout>,
+    /// The workspace whose grid is on screen.
+    pub(crate) here: Option<String>,
+    /// The folder of each workspace, as the core's `EnvPath`.
+    pub(crate) folders: HashMap<String, Value>,
+    /// Whether each workspace had its right-hand panel open.
+    pub(crate) panels: HashMap<String, bool>,
     /// The open files, by tab key.
     pub files: HashMap<String, Entity<FileView>>,
     /// The open transcripts of teammates, by tab key.
@@ -190,7 +198,7 @@ pub struct Store {
     pub pinned: HashSet<String>,
     /// The session whose tab title is being typed.
     pub renaming: Option<String>,
-    window: AnyWindowHandle,
+    pub(crate) window: AnyWindowHandle,
     /// Tabs closed here, so that a late report about one does not open it again.
     closed: VecDeque<String>,
     /// Sessions the core reported that have no tab yet.
@@ -231,6 +239,10 @@ impl Store {
             default_profile_id: None,
             tabs: Vec::new(),
             layout: Layout::default(),
+            shelf: HashMap::new(),
+            here: None,
+            folders: HashMap::new(),
+            panels: HashMap::new(),
             files: HashMap::new(),
             transcripts: HashMap::new(),
             agents: HashMap::new(),
@@ -274,9 +286,8 @@ impl Store {
                 t.info.id == session && t.info.cwd.as_ref().is_some_and(|c| c.path() == cwd)
             })
         };
-        self.layout
-            .tabs
-            .values()
+        self.grids()
+            .flat_map(|grid| grid.tabs.values())
             .filter_map(|tab| match tab {
                 TabRef::File(file)
                     if self
@@ -321,6 +332,7 @@ impl Store {
             .active_session()
             .and_then(|id| self.tabs.iter().find(|t| t.info.id == id))
             .map(|t| &t.info);
+        let folder = self.here.as_ref().and_then(|s| self.folders.get(s));
         let launch = Launch {
             profile: profile.or_else(|| {
                 front
@@ -329,7 +341,8 @@ impl Store {
             }),
             cwd: front
                 .and_then(|i| i.cwd.as_ref())
-                .and_then(|c| serde_json::to_value(c).ok()),
+                .and_then(|c| serde_json::to_value(c).ok())
+                .or_else(|| folder.cloned()),
             beside: front.map(|i| i.id.clone()),
             ..Launch::default()
         };
@@ -348,6 +361,11 @@ impl Store {
             .cloned();
         let size = GridSize { cols: 80, rows: 24 };
         let scrollback = self.prefs.scrollback as usize;
+        // a terminal in the folder of the workspace on screen is that workspace's, also when another has the folder
+        let here = self
+            .here
+            .clone()
+            .filter(|s| launch.cwd.is_some() && self.folders.get(s) == launch.cwd.as_ref());
         cx.spawn_in(window, async move |this, cx| {
             let opened = async {
                 // the first tab may be asked for before the shells are known
@@ -373,6 +391,9 @@ impl Store {
                 }
                 if let Some(cwd) = &launch.cwd {
                     spec["cwd"] = cwd.clone();
+                }
+                if let Some(here) = &here {
+                    spec["spaceId"] = json!(here);
                 }
                 // the workspace's own folder, for when the one followed from the tab in front is gone
                 let mut home = None;
@@ -470,8 +491,12 @@ impl Store {
             return self.activate(&info.id.clone(), window, cx);
         }
         let id = info.id.clone();
+        let space = info.space_id.clone().filter(|_| !self.aux);
         self.push_tab(info, size, scrollback, Vec::new(), window, cx);
         self.error = None;
+        if let Some(space) = space {
+            self.swap_to(&space, cx);
+        }
         self.layout
             .insert_tab(TabRef::session(&id), None, None, true);
         self.sync(window, cx);
@@ -524,7 +549,19 @@ impl Store {
         let front = self.layout.active_session().map(str::to_string);
         let placement = info.placement.clone();
         let (size, scrollback) = self.new_grid();
-        self.add_tab(info, size, scrollback, window, cx);
+        // one of another workspace goes to its grid, and the workspace on screen stays
+        let elsewhere = info
+            .space_id
+            .clone()
+            .filter(|s| self.here.as_ref().is_some_and(|here| here != s));
+        match &elsewhere {
+            Some(space) => {
+                self.push_tab(info, size, scrollback, Vec::new(), window, cx);
+                self.grid_of(space)
+                    .insert_tab(TabRef::session(&id), None, None, true);
+            }
+            None => self.add_tab(info, size, scrollback, window, cx),
+        }
         if let Some(p) = placement {
             let edge = match p.edge {
                 arctri_core::types::Edge::Right => Edge::Right,
@@ -532,15 +569,14 @@ impl Store {
             };
             let key = layout::session_key(&id);
             let beside = layout::session_key(&p.beside);
-            self.arrange(
-                |l| {
-                    l.close_tab(&key);
-                    l.insert_beside(TabRef::session(&id), &beside, edge);
-                },
-                window,
-                cx,
-            );
+            let grid = match &elsewhere {
+                Some(space) => self.grid_of(space),
+                None => &mut self.layout,
+            };
+            grid.close_tab(&key);
+            grid.insert_beside(TabRef::session(&id), &beside, edge);
         }
+        self.sync(window, cx);
         if self.awaited.as_deref() == Some(id.as_str()) {
             self.awaited = None;
             self.activate(&id, window, cx);
@@ -615,8 +651,12 @@ impl Store {
                 }
             });
         }
-        self.files
-            .retain(|key, _| self.layout.tabs.contains_key(key));
+        // a view out of sight may hold unsaved changes: only a tab in no grid at all loses its view
+        self.files.retain(|key, _| {
+            std::iter::once(&self.layout)
+                .chain(self.shelf.values())
+                .any(|grid| grid.tabs.contains_key(key))
+        });
         self.follow_transcripts(cx);
         self.focus_front(window, cx);
         cx.notify();
@@ -624,9 +664,15 @@ impl Store {
 
     /// A view for every transcript tab, and none for the closed ones.
     fn follow_transcripts(&mut self, cx: &mut Context<Self>) {
-        self.transcripts
-            .retain(|key, _| self.layout.tabs.contains_key(key));
-        for tab in self.layout.tabs.values() {
+        self.transcripts.retain(|key, _| {
+            std::iter::once(&self.layout)
+                .chain(self.shelf.values())
+                .any(|grid| grid.tabs.contains_key(key))
+        });
+        for tab in std::iter::once(&self.layout)
+            .chain(self.shelf.values())
+            .flat_map(|grid| grid.tabs.values())
+        {
             if let TabRef::Transcript {
                 key,
                 session_id,
@@ -677,6 +723,10 @@ impl Store {
     /// Shows the terminal of a session and gives it the keyboard.
     pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = layout::session_key(id);
+        let away = self.shelf.iter().find(|(_, g)| g.tabs.contains_key(&key));
+        if let Some(space) = away.map(|(space, _)| space.clone()) {
+            self.swap_to(&space, cx);
+        }
         self.arrange(|l| l.reveal(&key), window, cx);
     }
 
@@ -688,6 +738,10 @@ impl Store {
     /// Opens a file of a session's folder, or a diff of it, in a tab.
     pub fn open_file(&mut self, file: OpenFile, window: &mut Window, cx: &mut Context<Self>) {
         let key = layout::file_key(&file.session_id, &file.rel);
+        let session = layout::session_key(&file.session_id);
+        if !self.layout.tabs.contains_key(&session) {
+            self.activate(&file.session_id.clone(), window, cx);
+        }
         self.layout.open_file(file);
         let Some(TabRef::File(tab)) = self.layout.tabs.get(&key).cloned() else {
             return;
@@ -712,7 +766,9 @@ impl Store {
         let session = view.read(cx).tab.session_id.clone();
         cx.subscribe(&view, move |store, view, _: &FileEvent, cx| {
             if view.read(cx).is_dirty() {
-                store.layout.keep(&edited);
+                for grid in store.grids_mut() {
+                    grid.keep(&edited);
+                }
             }
             store.report_unsaved(&session, cx);
             cx.notify();
@@ -796,7 +852,7 @@ impl Store {
 
     /// Ends a session, and closes the files and transcripts that belong to it.
     pub fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let keys = self.layout.keys_of_session(id);
+        let keys = self.keys_of(id);
         let id = id.to_string();
         self.unless_unsaved(&keys.clone(), window, cx, move |store, window, cx| {
             store.backend.send("session:close", json!({ "id": id }));
@@ -807,15 +863,8 @@ impl Store {
             store.tabs.retain(|t| t.info.id != id);
             store.agents.remove(&id);
             store.pinned.remove(&id);
-            store.arrange(
-                |l| {
-                    for key in &keys {
-                        l.close_tab(key);
-                    }
-                },
-                window,
-                cx,
-            );
+            store.lift(&id);
+            store.sync(window, cx);
         });
     }
 

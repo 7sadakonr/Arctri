@@ -62,7 +62,9 @@ async fn updatable(
     }
     let repo = snap["repoId"].as_str()?;
     let ids: Vec<String> = this
-        .update(cx, |s, _| s.tabs.iter().map(|t| t.info.id.clone()).collect())
+        .update(cx, |s, _| {
+            s.tabs.iter().map(|t| t.info.id.clone()).collect()
+        })
         .ok()?;
     for id in ids {
         let status = backend.call("git:syncStatus", json!({ "sessionId": id }));
@@ -134,9 +136,7 @@ async fn before_work(
         let shown = this.update_in(cx, |_, window, cx| {
             let text = match &failed {
                 None => t(cx, "sync.updated"),
-                Some((code, reason)) => {
-                    tf(cx, &format!("sync.err.{code}"), &[("reason", reason)])
-                }
+                Some((code, reason)) => tf(cx, &format!("sync.err.{code}"), &[("reason", reason)]),
             };
             crate::ui::notify::toast(text, None, window, cx);
         });

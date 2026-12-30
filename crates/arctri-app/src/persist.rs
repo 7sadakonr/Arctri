@@ -4,7 +4,7 @@
 use crate::backend::Backend;
 use crate::layout::blocks_store;
 use crate::layout::snapshot::{self, restore_plan, Pane, Plan, Snapshot};
-use crate::layout::{Layout, TabRef};
+use crate::layout::{self, Layout, TabRef};
 use crate::store::Store;
 use crate::terminal::blocks::{Block, Status};
 use crate::terminal::session::GridSize;
@@ -53,26 +53,29 @@ fn now() -> i64 {
 
 /// Everything a save needs, copied off the windows.
 struct State {
-    layout: Layout,
+    /// The grid of each workspace of the main window, the one on screen first.
+    grids: Vec<(Option<String>, Layout)>,
     sessions: Vec<SessionInfo>,
 }
 
 fn state(cx: &App) -> State {
-    let mut layout = Layout::default();
+    let mut grids = Vec::new();
     let mut sessions = Vec::new();
     for (i, store) in windows::stores(cx).iter().enumerate() {
         let store = store.read(cx);
         if i == 0 {
-            layout = store.layout.clone();
-        } else {
-            // the tabs of other windows come back as tabs of the main one
-            for tab in &store.tabs {
-                layout.ensure_session(&tab.info.id);
-            }
+            grids.push((store.here.clone(), store.layout.clone()));
+            grids.extend(
+                store
+                    .shelf
+                    .iter()
+                    .map(|(space, grid)| (Some(space.clone()), grid.clone())),
+            );
         }
+        // the tabs of other windows come back as tabs of the main one
         sessions.extend(store.tabs.iter().map(|t| t.info.clone()));
     }
-    State { layout, sessions }
+    State { grids, sessions }
 }
 
 /// The snapshot of each workspace, `saved_at` left at 0 so that two can be compared.
@@ -88,8 +91,12 @@ fn snapshots(
             .map(|sp| sp.id.clone())
             .or_else(|| s.space_id.clone())
     };
-    let known: HashSet<&str> = state.sessions.iter().map(|s| s.id.as_str()).collect();
-    let window = state.layout.only(&known);
+    let in_front = state.grids.first().and_then(|(space, grid)| {
+        space.clone().or_else(|| {
+            let id = grid.active_session()?;
+            space_of(state.sessions.iter().find(|s| s.id == id)?)
+        })
+    });
     spaces
         .iter()
         .map(|space| {
@@ -98,10 +105,28 @@ fn snapshots(
                 .iter()
                 .filter(|s| space_of(s).as_ref() == Some(&space.id))
                 .collect();
-            let mut snap = snapshot::build(&state.layout, &own, 0);
+            // its own grid, else (no grid is named yet, or a tab is in another window) the one that has its tabs
+            let named = state
+                .grids
+                .iter()
+                .find(|(id, _)| id.as_ref() == Some(&space.id));
+            let holding = || {
+                state.grids.iter().find(|(_, grid)| {
+                    own.iter()
+                        .any(|s| grid.tabs.contains_key(&layout::session_key(&s.id)))
+                })
+            };
+            let mut grid = named
+                .or_else(holding)
+                .map_or_else(Layout::default, |(_, grid)| grid.clone());
+            for info in &own {
+                grid.ensure_session(&info.id);
+            }
+            let mut snap = snapshot::build(&grid, &own, 0);
             snap.ui = ui.get(&space.id).cloned();
             // an empty workspace must not hold on to a grid
-            snap.window = (!snap.panes.is_empty()).then(|| window.clone());
+            let front = in_front.as_ref() == Some(&space.id) && !snap.panes.is_empty();
+            snap.window = front.then(|| snap.layout.clone());
             (space.id.clone(), snap)
         })
         .collect()
@@ -253,27 +278,20 @@ pub fn save_now(cx: &mut App) {
     let _ = futures::executor::block_on(done);
 }
 
-/// The grid to put the reopened tabs back in.
-fn arrangement(found: &[(Space, Snapshot)]) -> Layout {
-    let whole = found
+/// The grid of each workspace to put the reopened tabs back in, the one that was in front first.
+fn arrangement(found: &[(Space, Snapshot)]) -> Vec<(String, Layout)> {
+    let front = found
         .iter()
-        .filter_map(|(_, s)| Some((s.saved_at, s.window.as_ref()?)))
-        .max_by_key(|(at, _)| *at)
-        .map(|(_, l)| l.clone());
-    // the old app saved one grid per workspace: the first is shown, the others' tabs join it
-    let mut grid = whole.unwrap_or_else(|| {
-        found
-            .first()
-            .map_or_else(Layout::default, |(_, s)| s.layout.clone())
-    });
-    for (_, snap) in found {
-        for tab in snap.layout.tabs.values() {
-            if !grid.tabs.contains_key(tab.key()) {
-                grid.insert_tab(tab.clone(), None, None, false);
-            }
-        }
-    }
-    grid
+        .filter(|(_, s)| s.window.is_some())
+        .max_by_key(|(_, s)| s.saved_at)
+        .map(|(space, _)| space.id.clone());
+    let mut grids: Vec<(String, Layout)> = found
+        .iter()
+        .filter(|(_, s)| !s.layout.tabs.is_empty())
+        .map(|(space, s)| (space.id.clone(), s.layout.clone()))
+        .collect();
+    grids.sort_by_key(|(id, _)| Some(id) != front.as_ref());
+    grids
 }
 
 async fn create(backend: &Backend, spec: Value) -> Option<SessionInfo> {
@@ -384,7 +402,7 @@ pub fn reopen_closed(store: &Entity<Store>, window: &mut gpui::Window, cx: &mut 
                 store.update(cx, |s, cx| {
                     let id = info.id.clone();
                     s.push_tab(info, SIZE, scrollback, Vec::new(), window, cx);
-                    s.layout.ensure_session(&id);
+                    s.grid_of(&space.id).ensure_session(&id);
                 })
             });
             if added.is_err() {
@@ -517,23 +535,42 @@ async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncA
         }
     }
 
-    let grid = arrangement(&found).remap(&ids);
+    let mut grids = arrangement(&found);
+    for (_, grid) in &mut grids {
+        *grid = grid.remap(&ids);
+    }
     window
         .update(cx, |_, window, cx| {
             store.update(cx, |s, cx| {
                 // tabs opened while this ran stay
-                let opened = std::mem::replace(&mut s.layout, grid);
+                let mut grids = grids.into_iter();
+                let opened = match grids.next() {
+                    Some((space, grid)) => {
+                        s.here = Some(space);
+                        std::mem::replace(&mut s.layout, grid)
+                    }
+                    None => std::mem::take(&mut s.layout),
+                };
+                s.shelf.extend(grids);
                 for tab in opened.tabs.values() {
                     s.layout.insert_tab(tab.clone(), None, None, false);
                 }
-                let sessions: Vec<String> = s.tabs.iter().map(|t| t.info.id.clone()).collect();
-                for id in &sessions {
-                    s.layout.ensure_session(id);
+                // one that no saved grid holds goes to its workspace's
+                let lost: Vec<(String, Option<String>)> = s
+                    .tabs
+                    .iter()
+                    .filter(|t| s.keys_of(&t.info.id).is_empty())
+                    .map(|t| (t.info.id.clone(), t.info.space_id.clone()))
+                    .collect();
+                for (id, space) in lost {
+                    match space {
+                        Some(space) => s.grid_of(&space).ensure_session(&id),
+                        None => s.layout.ensure_session(&id),
+                    }
                 }
                 let files: Vec<_> = s
-                    .layout
-                    .tabs
-                    .values()
+                    .grids()
+                    .flat_map(|grid| grid.tabs.values())
                     .filter_map(|t| match t {
                         TabRef::File(f) if !s.files.contains_key(&f.key) => Some(f.clone()),
                         _ => None,
@@ -608,18 +645,20 @@ mod tests {
         let g = layout.focused.clone().unwrap();
         layout.drop_on_edge("s:b", &g, crate::layout::Edge::Right, 0.5);
         let state = State {
-            layout,
+            grids: vec![(None, layout)],
             sessions: vec![info("a"), info("b")],
         };
         (state, vec![space("one", &["a"]), space("two", &["b"])])
     }
 
     #[test]
-    fn each_workspace_holds_its_tabs_and_the_whole_grid_comes_back() {
-        let (state, spaces) = two_spaces();
+    fn each_workspace_holds_its_tabs_and_the_one_in_front_comes_back_first() {
+        let (mut state, spaces) = two_spaces();
+        state.grids[0].0 = Some("two".into());
         let snaps = snapshots(&state, &spaces, &HashMap::new());
         assert_eq!(snaps["one"].panes.len(), 1);
         assert_eq!(snaps["one"].layout.group_ids().len(), 1);
+        assert!(snaps["one"].window.is_none() && snaps["two"].window.is_some());
         let found: Vec<(Space, Snapshot)> = spaces
             .iter()
             .map(|s| {
@@ -627,18 +666,10 @@ mod tests {
                 (s.clone(), snapshot::parse(&text).unwrap())
             })
             .collect();
-        assert_eq!(arrangement(&found), state.layout);
-        // what the old app saved has no whole grid: the tabs of the others join the first
-        let old: Vec<(Space, Snapshot)> = found
-            .into_iter()
-            .map(|(space, mut s)| {
-                s.window = None;
-                (space, s)
-            })
-            .collect();
-        let grid = arrangement(&old);
-        assert_eq!(grid.group_ids().len(), 1);
-        assert_eq!(grid.tabs.len(), 2);
+        let grids = arrangement(&found);
+        let order: Vec<&str> = grids.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(order, ["two", "one"]);
+        assert!(grids.iter().all(|(_, g)| g.tabs.len() == 1));
     }
 
     #[test]

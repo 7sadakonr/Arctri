@@ -189,11 +189,11 @@ fn take(
 ) -> Option<Parcel> {
     let at = store.tabs.iter().position(|t| t.info.id == id)?;
     let tab = store.tabs.remove(at);
-    let keys = store.layout.keys_of_session(id);
-    let files = keys
+    let files = store
+        .lift(id)
         .iter()
-        .filter_map(|key| match store.layout.tabs.get(key) {
-            Some(TabRef::File(f)) => Some(OpenFile {
+        .filter_map(|tab| match tab {
+            TabRef::File(f) => Some(OpenFile {
                 session_id: f.session_id.clone(),
                 rel: f.rel.clone(),
                 mode: f.mode,
@@ -210,15 +210,7 @@ fn take(
         pinned: store.pinned.remove(id),
         files,
     };
-    store.arrange(
-        |l| {
-            for key in &keys {
-                l.close_tab(key);
-            }
-        },
-        window,
-        cx,
-    );
+    store.sync(window, cx);
     Some(parcel)
 }
 
@@ -318,8 +310,7 @@ pub fn move_session(from: Entity<Store>, id: String, to: To, cx: &mut App) {
     cx.defer(move |cx| {
         let unsaved = {
             let s = from.read(cx);
-            s.layout
-                .keys_of_session(&id)
+            s.keys_of(&id)
                 .iter()
                 .any(|k| s.files.get(k).is_some_and(|f| f.read(cx).is_dirty()))
         };

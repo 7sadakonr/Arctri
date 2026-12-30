@@ -49,7 +49,7 @@ pub struct Snapshot {
     /// The old app's side panel of this workspace; carried through untouched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui: Option<Value>,
-    /// This app shows every workspace in one grid: the whole of it, so that it comes back as it was.
+    /// Set on the workspace that was in front when saved: its grid again, so that it comes back first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Layout>,
 }
