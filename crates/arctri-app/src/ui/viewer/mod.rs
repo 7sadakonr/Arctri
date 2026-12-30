@@ -20,7 +20,7 @@ use gpui::{
     SharedString, Task, Window,
 };
 use gpui_component::diff::{DiffFile, DiffMode, DiffState};
-use gpui_component::input::{EditorState, InputEvent, Rope};
+use gpui_component::input::{EditorState, InputEvent, Position, Rope};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -138,6 +138,8 @@ pub struct FileView {
     outline: bool,
     /// Lines added and deleted against HEAD, when the file differs.
     changes: Option<(u64, u64)>,
+    /// The line and column (from 1) to put the cursor on once the text is there.
+    jump: Option<(u32, u32)>,
     preview_task: Option<Task<()>>,
     poll_task: Option<Task<()>>,
 }
@@ -261,6 +263,7 @@ impl FileView {
             actual_size: false,
             outline: false,
             changes: None,
+            jump: None,
             preview_task: None,
             poll_task: None,
         };
@@ -290,6 +293,32 @@ impl FileView {
             cx.defer_in(window, |this, window, cx| this.switched(window, cx));
         }
         cx.notify();
+    }
+
+    /// Puts the cursor on a line and column (from 1), as soon as the text has been read.
+    pub fn go_to(&mut self, at: (u32, u32), window: &mut Window, cx: &mut Context<Self>) {
+        self.jump = Some(at);
+        // a line number means the source, not the rendered page
+        if kind::is_markdown(self.tab.file_path()) && self.md_mode == MdMode::Preview {
+            self.md_mode = MdMode::Source;
+        }
+        if !self.loading {
+            self.apply_jump(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn apply_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = &self.text else {
+            return;
+        };
+        let Some((line, column)) = self.jump.take() else {
+            return;
+        };
+        text.state.update(cx, |state, cx| {
+            let at = Position::new(line.saturating_sub(1), column.saturating_sub(1));
+            state.set_cursor_position(at, window, cx);
+        });
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -471,6 +500,10 @@ impl FileView {
         }
         if fresh && self.focus_handle.is_focused(window) {
             self.focus_content(window, cx);
+        }
+        if self.jump.is_some() {
+            // the editor has to have been laid out once before it can scroll
+            cx.defer_in(window, |this, window, cx| this.apply_jump(window, cx));
         }
     }
 

@@ -3,7 +3,7 @@
 #[derive(Debug, PartialEq)]
 pub enum Link {
     Url(String),
-    /// A path as written, without the `:line:column` that followed it.
+    /// A path as written, with the `:line:column` that followed it, if any ([`split_line`] takes them apart).
     Path(String),
 }
 
@@ -60,14 +60,9 @@ pub fn find(line: &str, at: usize) -> Option<Link> {
 }
 
 fn path(word: &str) -> Option<String> {
-    let mut word = trim_end(word.trim_start_matches(['(', '[', '{', '@', '=']));
-    // `src/a.rs:12:3`
-    while let Some((head, tail)) = word.rsplit_once(':') {
-        if tail.is_empty() || !tail.chars().all(|c| c.is_ascii_digit()) {
-            break;
-        }
-        word = head;
-    }
+    let written = trim_end(word.trim_start_matches(['(', '[', '{', '@', '=']));
+    let word = bare(written);
+    let suffix = &written[word.len()..];
     // git's `a/` and `b/` in a diff header name no folder of the project
     let word = word
         .strip_prefix("a/")
@@ -80,7 +75,32 @@ fn path(word: &str) -> Option<String> {
             && !ext.chars().all(|c| c.is_ascii_digit())
     });
     let looks = (word.contains('/') || named) && !word.contains("://") && word.len() < 1024;
-    (looks && !word.trim_matches(['/', '.']).is_empty()).then(|| word.to_string())
+    (looks && !word.trim_matches(['/', '.']).is_empty()).then(|| format!("{word}{suffix}"))
+}
+
+/// `src/a.rs:12:3` without the numbers.
+fn bare(mut word: &str) -> &str {
+    while let Some((head, tail)) = word.rsplit_once(':') {
+        if tail.is_empty() || !tail.chars().all(|c| c.is_ascii_digit()) {
+            break;
+        }
+        word = head;
+    }
+    word
+}
+
+/// A clicked path and the line and column (both counted from 1) written after it.
+pub fn split_line(written: &str) -> (&str, Option<(u32, u32)>) {
+    let path = bare(written);
+    let mut numbers = written[path.len()..]
+        .split(':')
+        .skip(1)
+        .map(str::parse::<u32>);
+    let at = match numbers.next() {
+        Some(Ok(line)) => Some((line, numbers.next().and_then(Result::ok).unwrap_or(1))),
+        _ => None,
+    };
+    (path, at)
 }
 
 /// `written` as a path under `root`, from a shell that stands in `base`; `None` when it leads outside `root`.
@@ -125,7 +145,10 @@ mod tests {
     #[test]
     fn paths_lose_line_numbers_and_diff_prefixes() {
         let path = |p: &str| Some(Link::Path(p.into()));
-        assert_eq!(at(" --> src/main.rs:12:5", "main"), path("src/main.rs"));
+        assert_eq!(at(" --> src/main.rs:12:5", "main"), path("src/main.rs:12:5"));
+        assert_eq!(split_line("src/main.rs:12:5"), ("src/main.rs", Some((12, 5))));
+        assert_eq!(split_line("a.py:7"), ("a.py", Some((7, 1))));
+        assert_eq!(split_line("a.py"), ("a.py", None));
         assert_eq!(at("+++ b/ไทย/a.txt", "a.txt"), path("ไทย/a.txt"));
         assert_eq!(at("open notes.md.", "notes"), path("notes.md"));
         assert_eq!(at("version 1.2.3 ok", "1.2"), None);

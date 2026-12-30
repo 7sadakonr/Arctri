@@ -1092,6 +1092,7 @@ impl Store {
             return;
         };
         let home = std::env::var("HOME").ok();
+        let (written, at) = links::split_line(written);
         let Some(rel) = links::relative(written, base, &root, home.as_deref()) else {
             let full = std::path::PathBuf::from(written);
             if full.is_absolute() {
@@ -1126,7 +1127,11 @@ impl Store {
                     rev: None,
                     preview: true,
                 };
+                let key = layout::file_key(&file.session_id, &file.rel);
                 store.open_file(file, window, cx);
+                if let (Some(at), Some(view)) = (at, store.files.get(&key)) {
+                    view.update(cx, |view, cx| view.go_to(at, window, cx));
+                }
             });
         })
         .detach();
