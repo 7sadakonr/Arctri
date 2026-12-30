@@ -57,7 +57,7 @@ pub fn release_page(version: &str) -> String {
 }
 
 /// Blocking: not for the main thread.
-fn fetch(beta: bool) -> Phase {
+fn fetch(feed: &str, beta: bool) -> Phase {
     let failed = |e: ureq::Error| {
         Phase::Failed(match e {
             ureq::Error::StatusCode(404) => "update.error.not-found",
@@ -72,7 +72,7 @@ fn fetch(beta: bool) -> Phase {
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    let answer = ureq::get(FEED)
+    let answer = ureq::get(feed)
         .config()
         .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(30)))
@@ -100,7 +100,7 @@ pub fn check(store: &Entity<Store>, cx: &mut App) -> Task<()> {
     let beta = beta(store.read(cx).prefs.updates.channel.as_deref(), VERSION);
     let (send, found) = futures::channel::oneshot::channel();
     std::thread::spawn(move || {
-        let _ = send.send(fetch(beta));
+        let _ = send.send(fetch(FEED, beta));
     });
     let store = store.clone();
     cx.spawn(async move |cx| {
@@ -157,5 +157,53 @@ mod tests {
         assert_eq!(newest(&releases, "1.1.0", true), None);
         assert!(beta(None, "1.0.0-beta"));
         assert!(!beta(Some("stable"), "1.0.0-beta"));
+    }
+
+    /// Answers one request with `status` and `body`, and gives the address to ask.
+    fn feed(status: &'static str, body: &'static str) -> String {
+        use std::io::{BufRead, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/releases", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+            while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+            let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\n");
+            let length = body.len();
+            write!(
+                stream,
+                "{head}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+        });
+        address
+    }
+
+    #[test]
+    fn a_check_says_available_up_to_date_or_what_failed() {
+        let newer = r#"[{"tag_name":"v99.0.0"},{"tag_name":"v100.0.0-beta.1","prerelease":true}]"#;
+        assert_eq!(
+            fetch(&feed("200 OK", newer), false),
+            Phase::Available("99.0.0".into())
+        );
+        assert_eq!(
+            fetch(&feed("200 OK", newer), true),
+            Phase::Available("100.0.0-beta.1".into())
+        );
+        let older = r#"[{"tag_name":"v0.1.0"}]"#;
+        assert_eq!(fetch(&feed("200 OK", older), true), Phase::UpToDate);
+        assert_eq!(
+            fetch(&feed("404 Not Found", "{}"), false),
+            Phase::Failed("update.error.not-found")
+        );
+        assert_eq!(
+            fetch(&feed("500 Internal Server Error", "{}"), false),
+            Phase::Failed("update.error.unknown")
+        );
+        // nothing listens on port 1
+        assert_eq!(
+            fetch("http://127.0.0.1:1/releases", false),
+            Phase::Failed("update.error.offline")
+        );
     }
 }

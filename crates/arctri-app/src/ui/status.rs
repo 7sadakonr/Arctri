@@ -261,7 +261,7 @@ fn reduced_motion() -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(test)))]
 fn reduced_motion() -> bool {
     false
 }
@@ -349,7 +349,8 @@ mod tests {
     fn spinners_turn_and_stop_with_reduced_motion(cx: &mut gpui::TestAppContext) {
         assert_eq!(spin(true, cx), 0);
         // the still clock is asked for again only after a while
-        cx.executor().advance_clock(std::time::Duration::from_secs(5));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
         cx.run_until_parked();
         assert!(spin(false, cx) >= 5);
     }
