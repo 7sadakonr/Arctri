@@ -1,17 +1,18 @@
 //! The column at the left (`features/spaces`): the workspaces, one per folder, and below them the agents that are
 //! running.
+mod menus;
 mod model;
 mod team;
 
-use super::actions::OpenSettings;
+use super::actions::{OpenSettings, RenameTab};
 use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
 use crate::store::{CoreEvent, Store};
 use arctri_core::types::{Space, SpaceKind, SpaceState};
 use gpui::{
-    div, prelude::*, AnyElement, Context, DragMoveEvent, Empty, Entity, Hsla, MouseButton,
-    PromptButton, PromptLevel, SharedString, Window,
+    div, prelude::*, AnyElement, Context, DragMoveEvent, Empty, Entity, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, PromptButton, PromptLevel, SharedString, Window,
 };
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
@@ -51,6 +52,10 @@ pub struct Rail {
     teams: team::Teams,
     front: Option<String>,
     renaming: Option<String>,
+    /// What the keyboard moves between.
+    row_focus: HashMap<String, FocusHandle>,
+    /// The title the window was last given.
+    title: String,
     renaming_since: Instant,
     name: Entity<InputState>,
     folded: HashSet<Five>,
@@ -127,6 +132,8 @@ impl Rail {
             teams: team::Teams::default(),
             front: None,
             renaming: None,
+            row_focus: HashMap::new(),
+            title: String::new(),
             renaming_since: Instant::now(),
             name,
             folded: HashSet::new(),
@@ -256,6 +263,7 @@ impl Rail {
             })
             .detach();
         }
+        self.sort_grids(cx);
         // the folder and branch of the tab in front of each workspace (else of the one last there)
         if let Some(id) = &active {
             if let Some(space) = self.space_of.get(id) {
@@ -275,6 +283,51 @@ impl Rail {
             }
         }
         self.tick(cx);
+    }
+
+    /// Keeps the grid of each workspace to its own tabs, and leaves one that is gone.
+    fn sort_grids(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let folders: HashMap<String, Value> = self
+            .spaces
+            .iter()
+            .filter_map(|s| Some((s.id.clone(), serde_json::to_value(&s.path).ok()?)))
+            .collect();
+        let active = store.active.clone();
+        let mut moves: Vec<(String, String)> = store
+            .tabs
+            .iter()
+            .filter_map(|t| Some((t.info.id.clone(), self.space_of.get(&t.info.id)?.clone())))
+            .filter(|(id, space)| self.has(space) && !store.is_in(id, space))
+            .collect();
+        // the one in front first: it names the grid on screen
+        moves.sort_by_key(|(id, _)| Some(id) != active.as_ref());
+        let gone = store.here.as_ref().filter(|here| !self.has(here)).map(|_| {
+            let held = |s: &&Space| !self.tabs_of(&s.id, cx).is_empty();
+            let next = self.spaces.iter().find(held).or(self.spaces.first());
+            next.map(|s| s.id.clone())
+        });
+        let changed = folders != store.folders;
+        if moves.is_empty() && gone.is_none() && !changed {
+            return;
+        }
+        let entity = self.store.clone();
+        let window = store.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                entity.update(cx, |s, cx| {
+                    s.folders = folders;
+                    for (id, space) in moves {
+                        s.place(&id, &space, window, cx);
+                    }
+                    match gone {
+                        Some(Some(next)) => s.show_space(&next, window, cx),
+                        Some(None) => s.here = None,
+                        None => {}
+                    }
+                });
+            });
+        });
     }
 
     fn rows(&self, cx: &Context<Self>) -> Vec<AgentRow> {
@@ -324,6 +377,8 @@ impl Rail {
         match to {
             Some(id) => self.store.update(cx, |s, cx| s.activate(&id, window, cx)),
             None => {
+                self.store
+                    .update(cx, |s, cx| s.show_space(space, window, cx));
                 let Some(path) = self
                     .spaces
                     .iter()
@@ -371,7 +426,10 @@ impl Rail {
 
     fn front_space(&self, cx: &Context<Self>) -> Option<String> {
         let store = self.store.read(cx);
-        self.space_of.get(store.active.as_ref()?).cloned()
+        store
+            .here
+            .clone()
+            .or_else(|| self.space_of.get(store.active.as_ref()?).cloned())
     }
 
     /// Shows the workspace above or below the one in front, in the order the column lists them.
@@ -582,6 +640,9 @@ impl Rail {
             {
                 return;
             }
+            if !delete {
+                let _ = this.update(cx, |this, cx| this.remember(&id, cx));
+            }
             let done = if delete {
                 backend.call("spaces:remove", json!({ "id": id, "force": true }))
             } else {
@@ -703,11 +764,40 @@ impl Rail {
         let (id, menu_id, current) = (space.id.clone(), space.id.clone(), name.clone());
         let project = space.kind == SpaceKind::Project;
         // only a worktree that is ready and knows where it came from can be merged back
+        let git = !branch.is_empty();
         let merge_into =
             (worktree && space.state == SpaceState::Ready && !space.base_branch.is_empty())
                 .then(|| space.base_branch.clone());
+        let focus = self
+            .row_focus
+            .entry(space.id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let key_id = space.id.clone();
+        let rename_id = space.id.clone();
         div()
             .id(("space", i))
+            .when(!renaming, |s| {
+                s.track_focus(&focus)
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "up" => this.focus_row(&key_id, -1, window, cx),
+                            "down" => this.focus_row(&key_id, 1, window, cx),
+                            "enter" => this.select(&key_id, window, cx),
+                            "delete" | "backspace" => this.close(key_id.clone(), false, window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+                    // F2 on a row renames the workspace, not the tab in front
+                    .on_action(cx.listener(move |this, _: &RenameTab, window, cx| {
+                        let name = this.name_of(&rename_id);
+                        this.start_rename(rename_id.clone(), name, window, cx);
+                    }))
+            })
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|s| s.border_color(p.fg))
             .w_full()
             .h(sz(40.0))
             .flex_none()
@@ -797,7 +887,12 @@ impl Rail {
                     menu.item(entry("spaces.menu.duplicate", |this, id, window, cx| {
                         this.make("spaces:duplicate", json!({ "id": id }), window, cx);
                     }))
-                    .item(entry("spaces.menu.newWorktree", |this, id, window, cx| {
+                } else {
+                    menu
+                };
+                // only a git folder has worktrees
+                let menu = if project && git {
+                    menu.item(entry("spaces.menu.newWorktree", |this, id, window, cx| {
                         let name = this.name_of(&id);
                         super::worktree::new_worktree(this.store.clone(), id, &name, window, cx);
                     }))
@@ -1020,13 +1115,16 @@ impl Render for Rail {
         let rows = self.rows(cx);
         let names = model::unique_names(&self.spaces, &self.at);
         let colors = model::space_colors(&self.spaces, p.spaces.len());
-        let active_space = self
-            .store
-            .read(cx)
-            .active
-            .as_ref()
-            .and_then(|id| self.space_of.get(id))
-            .cloned();
+        let active_space = self.front_space(cx);
+        // the window goes by the workspace in front, as the system lists windows
+        let title = match active_space.as_ref().and_then(|id| names.get(id)) {
+            Some(name) => format!("{name} \u{2014} Arctri"),
+            None => "Arctri".into(),
+        };
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
         let spaces = self.spaces.clone();
         let space_rows: Vec<AnyElement> = model::rail_tree(&spaces)
             .into_iter()
@@ -1095,16 +1193,7 @@ impl Render for Rail {
                     .pr(sz(8.0))
                     .py(sz(8.0))
                     .child(heading(t(cx, "spaces.title")))
-                    .child(
-                        icon_button("new-space", "plus", cx)
-                            .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(t(cx, "spaces.newTip"))
-                                    .build(window, cx)
-                            })
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.add_workspace(window, cx)),
-                            ),
-                    ),
+                    .child(self.new_button(cx)),
             )
             .child(
                 div()
@@ -1117,7 +1206,8 @@ impl Render for Rail {
                     .gap(sz(2.0))
                     .px(sz(6.0))
                     .children(space_rows)
-                    .children(empty),
+                    .children(empty)
+                    .child(self.empty_area(cx)),
             )
             .child(
                 div()

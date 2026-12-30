@@ -44,7 +44,7 @@ impl AppView {
             let empty = store.tabs.is_empty();
             let done = store.aux && view.had_tabs && empty && store.layout.root.is_none();
             // with no terminal to hold the keyboard, the window does
-            if store.overlay.is_none() && empty {
+            if store.overlay.is_none() && store.layout.root.is_none() {
                 window.focus(&view.focus, cx);
             }
             if done {

@@ -1,10 +1,11 @@
 //! Starting agents (`features/launcher`): the new-tab menu's entries, resume and restart, and the look at the
 //! repository before an agent starts changing files.
+use crate::backend::Backend;
 use crate::i18n::{t, tf};
 use crate::store::Store;
 use arctri_core::types::{EnvPath, SessionInfo};
 use futures::future::{select, Either};
-use gpui::{Context, PromptButton, PromptLevel, Window};
+use gpui::{AsyncWindowContext, Context, PromptButton, PromptLevel, WeakEntity, Window};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -47,6 +48,105 @@ fn warning(check: &Value, say: impl Fn(&str, &[(&str, &str)]) -> String) -> Opti
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
+/// The tab whose folder is in this repository, if the branch can be brought up to date without touching anyone's
+/// work: the update runs through such a tab.
+async fn updatable(
+    this: &WeakEntity<Store>,
+    backend: &Backend,
+    check: &Value,
+    cx: &mut AsyncWindowContext,
+) -> Option<String> {
+    let snap = &check["snapshot"];
+    if !can_update(snap) {
+        return None;
+    }
+    let repo = snap["repoId"].as_str()?;
+    let ids: Vec<String> = this
+        .update(cx, |s, _| {
+            s.tabs.iter().map(|t| t.info.id.clone()).collect()
+        })
+        .ok()?;
+    for id in ids {
+        let status = backend.call("git:syncStatus", json!({ "sessionId": id }));
+        if let Ok(Ok(status)) = status.await {
+            if status["repoId"] == repo {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+fn can_update(snap: &Value) -> bool {
+    snap["status"] == "behind"
+        && snap["dirtyOnDisk"] != true
+        && snap["activeAgent"] != true
+        && snap["unsavedInArctri"]
+            .as_array()
+            .is_none_or(|u| u.is_empty())
+}
+
+/// Asks about what `check` found; false when the agent is not to start.
+async fn before_work(
+    this: &WeakEntity<Store>,
+    backend: &Backend,
+    check: &Value,
+    cx: &mut AsyncWindowContext,
+) -> bool {
+    loop {
+        let tab = updatable(this, backend, check, cx).await;
+        let answer = this.update_in(cx, |_, window, cx| {
+            let text = warning(check, |key, params| tf(cx, key, params).to_string())?;
+            let mut buttons = vec![PromptButton::ok(t(cx, "sync.preContinue"))];
+            if tab.is_some() {
+                buttons.push(PromptButton::new(t(cx, "sync.update")));
+            }
+            buttons.push(PromptButton::cancel(t(cx, "sync.preCancel")));
+            Some(window.prompt(
+                PromptLevel::Warning,
+                &t(cx, "sync.preTitle"),
+                Some(&text),
+                &buttons,
+                cx,
+            ))
+        });
+        let answer = match answer {
+            Ok(Some(answer)) => answer.await,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        let id = match (answer, tab) {
+            (Ok(0), _) => return true,
+            (Ok(1), Some(id)) => id,
+            _ => return false,
+        };
+        let snap = &check["snapshot"];
+        let payload = json!({ "sessionId": id, "expectHead": snap["headSha"],
+                              "expectUpstream": snap["upstream"] });
+        let done = backend.call("git:updateSafe", payload).await;
+        let failed = match done {
+            Ok(Ok(r)) if r["ok"] == true => None,
+            Ok(Ok(r)) => Some((
+                r["code"].as_str().unwrap_or("FAILED").to_string(),
+                r["error"].as_str().unwrap_or_default().to_string(),
+            )),
+            Ok(Err(e)) => Some(("FAILED".to_string(), format!("{e:?}"))),
+            Err(e) => Some(("FAILED".to_string(), e.to_string())),
+        };
+        let shown = this.update_in(cx, |_, window, cx| {
+            let text = match &failed {
+                None => t(cx, "sync.updated"),
+                Some((code, reason)) => tf(cx, &format!("sync.err.{code}"), &[("reason", reason)]),
+            };
+            crate::ui::notify::toast(text, None, window, cx);
+        });
+        if failed.is_none() {
+            return shown.is_ok();
+        }
+        // the question stays, so that the person still chooses
+    }
+}
+
 impl Store {
     /// Starts an agent in a tab of its own, in `cwd` or where the default shell starts. `resume` is `last` or
     /// `picker`.
@@ -80,27 +180,8 @@ impl Store {
                 let limit = cx.background_executor().timer(Duration::from_secs(4));
                 // a check that fails or takes too long lets the agent start
                 if let Either::Left((Ok(Ok(check)), _)) = select(asked, limit).await {
-                    let answer = this.update_in(cx, |_, window, cx| {
-                        let text = warning(&check, |key, params| tf(cx, key, params).to_string())?;
-                        Some(window.prompt(
-                            PromptLevel::Warning,
-                            &t(cx, "sync.preTitle"),
-                            Some(&text),
-                            &[
-                                PromptButton::ok(t(cx, "sync.preContinue")),
-                                PromptButton::cancel(t(cx, "sync.preCancel")),
-                            ],
-                            cx,
-                        ))
-                    });
-                    match answer {
-                        Ok(Some(answer)) => {
-                            if answer.await != Ok(0) {
-                                return;
-                            }
-                        }
-                        Err(_) => return,
-                        Ok(None) => {}
+                    if !before_work(&this, &backend, &check, cx).await {
+                        return;
                     }
                 }
             }
@@ -168,6 +249,23 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clean_branch_that_is_behind_is_offered_an_update() {
+        let clean = json!({ "status": "behind", "dirtyOnDisk": false, "activeAgent": false,
+                            "unsavedInArctri": [] });
+        assert!(can_update(&clean));
+        for (key, value) in [
+            ("status", json!("diverged")),
+            ("dirtyOnDisk", json!(true)),
+            ("activeAgent", json!(true)),
+            ("unsavedInArctri", json!(["a.rs"])),
+        ] {
+            let mut snap = clean.clone();
+            snap[key] = value;
+            assert!(!can_update(&snap), "{key}");
+        }
+    }
 
     #[test]
     fn only_something_to_act_on_is_asked_about() {

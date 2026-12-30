@@ -254,6 +254,13 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
     };
 
     let mut buttons = div().flex().flex_none().gap(sz(4.0));
+    // Stop does not wait for the pointer
+    if running && !revealed {
+        let target = view.clone();
+        buttons = buttons.child(action(("stop", id), "square", cx, move |_, cx| {
+            target.update(cx, |view, cx| view.interrupt(cx));
+        }));
+    }
     if revealed {
         let command = block.command.clone();
         buttons = buttons.child(action(("copy-command", id), "copy", cx, move |_, cx| {
@@ -366,7 +373,7 @@ pub fn card(view: &Entity<TerminalView>, ix: usize, _: &mut Window, cx: &mut App
                 .when(block.used_alt_screen, |s| {
                     s.child(meta(t(cx, "block.interactive"), p.subtle))
                 })
-                .when(revealed, |s| s.child(buttons)),
+                .when(revealed || running, |s| s.child(buttons)),
         )
         .on_click({
             let view = view.clone();

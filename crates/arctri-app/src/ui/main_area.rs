@@ -248,6 +248,32 @@ impl MainArea {
         }
     }
 
+    /// A workspace whose last tab was closed stays, with a way to open a terminal in it.
+    fn empty_workspace(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let p = palette(cx);
+        let store = self.store.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(sz(12.0))
+            .text_color(p.muted)
+            .child(t(cx, "spaces.emptyTitle"))
+            .child(
+                button(
+                    "space-empty-open",
+                    t(cx, "spaces.emptyOpen"),
+                    Kind::Secondary,
+                    cx,
+                )
+                .on_click(move |_, window, cx| {
+                    store.update(cx, |s, cx| s.open_here(None, window, cx))
+                }),
+            )
+    }
+
     /// The top row above a pane: it moves the window where no tab is, and leaves room for what lies over its ends.
     fn top_row(&self, place: Place, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let store = self.store.read(cx);
@@ -654,13 +680,12 @@ impl Render for MainArea {
                     .flex()
                     .flex_col()
                     .children(row)
-                    .child(
-                        panel(cx)
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .child(self.welcome.clone()),
-                    )
+                    .child(panel(cx).flex_1().min_h_0().overflow_hidden().map(|body| {
+                        match self.store.read(cx).here {
+                            Some(_) => body.child(self.empty_workspace(cx)),
+                            None => body.child(self.welcome.clone()),
+                        }
+                    }))
                     .into_any_element()
             }
         };
