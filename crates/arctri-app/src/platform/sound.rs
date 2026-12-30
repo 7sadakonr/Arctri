@@ -1,5 +1,4 @@
 //! `features/attention/sound.ts`: Arctri's two alert sounds, synthesized and played by the system's player.
-use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Alert {
@@ -66,7 +65,7 @@ pub fn play(kind: Alert) {
 #[cfg(not(test))]
 pub fn play(kind: Alert) {
     std::thread::spawn(move || {
-        let file: PathBuf =
+        let file: std::path::PathBuf =
             std::env::temp_dir().join(format!("arctri-{kind:?}.wav").to_lowercase());
         if std::fs::write(&file, wav(kind)).is_err() {
             return;
