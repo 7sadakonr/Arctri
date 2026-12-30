@@ -324,6 +324,8 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
                     .flex()
                     .items_center()
                     .gap(sz(6.0))
+                    // a narrow tab cuts the status mark off and does not draw it over the close button
+                    .overflow_hidden()
                     .text_color(if active { p.fg } else { p.muted })
                     .when(active, |s| s.font_family(theme::FONT_MEDIUM))
                     .child(
