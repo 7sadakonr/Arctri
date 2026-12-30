@@ -5,7 +5,7 @@ use crate::layout::{self, Edge, FileMode, Layout, OpenFile, TabRef};
 use crate::platform::recent;
 use crate::terminal::links;
 use crate::terminal::session::{GridSize, Session};
-use crate::terminal::view::{Metrics, TermEvent, TerminalView};
+use crate::terminal::view::{AgentAction, Metrics, TermEvent, TerminalView};
 use crate::ui::viewer::{FileEvent, FileView};
 use arctri_core::types::{SessionInfo, ShellProfile};
 use futures::channel::mpsc::UnboundedReceiver;
@@ -325,7 +325,7 @@ impl Store {
         .detach();
     }
 
-    fn remember_project(&mut self, cwd: &Value, cx: &mut Context<Self>) {
+    pub(crate) fn remember_project(&mut self, cwd: &Value, cx: &mut Context<Self>) {
         let (Some(env), Some(path)) = (cwd["env"].as_str(), cwd["path"].as_str()) else {
             return;
         };
@@ -344,7 +344,15 @@ impl Store {
         self.set_prefs(json!({ "recentProjects": next }), cx);
     }
 
-    fn add_tab(
+    /// The size and scrollback a new terminal starts with.
+    pub(crate) fn new_grid(&self) -> (GridSize, usize) {
+        (
+            GridSize { cols: 80, rows: 24 },
+            self.prefs.scrollback as usize,
+        )
+    }
+
+    pub(crate) fn add_tab(
         &mut self,
         info: SessionInfo,
         size: GridSize,
@@ -679,6 +687,19 @@ impl Store {
                 TermEvent::OpenPath { written, base } => {
                     store.open_written(&id, written, base, window, cx)
                 }
+                TermEvent::OpenChange(rel) => {
+                    let file = OpenFile {
+                        session_id: id.clone(),
+                        rel: rel.clone(),
+                        mode: FileMode::Diff,
+                        path: None,
+                        rev: None,
+                        preview: true,
+                    };
+                    store.open_file(file, window, cx);
+                }
+                TermEvent::Agent(action) => store.agent_action(&id, *action, window, cx),
+                TermEvent::AgentTyped => store.warn_stale(id.clone(), window, cx),
                 TermEvent::ConfirmPaste(text) => Store::confirm_paste(view, text, window, cx),
                 TermEvent::Clipboard(text) => {
                     if store.prefs.osc52 {
@@ -688,6 +709,39 @@ impl Store {
             },
         )
         .detach();
+    }
+
+    fn agent_action(
+        &mut self,
+        id: &str,
+        action: AgentAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(info) = self
+            .tabs
+            .iter()
+            .find(|t| t.info.id == id)
+            .map(|t| t.info.clone())
+        else {
+            return;
+        };
+        let agent = info.agent_in_tab().map(|a| a.as_str().to_string());
+        match (action, agent) {
+            (AgentAction::Resume, Some(agent)) => {
+                self.start_agent(agent, Some("last"), info.cwd, window, cx)
+            }
+            (AgentAction::Restart, Some(agent)) => {
+                self.start_agent(agent, None, info.cwd, window, cx);
+                self.close_tab(id, window, cx);
+            }
+            (AgentAction::Close, _) => self.close_tab(id, window, cx),
+            (AgentAction::OpenShell, _) => {
+                let cwd = info.cwd.map(|c| c.path().to_string());
+                self.open_terminal(cwd, window, cx);
+            }
+            _ => {}
+        }
     }
 
     fn confirm_paste(

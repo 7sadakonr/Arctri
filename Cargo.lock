@@ -258,6 +258,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "arctri-core",
+ "base64 0.22.1",
  "futures",
  "gpui",
  "gpui-component",

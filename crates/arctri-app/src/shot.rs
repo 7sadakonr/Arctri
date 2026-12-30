@@ -57,6 +57,14 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                         mouse(at, window, cx);
                     } else if let Some(at) = step.strip_prefix("click:") {
                         mouse(at, window, cx);
+                    } else if let Some(id) = step.strip_prefix("agent:") {
+                        let id = id.to_string();
+                        store.update(cx, |s, cx| s.start_agent(id, None, None, window, cx));
+                    } else if let Some(path) = step.strip_prefix("attach:") {
+                        let view = store.read(cx).active_tab().map(|t| t.view.clone());
+                        if let Some(view) = view {
+                            view.update(cx, |v, cx| v.attach_paths(vec![path.to_string()], cx));
+                        }
                     } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));

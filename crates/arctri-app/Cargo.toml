@@ -16,6 +16,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui-component = "=1.2.0"
 gpui-kit-assets = "=1.2.0"
 alacritty_terminal = "=0.26.0"
+base64 = "0.22"
 anyhow = "1"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }

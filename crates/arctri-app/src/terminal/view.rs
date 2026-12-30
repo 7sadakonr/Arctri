@@ -1,5 +1,7 @@
 //! A terminal pane: keyboard, IME, mouse, selection, clipboard and drawing of one [`Session`]. A shell with Arctri's
 //! integration shows its commands as blocks above a command bar; full-screen programs and agents show the grid.
+use super::attach::Attachments;
+use super::attachments::paste_image_key;
 use super::blocks::{Block, Snapshot};
 use super::input::{asks_attention, cluster_keeps, ThaiInput};
 use super::keys;
@@ -9,6 +11,7 @@ use super::select::{self, BlockSelection, Cell};
 use super::session::{now_ms, GridSize, Msg, Session};
 use super::theme::{self, TermTheme};
 use crate::backend::Backend;
+use crate::ui::agent_bar::AgentBar;
 use crate::ui::editor::{CommandEditor, EditorEvent};
 use crate::ui::theme::{palette, sz};
 use alacritty_terminal::event::{Event, WindowSize};
@@ -32,7 +35,7 @@ use gpui::{
     ScrollEvent, SharedString, Size, Task, UTF16Selection, Window,
 };
 use gpui_component::input::{Copy, Paste, SelectAll};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -97,6 +100,23 @@ pub enum TermEvent {
     ConfirmPaste(String),
     /// The program wants the clipboard (OSC 52).
     Clipboard(String),
+    /// Shows a changed file of the tab's repository.
+    OpenChange(String),
+    /// Something the agent bar asks of the window.
+    Agent(AgentAction),
+    /// An agent was started by typing its command into the shell.
+    AgentTyped,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum AgentAction {
+    /// The same agent again, continuing its last conversation.
+    Resume,
+    /// The same agent again, closing the tab that ended.
+    Restart,
+    Close,
+    /// A plain terminal in the folder of the tab.
+    OpenShell,
 }
 
 pub struct TerminalView {
@@ -104,6 +124,8 @@ pub struct TerminalView {
     pub block_selection: Option<BlockSelection>,
     selecting_block: bool,
     thai: ThaiInput,
+    pub attachments: Attachments,
+    agent_bar: Option<Entity<AgentBar>>,
     pub session: Session,
     pub focus_handle: FocusHandle,
     pub title: SharedString,
@@ -182,6 +204,8 @@ impl TerminalView {
             block_selection: None,
             selecting_block: false,
             thai: ThaiInput::default(),
+            attachments: Attachments::default(),
+            agent_bar: None,
             session,
             pane: None,
             list,
@@ -243,6 +267,12 @@ impl TerminalView {
                 tracker.resume(info.phase, now_ms());
             }
         }
+        let typed = pane.info.running_agent.is_none()
+            && info.running_agent.is_some()
+            && info.kind != arctri_core::types::SessionKind::Agent;
+        if typed {
+            cx.emit(TermEvent::AgentTyped);
+        }
         pane.info = info.clone();
         pane.editor
             .update(cx, |editor, cx| editor.set_info(&info, cx));
@@ -279,7 +309,11 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn info(&self) -> Option<&SessionInfo> {
+    pub fn backend(&self) -> Option<&Backend> {
+        self.pane.as_ref().map(|p| &p.backend)
+    }
+
+    pub fn info(&self) -> Option<&SessionInfo> {
         self.pane.as_ref().map(|p| &p.info)
     }
 
@@ -468,6 +502,7 @@ impl TerminalView {
                 }
                 self.schedule_ack(cx);
                 self.watch_synchronized_update(cx);
+                self.track_attachments(cx);
             }
             Msg::Exit(code) => {
                 self.title = format!("exited {code}").into();
@@ -566,7 +601,7 @@ impl TerminalView {
     }
 
     /// Typed or pasted input: it ends the selection and jumps back to the live screen.
-    fn input(&mut self, data: &[u8], cx: &mut Context<Self>) {
+    pub fn input(&mut self, data: &[u8], cx: &mut Context<Self>) {
         {
             let mut emulator = self.session.emulator();
             emulator.term.selection = None;
@@ -678,13 +713,9 @@ impl TerminalView {
         // the agent reads the picture from the clipboard itself, with its own paste key
         if let (true, Some(info)) = (picture, self.info()) {
             if let Some(agent) = info.agent_in_tab() {
-                let windows = info.env == arctri_core::types::EnvRef::Windows;
-                let key: &[u8] = if windows && agent != arctri_core::types::AgentId::Codex {
-                    b"\x1bv"
-                } else {
-                    b"\x16"
-                };
-                self.input(key, cx);
+                let key = paste_image_key(agent, &info.env);
+                self.input(key.as_bytes(), cx);
+                self.watch_for_paste(cx);
             }
         }
     }
@@ -717,28 +748,6 @@ impl TerminalView {
             return;
         }
         self.paste(&text, cx);
-    }
-
-    /// Puts files into the agent's message as `@path` references. Nothing is sent.
-    pub fn attach_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        let Some(pane) = &self.pane else {
-            return;
-        };
-        let asked = pane.backend.call(
-            "app:attachPaths",
-            json!({ "sessionId": pane.info.id, "paths": paths }),
-        );
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Value::Array(found))) = asked.await else {
-                return;
-            };
-            let refs: Vec<&str> = found.iter().filter_map(|a| a["ref"].as_str()).collect();
-            if !refs.is_empty() {
-                let text = format!("{} ", refs.join(" "));
-                let _ = this.update(cx, |view, cx| view.paste_now(&text, cx));
-            }
-        })
-        .detach();
     }
 
     /// The link at a viewport cell of the grid; soft-wrapped rows are one line.
@@ -890,6 +899,12 @@ impl TerminalView {
             return; // the IME owns the keys while it composes
         }
         let plain = !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift;
+        if k.modifiers.control && !k.modifiers.platform && k.key == "g" && self.is_agent() {
+            if let Some(bar) = &self.agent_bar {
+                bar.update(cx, |bar, cx| bar.toggle_rich(window, cx));
+                return cx.stop_propagation();
+            }
+        }
         if k.modifiers.platform {
             match k.key.as_str() {
                 "c" => self.copy(cx),
@@ -1208,6 +1223,13 @@ impl Render for TerminalView {
         } else {
             px(PAD_LEFT)
         };
+        // the bar of an agent stays under its terminal
+        if self.is_agent() && self.agent_bar.is_none() {
+            let pane = cx.entity();
+            self.agent_bar = Some(cx.new(|cx| AgentBar::new(pane, window, cx)));
+        } else if !self.is_agent() {
+            self.agent_bar = None;
+        }
         // the whole pane, also behind the command bar: the grid keeps its size when the bar comes and goes
         let grid = canvas(
             |_, _, _| (),
@@ -1217,8 +1239,10 @@ impl Render for TerminalView {
         )
         .absolute()
         .size_full();
-        let root = div()
-            .size_full()
+        let terminal = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .relative()
             .flex()
             .flex_col()
@@ -1233,29 +1257,37 @@ impl Render for TerminalView {
                 view.take_files(files.paths().to_vec(), cx);
             }))
             .child(grid);
-        if !mode.blocks {
-            return root
+        let terminal = if !mode.blocks {
+            terminal
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                 .on_mouse_move(cx.listener(Self::on_mouse_move))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                .on_scroll(cx.listener(Self::on_scroll));
-        }
-        let cards = cx.entity();
-        root.child(
-            list(self.list.clone(), move |ix, window, cx| {
-                crate::ui::blocks::card(&cards, ix, window, cx)
-            })
-            .flex_1()
-            .min_h_0()
-            .w_full(),
-        )
-        .children(
-            self.pane
-                .as_ref()
-                .filter(|_| mode.typing)
-                .map(|p| p.editor.clone()),
-        )
+                .on_scroll(cx.listener(Self::on_scroll))
+        } else {
+            let cards = cx.entity();
+            terminal
+                .child(
+                    list(self.list.clone(), move |ix, window, cx| {
+                        crate::ui::blocks::card(&cards, ix, window, cx)
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .w_full(),
+                )
+                .children(
+                    self.pane
+                        .as_ref()
+                        .filter(|_| mode.typing)
+                        .map(|p| p.editor.clone()),
+                )
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(terminal)
+            .children(self.agent_bar.clone())
     }
 }
 

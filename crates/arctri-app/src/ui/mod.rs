@@ -1,11 +1,15 @@
 //! The interface. Each region of the window is one view in its own file.
 pub mod actions;
+pub mod agent_bar;
+mod agent_launch;
+mod agent_menu;
 pub mod blocks;
 pub mod components;
 pub mod editor;
 mod files;
 mod git;
 mod main_area;
+pub mod notify;
 mod palette;
 mod rail;
 pub mod root;

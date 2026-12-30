@@ -1,5 +1,5 @@
 //! The row of tabs of one pane: title, what is in it, activity and close.
-use super::components::{agent_logo, file_image, icon, icon_button};
+use super::components::{agent_logo, file_image, icon};
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
 use crate::layout::{FileMode, TabRef};
@@ -103,7 +103,6 @@ pub fn strip(store: &Entity<Store>, group: &str, cx: &App) -> gpui::Div {
             .collect()
     });
     let close_label = t(cx, "tab.close");
-    let new_label = t(cx, "tab.new");
     let strip = tabs.into_iter().enumerate().map(|(i, tab)| {
         let Look {
             key,
@@ -218,17 +217,5 @@ pub fn strip(store: &Entity<Store>, group: &str, cx: &App) -> gpui::Div {
         .gap(sz(4.0))
         .overflow_hidden()
         .children(strip)
-        .child(
-            icon_button(SharedString::from(format!("new-{group}")), "plus", cx)
-                .tooltip(move |window, cx| Tooltip::new(new_label.clone()).build(window, cx))
-                .on_click({
-                    let store = store.clone();
-                    move |_, window, cx| {
-                        store.update(cx, |s, cx| {
-                            s.layout.focus_group(&group);
-                            s.open_terminal(None, window, cx);
-                        })
-                    }
-                }),
-        )
+        .child(super::agent_menu::new_tab_button(store, &group, cx))
 }

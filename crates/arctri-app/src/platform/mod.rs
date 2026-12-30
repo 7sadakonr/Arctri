@@ -53,6 +53,10 @@ pub fn install_guide(adapter_id: &str) -> &'static str {
 pub struct AgentState {
     pub state: String,
     pub unread: bool,
+    pub model: Option<String>,
+    pub reason: Option<String>,
+    #[serde(rename = "agentSessionId")]
+    pub agent_session: Option<String>,
 }
 
 impl AgentState {
