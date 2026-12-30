@@ -120,7 +120,7 @@ fn render(
     };
     let (width, height) = image.dimensions();
     let mut bgra = image.into_raw();
-    bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
     Ok(Bitmap {
         width,
         height,
