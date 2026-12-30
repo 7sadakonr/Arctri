@@ -1,16 +1,18 @@
 //! The ends of the top row: room for the traffic lights (macOS) or menus and window buttons (Windows), what
 //! waits for the person and the side panel. On macOS the tab strips of the top panes fill the row between them.
 use super::actions::ToggleSidePanel;
-use super::components::{agent_logo, icon, icon_button};
+use super::components::{icon, icon_button};
+use super::status::{self, TabStatus};
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
 use crate::platform::commands::{self, shortcut};
 use crate::platform::menu::{self, Item};
 use crate::platform::System;
 use crate::store::Store;
+use crate::terminal::attachments::meta;
 use gpui::{
     deferred, div, img, prelude::*, AnyElement, App, Context, Entity, Image, ImageFormat,
-    MouseButton, Stateful, Window, WindowControlArea,
+    MouseButton, SharedString, Stateful, Window, WindowControlArea,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -247,19 +249,34 @@ impl TitleBar {
     fn bell(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let store = self.store.read(cx);
-        let waiting: Vec<(String, String, &'static str, &'static str)> =
-            commands::attention(store, cx)
+        let found = commands::attention(store, cx);
+        let count = commands::attention_count(&found);
+        let asking = found.iter().any(|a| a.status.unresolved());
+        let approval = found.iter().any(|a| a.status == TabStatus::Approval);
+        let unread = found.iter().any(|a| a.unread);
+        let waiting: Vec<_> = found
+            .iter()
+            .map(|a| {
+                let agent = a.info.agent_in_tab().map(|id| meta(id).name.to_string());
+                let folder = a
+                    .info
+                    .cwd
+                    .as_ref()
+                    .and_then(|c| c.path().split(['/', '\\']).rfind(|s| !s.is_empty()));
+                let line = [
+                    agent,
+                    folder.map(str::to_string),
+                    Some(status::label(a.info, a.status, cx).to_string()),
+                ]
                 .into_iter()
-                .map(|(id, title, state)| {
-                    let agent = store
-                        .tabs
-                        .iter()
-                        .find(|tab| tab.info.id == *id)
-                        .and_then(|tab| tab.info.agent_in_tab())
-                        .map_or("claude-code", |a| a.as_str());
-                    (id.to_string(), title.to_string(), state, agent)
-                })
-                .collect();
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+                let ago = super::git::relative_time(cx, (a.since.max(0) / 1000) as u64);
+                let title = status::tab_label(a.info).to_string();
+                (a.info.id.clone(), title, line, ago, a.status, a.unread)
+            })
+            .collect();
         let open = self.open == Some(Open::Bell);
         let list = open.then(|| {
             let mut list = self.dropdown(cx).right_0().w(sz(280.0)).child(
@@ -280,7 +297,7 @@ impl TitleBar {
                         .child(t(cx, "attention.empty")),
                 );
             }
-            for (i, (id, title, state, agent)) in waiting.iter().cloned().enumerate() {
+            for (i, (id, title, line, ago, state, news)) in waiting.iter().cloned().enumerate() {
                 list = list.child(
                     div()
                         .id(("attention", i))
@@ -288,21 +305,69 @@ impl TitleBar {
                         .items_center()
                         .gap(sz(8.0))
                         .px(sz(8.0))
-                        .py(sz(6.0))
+                        .py(sz(5.0))
                         .rounded(sz(theme::RADIUS_XS))
                         .cursor_pointer()
                         .hover(|s| s.bg(p.hover))
                         .text_size(sz(12.0))
-                        .child(agent_logo(agent, 13.0, cx))
-                        .child(div().flex_1().truncate().child(title))
-                        .child(div().text_color(p.muted).child(t(cx, state)))
+                        .child(status::indicator(state, news, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(title))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(sz(10.5))
+                                        .text_color(p.muted)
+                                        .child(line),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(sz(10.5))
+                                .text_color(if news { p.fg } else { p.muted })
+                                .child(ago),
+                        )
                         .on_click(cx.listener(move |bar, _, window, cx| {
                             bar.set_open(None, cx);
-                            bar.store.update(cx, |s, cx| {
-                                s.backend
-                                    .send("agentStatus:markRead", json!({ "sessionId": id }));
-                                s.activate(&id, window, cx);
-                            });
+                            bar.store.update(cx, |s, cx| s.activate(&id, window, cx));
+                        })),
+                );
+            }
+            let note = |text: SharedString| {
+                div()
+                    .px(sz(8.0))
+                    .py(sz(4.0))
+                    .text_size(sz(10.5))
+                    .text_color(p.muted)
+                    .child(text)
+            };
+            if approval {
+                list = list.child(note(t(cx, "attention.hint")));
+            }
+            if unread {
+                list = list.child(
+                    div()
+                        .id("attention-mark-all")
+                        .mt(sz(4.0))
+                        .px(sz(8.0))
+                        .py(sz(6.0))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .text_size(sz(12.0))
+                        .child(t(cx, "attention.markAll"))
+                        .on_click(cx.listener(|bar, _, _, cx| {
+                            bar.store
+                                .read(cx)
+                                .backend
+                                .send("agentStatus:markRead", json!({ "id": "all" }));
                         })),
                 );
             }
@@ -318,15 +383,23 @@ impl TitleBar {
                         bar.set_open(next, cx);
                     })),
             )
-            .when(!waiting.is_empty(), |s| {
+            .when(count > 0, |s| {
                 s.child(
                     div()
                         .absolute()
-                        .top(sz(5.0))
-                        .right(sz(6.0))
-                        .size(sz(7.0))
+                        .top(sz(1.0))
+                        .right(sz(1.0))
+                        .min_w(sz(14.0))
+                        .h(sz(14.0))
+                        .px(sz(3.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded_full()
-                        .bg(p.warn),
+                        .bg(if asking { p.warn } else { p.accent })
+                        .text_color(if asking { p.bg } else { p.accent_fg })
+                        .text_size(sz(9.0))
+                        .child(count.min(99).to_string()),
                 )
             })
             .children(list)

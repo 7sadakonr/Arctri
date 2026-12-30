@@ -18,6 +18,7 @@ mod rail;
 pub mod root;
 mod settings;
 mod side_panel;
+pub mod status;
 mod statusbar;
 pub mod tabs;
 pub mod theme;

@@ -2,8 +2,9 @@
 //! the tabs that do not fit, a new tab and the zoom of the pane.
 use super::components::{agent_logo, file_image, icon, icon_button};
 use super::drag::{probe, width_probe, Measured, TabDrag};
+use super::status::{self, TabStatus};
 use super::theme::{self, palette, sz};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::layout::{split_tabs, Edge, FileMode, Siblings, TabRef};
 use crate::store::Store;
 use crate::windows;
@@ -22,30 +23,17 @@ const TAB_MIN: f32 = 96.0;
 
 /// What a tab says about itself beside its title.
 #[derive(Clone, Copy, PartialEq)]
-enum Activity {
+enum Mark {
     None,
-    Working,
-    Attention,
-    Failed,
-    Done,
     Unsaved,
-}
-
-fn activity(agent: Option<&(String, bool)>, unread: bool) -> Activity {
-    match agent.map(|(s, u)| (s.as_str(), *u)) {
-        Some(("working" | "starting", _)) => Activity::Working,
-        Some(("needs-approval" | "needs-input", _)) => Activity::Attention,
-        Some(("error" | "failed", true)) => Activity::Failed,
-        Some(("finished", true)) => Activity::Done,
-        _ if unread => Activity::Done,
-        _ => Activity::None,
-    }
+    /// A terminal's status, and whether there is news in it.
+    Status(TabStatus, bool),
 }
 
 struct Look {
     title: SharedString,
     image: gpui::AnyElement,
-    mark: Activity,
+    mark: Mark,
     dimmed: bool,
 }
 
@@ -61,8 +49,9 @@ fn look(store: &Store, tab: &TabRef, active: bool, cx: &App) -> Option<Look> {
                 None => icon("square-terminal", 13.0, tone).into_any_element(),
             };
             let ended = matches!(info.state, SessionState::Exited | SessionState::Failed);
-            let mark = activity(store.agents.get(session_id), tab.unread);
-            (info.title.clone(), image, mark, ended)
+            let (state, unread) = status::of(info, tab.unread, cx);
+            let title = status::tab_label(info).to_string();
+            (title, image, Mark::Status(state, unread), ended)
         }
         TabRef::File(file) => {
             let path = file.file_path();
@@ -78,17 +67,13 @@ fn look(store: &Store, tab: &TabRef, active: bool, cx: &App) -> Option<Look> {
                 .files
                 .get(&file.key)
                 .is_some_and(|f| f.read(cx).is_dirty());
-            let mark = if dirty {
-                Activity::Unsaved
-            } else {
-                Activity::None
-            };
+            let mark = if dirty { Mark::Unsaved } else { Mark::None };
             (name, image, mark, false)
         }
         TabRef::Transcript { title, .. } => (
             title.clone(),
             icon("message-square", 13.0, tone).into_any_element(),
-            Activity::None,
+            Mark::None,
             false,
         ),
     };
@@ -98,25 +83,6 @@ fn look(store: &Store, tab: &TabRef, active: bool, cx: &App) -> Option<Look> {
         mark,
         dimmed,
     })
-}
-
-/// The lines of a terminal tab's tooltip: its title, what its agent is doing and the folder it is in.
-fn details(store: &Store, session: Option<&str>, title: &str, cx: &App) -> Option<SharedString> {
-    let id = session?;
-    let info = &store.tabs.iter().find(|t| t.info.id == id)?.info;
-    let mut lines = vec![title.to_string()];
-    let state = store.agents.get(id).map(|(s, _)| s.as_str());
-    if let Some(state) = state.filter(|s| *s != "unknown") {
-        let name = t(cx, &format!("agent.state.{state}"));
-        lines.push(tf(cx, "tooltip.status", &[("state", &name)]).to_string());
-        if state == "needs-approval" {
-            lines.push(t(cx, "tooltip.actionInTerminal").to_string());
-        }
-    }
-    if let Some(cwd) = &info.cwd {
-        lines.push(cwd.path().to_string());
-    }
-    Some(lines.join("\n").into())
 }
 
 /// What a strip needs from the view that draws it.
@@ -264,21 +230,17 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
     let preview = matches!(tab, TabRef::File(f) if f.preview);
     let group = strip.group;
     let hover = SharedString::from(format!("tab-{group}-{key}"));
-    let dot = |color| {
-        div()
-            .size(sz(6.0))
-            .flex_none()
-            .rounded_full()
-            .bg(color)
-            .into_any_element()
-    };
     let mark = match mark {
-        Activity::None => None,
-        Activity::Working => Some(icon("loader-circle", 12.0, p.warn).into_any_element()),
-        Activity::Attention => Some(dot(p.warn)),
-        Activity::Failed => Some(dot(p.danger)),
-        Activity::Done => Some(dot(p.ok)),
-        Activity::Unsaved => Some(dot(p.fg)),
+        Mark::None => None,
+        Mark::Unsaved => Some(
+            div()
+                .size(sz(6.0))
+                .flex_none()
+                .rounded_full()
+                .bg(p.fg)
+                .into_any_element(),
+        ),
+        Mark::Status(state, unread) => Some(status::indicator(state, unread, cx)),
     };
     let renaming = strip
         .renaming
@@ -376,7 +338,10 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
             .child(button)
             // a terminal says its state and folder; another tab only a title that may be cut off
             .when_some(
-                details(state, session.as_deref(), &full, cx)
+                session
+                    .as_ref()
+                    .and_then(|id| state.tabs.iter().find(|t| t.info.id == *id))
+                    .map(|t| status::details(&t.info, cx))
                     .or_else(|| (full.chars().count() > 14).then(|| full.clone())),
                 |s, text| s.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)),
             )

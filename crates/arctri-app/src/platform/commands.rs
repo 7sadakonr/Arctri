@@ -1,11 +1,13 @@
 //! One command, three ways in: the menu bar, the keyboard and the command palette. They all read this list, so a
 //! title or an enabled state is written once; the shortcut shown is the one that is really bound.
-use super::{recent, request, system, Request, REPO};
+use super::{recent, request, Request, REPO};
 use crate::i18n::{t, tf};
 use crate::layout::Edge;
 use crate::store::{Launch, Overlay, Store};
 use crate::ui::actions::*;
+use crate::ui::status::{self, TabStatus};
 use crate::windows;
+use arctri_core::types::SessionInfo;
 use gpui::{
     actions, Action, App, ClipboardItem, Entity, InteractiveElement, KeyBinding, Modifiers,
     SharedString, Window,
@@ -721,23 +723,45 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
     })
 }
 
-/// Whether agent tabs want the person, for the bell.
-pub fn attention<'a>(store: &'a Store, cx: &App) -> Vec<(&'a str, &'a str, &'static str)> {
-    let system = system(cx);
-    store
+/// An agent tab that has something to tell the person.
+pub struct Attention<'a> {
+    pub info: &'a SessionInfo,
+    pub status: TabStatus,
+    pub unread: bool,
+    pub since: i64,
+}
+
+/// What the bell lists: open requests first, then news.
+pub fn attention<'a>(store: &'a Store, cx: &App) -> Vec<Attention<'a>> {
+    let mut all: Vec<Attention> = store
         .tabs
         .iter()
+        .filter(|tab| tab.info.agent_in_tab().is_some())
         .filter_map(|tab| {
-            let status = system.statuses.get(&tab.info.id)?;
-            status.wants_attention().then(|| {
-                (
-                    tab.info.id.as_str(),
-                    tab.info.title.as_str(),
-                    status.label_key(),
-                )
+            let (status, unread) = status::of(&tab.info, false, cx);
+            status.attention_rank()?;
+            let since = status::agent_state(&tab.info.id, cx).map_or(0, |a| a.since);
+            Some(Attention {
+                info: &tab.info,
+                status,
+                unread,
+                since: if since > 0 {
+                    since
+                } else {
+                    tab.info.created_at
+                },
             })
         })
-        .collect()
+        .collect();
+    all.sort_by_key(|a| (a.status.attention_rank(), std::cmp::Reverse(a.since)));
+    all
+}
+
+/// The number on the bell and the Dock icon: open requests, seen or not, and other news until it is seen.
+pub fn attention_count(list: &[Attention]) -> usize {
+    list.iter()
+        .filter(|a| a.status.unresolved() || a.unread)
+        .count()
 }
 
 #[cfg(test)]

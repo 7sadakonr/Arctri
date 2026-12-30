@@ -59,32 +59,13 @@ pub struct AgentState {
     pub unread: bool,
     pub model: Option<String>,
     pub reason: Option<String>,
+    /// Where the state was read from, and how sure that is.
+    pub source: String,
+    pub confidence: String,
+    /// When the state last changed (ms).
+    pub since: i64,
     #[serde(rename = "agentSessionId")]
     pub agent_session: Option<String>,
-}
-
-impl AgentState {
-    /// The person has something to do or to read.
-    pub fn wants_attention(&self) -> bool {
-        match self.state.as_str() {
-            "needs-approval" | "waiting" => true,
-            "finished" => self.unread,
-            _ => false,
-        }
-    }
-
-    pub fn label_key(&self) -> &'static str {
-        match self.state.as_str() {
-            "starting" => "agent.state.starting",
-            "ready" => "agent.state.ready",
-            "working" => "agent.state.working",
-            "waiting" => "agent.state.waiting",
-            "needs-approval" => "agent.state.needs-approval",
-            "finished" => "agent.state.finished",
-            "exited" => "agent.state.exited",
-            _ => "agent.state.unknown",
-        }
-    }
 }
 
 /// What a command asked a view to show when it opens.
@@ -154,7 +135,10 @@ fn set_status(id: &str, status: &Value, cx: &mut App) {
 
 /// Called once, before the views of the window are made.
 pub fn init(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
-    cx.set_global(System::default());
+    // a second window keeps what the first one has learned
+    if !cx.has_global::<System>() {
+        cx.set_global(System::default());
+    }
     cx.subscribe(store, |_, event: &CoreEvent, cx| {
         if event.channel == "agentStatus:changed" {
             if let Some(id) = event.payload["id"].as_str() {
