@@ -101,12 +101,14 @@ Install
   The app is signed ad hoc: macOS may ask you to allow it in System Settings > Privacy & Security.
 
 Not finished yet
-  A file path clicked in the terminal opens the file but does not jump to the line. The warning shown before
-  work starts has no "Update branch" button. A file tab on its own cannot be moved to a new window. In the file
-  tree, files cannot be dragged to another folder and the arrow keys do not move the selection. There is no
-  list of keyboard shortcuts. With a terminal open and nothing happening the app uses about 1% of one CPU core.
+  Math and Mermaid diagrams in the Markdown preview show as source. With a terminal open and nothing happening
+  the app uses about 1% of one CPU core. In the Thai language the "Workspaces" and "Agents" headings are in
+  English, and Thai text in command output can show small gaps. The tooltip of a workspace can cover its menu.
+  Twice in about 40 test runs the app opened on the welcome page without the tabs that were asked for; the
+  cause is not known.
 
 Not checked
-  Real macOS notifications and the Dock badge, the update check, Quit from the Dock, and typing with a Thai
-  input source. In the terminal, Thai leading vowels can show a gap after them. Windows has not been built.
+  The real Claude Code, Codex and Antigravity programs with a signed-in account (tests used a stand-in). Real
+  macOS notifications and the Dock badge, sounds, the update check, Quit from the Dock, and typing with a Thai
+  input source. Windows has not been built. docs/gpui-parity.md lists every old case and how it was checked.
 `);
