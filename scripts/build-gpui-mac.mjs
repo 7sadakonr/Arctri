@@ -101,7 +101,7 @@ Install
   The app is signed ad hoc: macOS may ask you to allow it in System Settings > Privacy & Security.
 
 Not finished yet
-  Split panes, dragging and detaching tabs, restoring tabs after a restart, links, the file viewers
-  (editor, diff, Markdown, images, PDF, transcripts), the agent bar, updates and the quit dialog.
-  Windows has not been built. Typing with a Thai input source has not been checked.
+  The agent bar and starting agents from the app, worktree dialogs, links in the terminal, notifications,
+  the quit dialog and updates. A file tab cannot be moved to a new window, and open tabs do not follow a
+  renamed file. Windows has not been built. Typing with a Thai input source has not been checked.
 `);
