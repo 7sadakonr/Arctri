@@ -1,17 +1,18 @@
 //! The column at the left (`features/spaces`): the workspaces, one per folder, and below them the agents that are
 //! running.
+mod menus;
 mod model;
 mod team;
 
-use super::actions::OpenSettings;
+use super::actions::{OpenSettings, RenameTab};
 use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
 use crate::store::{CoreEvent, Store};
 use arctri_core::types::{Space, SpaceKind, SpaceState};
 use gpui::{
-    div, prelude::*, AnyElement, Context, DragMoveEvent, Empty, Entity, Hsla, MouseButton,
-    PromptButton, PromptLevel, SharedString, Window,
+    div, prelude::*, AnyElement, Context, DragMoveEvent, Empty, Entity, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, PromptButton, PromptLevel, SharedString, Window,
 };
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
@@ -50,6 +51,8 @@ pub struct Rail {
     teams: team::Teams,
     front: Option<String>,
     renaming: Option<String>,
+    /// What the keyboard moves between.
+    row_focus: HashMap<String, FocusHandle>,
     renaming_since: Instant,
     name: Entity<InputState>,
     folded: HashSet<Five>,
@@ -126,6 +129,7 @@ impl Rail {
             teams: team::Teams::default(),
             front: None,
             renaming: None,
+            row_focus: HashMap::new(),
             renaming_since: Instant::now(),
             name,
             folded: HashSet::new(),
@@ -581,6 +585,9 @@ impl Rail {
             {
                 return;
             }
+            if !delete {
+                let _ = this.update(cx, |this, cx| this.remember(&id, cx));
+            }
             let done = if delete {
                 backend.call("spaces:remove", json!({ "id": id, "force": true }))
             } else {
@@ -702,11 +709,40 @@ impl Rail {
         let (id, menu_id, current) = (space.id.clone(), space.id.clone(), name.clone());
         let project = space.kind == SpaceKind::Project;
         // only a worktree that is ready and knows where it came from can be merged back
+        let git = !branch.is_empty();
         let merge_into =
             (worktree && space.state == SpaceState::Ready && !space.base_branch.is_empty())
                 .then(|| space.base_branch.clone());
+        let focus = self
+            .row_focus
+            .entry(space.id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let key_id = space.id.clone();
+        let rename_id = space.id.clone();
         div()
             .id(("space", i))
+            .when(!renaming, |s| {
+                s.track_focus(&focus)
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "up" => this.focus_row(&key_id, -1, window, cx),
+                            "down" => this.focus_row(&key_id, 1, window, cx),
+                            "enter" => this.select(&key_id, window, cx),
+                            "delete" | "backspace" => this.close(key_id.clone(), false, window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+                    // F2 on a row renames the workspace, not the tab in front
+                    .on_action(cx.listener(move |this, _: &RenameTab, window, cx| {
+                        let name = this.name_of(&rename_id);
+                        this.start_rename(rename_id.clone(), name, window, cx);
+                    }))
+            })
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(|s| s.border_color(p.fg))
             .w_full()
             .h(sz(40.0))
             .flex_none()
@@ -796,7 +832,12 @@ impl Rail {
                     menu.item(entry("spaces.menu.duplicate", |this, id, window, cx| {
                         this.make("spaces:duplicate", json!({ "id": id }), window, cx);
                     }))
-                    .item(entry("spaces.menu.newWorktree", |this, id, window, cx| {
+                } else {
+                    menu
+                };
+                // only a git folder has worktrees
+                let menu = if project && git {
+                    menu.item(entry("spaces.menu.newWorktree", |this, id, window, cx| {
                         let name = this.name_of(&id);
                         super::worktree::new_worktree(this.store.clone(), id, &name, window, cx);
                     }))
@@ -1086,16 +1127,7 @@ impl Render for Rail {
                     .pr(sz(8.0))
                     .py(sz(8.0))
                     .child(heading(t(cx, "spaces.title")))
-                    .child(
-                        icon_button("new-space", "plus", cx)
-                            .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(t(cx, "spaces.newTip"))
-                                    .build(window, cx)
-                            })
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.add_workspace(window, cx)),
-                            ),
-                    ),
+                    .child(self.new_button(cx)),
             )
             .child(
                 div()
@@ -1108,7 +1140,8 @@ impl Render for Rail {
                     .gap(sz(2.0))
                     .px(sz(6.0))
                     .children(space_rows)
-                    .children(empty),
+                    .children(empty)
+                    .child(self.empty_area(cx)),
             )
             .child(
                 div()
