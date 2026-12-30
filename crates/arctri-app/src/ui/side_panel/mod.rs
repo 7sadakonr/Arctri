@@ -702,7 +702,8 @@ impl Render for SidePanel {
         let room = f32::from(window.viewport_size().width) / scale;
         let width = preferred.min(((room - 280.0) / 2.0).max(160.0));
         let body = if self.tab.is_none() {
-            widgets::message(t(cx, "sidebar.notGit"), cx).into_any_element()
+            // no tab, so there is no folder to say anything about
+            widgets::message(t(cx, "tab.noSessions"), cx).into_any_element()
         } else {
             match self.view {
                 View::Files => self.files_view(cx),
