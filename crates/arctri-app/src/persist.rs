@@ -10,7 +10,9 @@ use crate::terminal::blocks::{Block, Status};
 use crate::terminal::session::GridSize;
 use crate::windows;
 use arctri_core::types::{EnvPath, SessionInfo, SessionKind};
-use gpui::{AnyWindowHandle, App, AsyncApp, BorrowAppContext, Entity, Global};
+use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
+use futures::StreamExt;
+use gpui::{AnyWindowHandle, App, AsyncApp, BorrowAppContext, Entity, Global, Task};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -429,8 +431,21 @@ pub fn reopen_closed(store: &Entity<Store>, window: &mut gpui::Window, cx: &mut 
     .detach();
 }
 
-async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<()> {
-    let backend = cx.update(|cx| store.read(cx).backend.clone());
+/// What was read from disk, once its terminals are running.
+struct Loaded {
+    keep: HashSet<String>,
+    found: Vec<(Space, Snapshot)>,
+    spaces: Vec<Space>,
+    /// The id a tab had, and the one it has now.
+    ids: HashMap<String, String>,
+}
+
+/// Reads what was saved and starts its terminals, handing each one over as soon as it runs. Nothing here needs the
+/// window, so it goes on off the main thread while the first frame is still being drawn.
+async fn bring_back(
+    backend: Backend,
+    tabs: UnboundedSender<(SessionInfo, Vec<Block>)>,
+) -> Option<Loaded> {
     let profiles = backend
         .call("profiles:list", json!({ "waitWsl": true }))
         .await
@@ -499,7 +514,6 @@ async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncA
         }
     }
 
-    let scrollback = cx.update(|cx| store.read(cx).prefs.scrollback as usize);
     let mut ids: HashMap<String, String> = HashMap::new();
     // terminals the background process kept are still running: nothing starts again
     for info in &live {
@@ -507,14 +521,7 @@ async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncA
         let blocks = history
             .get(&info.id)
             .map_or_else(Vec::new, |j| blocks_store::unpack(j, true));
-        let info = info.clone();
-        window
-            .update(cx, |_, window, cx| {
-                store.update(cx, |s, cx| {
-                    s.push_tab(info, SIZE, scrollback, blocks, window, cx)
-                })
-            })
-            .ok()?;
+        tabs.unbounded_send((info.clone(), blocks)).ok()?;
     }
     for (space, snap) in &found {
         for pane in &snap.panes {
@@ -536,15 +543,40 @@ async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncA
                 .get(&pane.id)
                 .filter(|_| info.kind == SessionKind::Shell)
                 .map_or_else(Vec::new, |j| blocks_store::unpack(j, false));
-            window
-                .update(cx, |_, window, cx| {
-                    store.update(cx, |s, cx| {
-                        s.push_tab(info, SIZE, scrollback, blocks, window, cx)
-                    })
-                })
-                .ok()?;
+            tabs.unbounded_send((info, blocks)).ok()?;
         }
     }
+    Some(Loaded {
+        keep,
+        found,
+        spaces,
+        ids,
+    })
+}
+
+async fn restore(
+    store: &Entity<Store>,
+    window: AnyWindowHandle,
+    mut tabs: UnboundedReceiver<(SessionInfo, Vec<Block>)>,
+    loading: Task<Option<Loaded>>,
+    cx: &mut AsyncApp,
+) -> Option<()> {
+    let scrollback = cx.update(|cx| store.read(cx).prefs.scrollback as usize);
+    while let Some((info, blocks)) = tabs.next().await {
+        window
+            .update(cx, |_, window, cx| {
+                store.update(cx, |s, cx| {
+                    s.push_tab(info, SIZE, scrollback, blocks, window, cx)
+                })
+            })
+            .ok()?;
+    }
+    let Loaded {
+        keep,
+        found,
+        spaces,
+        ids,
+    } = loading.await?;
 
     let mut grids = arrangement(&found);
     for (_, grid) in &mut grids {
@@ -613,8 +645,13 @@ pub fn start(store: Entity<Store>, window: AnyWindowHandle, cx: &mut App) {
     cx.set_global(Persist::default());
     store.update(cx, |s, _| s.restoring = true);
     let backend = store.read(cx).backend.clone();
+    let (send, tabs) = unbounded();
+    // started here and not when the task below first runs: that waits for the window's first frame
+    let loading = cx
+        .background_executor()
+        .spawn(bring_back(backend.clone(), send));
     cx.spawn(async move |cx| {
-        let restored = restore(&store, window, cx).await;
+        let restored = restore(&store, window, tabs, loading, cx).await;
         cx.update(|cx| store.update(cx, |s, _| s.restoring = false));
         if restored.is_none() {
             eprintln!("the saved tabs could not be loaded; nothing will be saved over them");

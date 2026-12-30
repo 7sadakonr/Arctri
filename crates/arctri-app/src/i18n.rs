@@ -71,11 +71,12 @@ pub fn set_language(pref: &str, cx: &mut App) {
 fn system_is_thai() -> bool {
     #[cfg(target_os = "macos")]
     {
-        // an app opened from Finder has no LANG
-        std::process::Command::new("defaults")
-            .args(["read", "-g", "AppleLocale"])
-            .output()
-            .is_ok_and(|o| o.stdout.starts_with(b"th"))
+        // an app opened from Finder has no LANG. Asked of the system directly: running `defaults` for it held up
+        // the start
+        use objc2_foundation::{NSString, NSUserDefaults};
+        NSUserDefaults::standardUserDefaults()
+            .stringForKey(&NSString::from_str("AppleLocale"))
+            .is_some_and(|locale| locale.to_string().starts_with("th"))
     }
     #[cfg(not(target_os = "macos"))]
     {
