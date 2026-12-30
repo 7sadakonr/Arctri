@@ -1,0 +1,29 @@
+[package]
+name = "arctri-app"
+version = "1.0.0-beta"
+edition = "2021"
+publish = false
+
+# Takes the name `Arctri` once the Tauri shell is gone: two binaries of one name cannot share a target folder.
+[[bin]]
+name = "arctri-gpui"
+path = "src/main.rs"
+
+[dependencies]
+arctri-core = { path = "../arctri-core" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui-component = "=1.2.0"
+alacritty_terminal = "=0.26.0"
+anyhow = "1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[features]
+# `ARCTRI_SHOT=<png>` saves the window after a few seconds, without the Screen Recording permission. Not for release.
+screenshot = ["dep:image", "gpui/test-support", "gpui_platform/test-support"]
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
