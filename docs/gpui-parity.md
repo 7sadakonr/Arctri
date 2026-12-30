@@ -76,7 +76,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 |---|---|---|---|
 | exit codes, status, collapse, copy and rerun | pass | app | copy buttons not clicked (would replace the real clipboard): code |
 | keyboard navigation between blocks | pass | app |  |
-| multi-line input, Thai text and long output | pass | app | Thai in block output is laid out cell by cell, so some letters show small gaps |
+| multi-line input, Thai text and long output | pass | app | Thai in block output is laid out cell by cell: letters now lean towards their syllable, but a narrow า or ำ still leaves a small gap after it, because it has a column of its own |
 | interrupting a long-running command with Stop | fixed | app | Stop showed only under the pointer |
 | opens from the menu, runs commands and shows a full-screen program | pass | app | full-screen program tried; the menu part of the old case is the WSL shell list |
 
@@ -245,7 +245,7 @@ How: `app` (tried in the running app), `test` (Rust test), `code` (read only).
 |---|---|---|---|
 | Thai text in the editor: composition does not trigger actions, commit and history work | pass | app | commit, run and Up tried; live composition needs a real input method |
 | an Enter that belongs to an input method runs nothing | cannot-check | code | needs a real input method; macOS gives keys to it while text is marked |
-| settings: Thai UI, light theme and persistence across restarts | pass | app | the Workspaces and Agents headings stay in English |
+| settings: Thai UI, light theme and persistence across restarts | pass | app | the headings are translated too; gpui-component's own menus and panels have no Thai, and Thai text in the UI can wrap inside a word (GPUI has no Thai line breaking) |
 | electron security: isolation, no node in the page, validated IPC, no navigation away | cannot-check | - | no page, node or renderer IPC in a native app |
 
 ## update (owner C)
