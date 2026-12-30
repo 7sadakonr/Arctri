@@ -1,4 +1,5 @@
 //! What keys, menus and the command palette can ask for.
+use crate::platform::commands::{NewWorkspace, NextWorkspace, PreviousWorkspace, RenameWorkspace};
 use gpui::{actions, App, KeyBinding};
 
 actions!(
@@ -61,6 +62,10 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
         KeyBinding::new("f2", RenameTab, None),
+        KeyBinding::new("shift-f2", RenameWorkspace, None),
+        KeyBinding::new(plain("shift-n"), NewWorkspace, None),
+        KeyBinding::new("ctrl-alt-down", NextWorkspace, None),
+        KeyBinding::new("ctrl-alt-up", PreviousWorkspace, None),
         KeyBinding::new(plain(","), OpenSettings, None),
         KeyBinding::new(plain("o"), OpenFolder, None),
         KeyBinding::new(plain("q"), Quit, None),

@@ -368,6 +368,38 @@ impl Rail {
         .detach();
     }
 
+    fn front_space(&self, cx: &Context<Self>) -> Option<String> {
+        let store = self.store.read(cx);
+        self.space_of.get(store.active.as_ref()?).cloned()
+    }
+
+    /// Shows the workspace above or below the one in front, in the order the column lists them.
+    pub(super) fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> = model::rail_tree(&self.spaces)
+            .into_iter()
+            .map(|(space, _)| space.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let front = self.front_space(cx);
+        let at = front.and_then(|f| ids.iter().position(|id| *id == f));
+        let next = at.map_or(0, |at| {
+            (at as isize + delta).rem_euclid(ids.len() as isize) as usize
+        });
+        self.select(&ids[next], window, cx);
+    }
+
+    pub(super) fn rename_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.front_space(cx) else {
+            return;
+        };
+        let Some(name) = model::unique_names(&self.spaces, &self.at).remove(&id) else {
+            return;
+        };
+        self.start_rename(id, name, window, cx);
+    }
+
     fn failed(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         let error = error.unwrap_or_else(|| "?".into());
         let text = tf(cx, "spaces.failed", &[("error", &error)]).to_string();
@@ -377,7 +409,7 @@ impl Rail {
         });
     }
 
-    fn add_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -541,6 +573,14 @@ impl Rail {
                     return;
                 }
             }
+            // the core announces the new list before it answers: the closing tabs must not be given a
+            // workspace again meanwhile, which would bring this one back
+            if this
+                .update(cx, |this, _| this.placing.extend(tabs.iter().cloned()))
+                .is_err()
+            {
+                return;
+            }
             let done = if delete {
                 backend.call("spaces:remove", json!({ "id": id, "force": true }))
             } else {
@@ -557,7 +597,10 @@ impl Rail {
                     this.spaces.retain(|s| s.id != id);
                     cx.notify();
                 }
-                other => this.failed(other.and_then(|m| m.error), cx),
+                other => {
+                    this.placing.retain(|t| !tabs.contains(t));
+                    this.failed(other.and_then(|m| m.error), cx);
+                }
             });
         })
         .detach();

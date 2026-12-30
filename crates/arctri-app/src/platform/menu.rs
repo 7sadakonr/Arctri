@@ -104,6 +104,11 @@ pub fn model(store: &Store, cx: &App) -> Vec<(SharedString, Vec<Item>)> {
         ),
         item(cx, "cmd.palette", OpenPalette),
         Item::Separator,
+        item(cx, "cmd.space.new", NewWorkspace),
+        item(cx, "cmd.space.reopenClosed", ReopenWorkspace),
+        item(cx, "cmd.openChanges", OpenChanges),
+        item(cx, "cmd.switchBranch", SwitchBranch),
+        Item::Separator,
         item(cx, "cmd.splitRight", SplitRight),
         item(cx, "cmd.splitDown", SplitDown),
         item(cx, "cmd.focusNextPane", FocusNextPane),
@@ -177,6 +182,7 @@ pub fn model(store: &Store, cx: &App) -> Vec<(SharedString, Vec<Item>)> {
         item(cx, "system.releaseNotes", ReleaseNotes),
         item(cx, "settings.diagnostics", CopyDiagnostics),
         Item::Separator,
+        item(cx, "menu.checkUpdates", CheckUpdates),
         item(cx, "menu.about", About),
     ];
     vec![

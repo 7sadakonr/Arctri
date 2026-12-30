@@ -36,6 +36,14 @@ actions!(
         CopyDiagnostics,
         CopyLog,
         StopAllAndQuit,
+        NewWorkspace,
+        ReopenWorkspace,
+        RenameWorkspace,
+        NextWorkspace,
+        PreviousWorkspace,
+        OpenChanges,
+        SwitchBranch,
+        CheckUpdates,
         Hide,
         HideOthers,
         ShowAll,
@@ -276,6 +284,56 @@ pub fn all(store: &Store, cx: &App) -> Vec<Command> {
             Box::new(CopyFolderPath),
         );
     }
+    add(
+        t(cx, "cmd.space.new"),
+        "worktree workspace folder เวิร์กสเปซ ใหม่",
+        "plus",
+        Box::new(NewWorkspace),
+    );
+    add(
+        t(cx, "cmd.space.reopenClosed"),
+        "restore undo close workspace กู้คืน",
+        "clock",
+        Box::new(ReopenWorkspace),
+    );
+    add(
+        t(cx, "cmd.space.rename"),
+        "workspace เปลี่ยนชื่อ",
+        "pencil",
+        Box::new(RenameWorkspace),
+    );
+    add(
+        t(cx, "cmd.space.next"),
+        "workspace ถัดไป",
+        "arrow-down",
+        Box::new(NextWorkspace),
+    );
+    add(
+        t(cx, "cmd.space.prev"),
+        "workspace ก่อนหน้า",
+        "arrow-up",
+        Box::new(PreviousWorkspace),
+    );
+    if has_folder {
+        add(
+            t(cx, "cmd.openChanges"),
+            "git diff modified การเปลี่ยนแปลง",
+            "diff",
+            Box::new(OpenChanges),
+        );
+        add(
+            t(cx, "cmd.switchBranch"),
+            "git checkout สาขา",
+            "git-branch",
+            Box::new(SwitchBranch),
+        );
+    }
+    add(
+        t(cx, "menu.checkUpdates"),
+        "update version อัปเดต",
+        "download",
+        Box::new(CheckUpdates),
+    );
     add(
         t(cx, "menu.filesPanel"),
         "files sidebar panel แผงข้าง",
@@ -585,6 +643,23 @@ pub fn handlers<E: InteractiveElement>(root: E, store: &Entity<Store>) -> E {
     ));
     let el = on!(el, About, |s, _a, window, cx| open_settings(
         &s, "updates", window, cx
+    ));
+    let el = on!(el, CheckUpdates, |s, _a, window, cx| {
+        crate::ui::update::check_now(&s, window, cx)
+    });
+    let el = on!(el, ReopenWorkspace, |s, _a, window, cx| {
+        crate::persist::reopen_closed(&s, window, cx)
+    });
+    let el = on!(el, OpenChanges, |s, _a, window, cx| s.update(
+        cx,
+        |s, cx| s.set_prefs(json!({ "sidebarView": "changes", "sidebarOpen": true }), cx)
+    ));
+    let el = on!(el, SwitchBranch, |s, _a, window, cx| s.update(
+        cx,
+        |s, cx| s.set_prefs(
+            json!({ "sidebarView": "branches", "sidebarOpen": true }),
+            cx
+        )
     ));
     let el = on!(el, ShowDocs, |_s, _a, window, cx| cx
         .open_url(&format!("{REPO}#readme")));

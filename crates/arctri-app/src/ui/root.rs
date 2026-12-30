@@ -10,6 +10,7 @@ use super::statusbar::StatusBar;
 use super::theme::{self, palette, sz};
 use super::titlebar::{self, drag_area, TitleBar};
 use crate::i18n;
+use crate::platform::commands::{NewWorkspace, NextWorkspace, PreviousWorkspace, RenameWorkspace};
 use crate::store::{Overlay, Store};
 use gpui::{black, div, prelude::*, px, Context, Entity, FocusHandle, MouseButton, Window};
 use serde_json::json;
@@ -123,6 +124,24 @@ impl AppView {
     }
 }
 
+impl AppView {
+    /// Runs a command of the workspaces column, which is opened if it is hidden.
+    fn with_rail(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Rail, &mut Window, &mut Context<Rail>),
+    ) {
+        let Some(rail) = self.rail.clone() else {
+            return;
+        };
+        if !self.store.read(cx).prefs.spaces_rail_open {
+            self.toggle_pref("spacesRailOpen", false, cx);
+        }
+        rail.update(cx, |rail, cx| act(rail, window, cx));
+    }
+}
+
 /// A side column, below the top row's height when the row is part of the columns.
 fn column(merged: bool, content: impl IntoElement) -> gpui::Div {
     div()
@@ -182,6 +201,20 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|view, _: &OpenSettings, window, cx| {
                 view.show(Some(Overlay::Settings), window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &NewWorkspace, window, cx| {
+                view.with_rail(window, cx, |rail, window, cx| {
+                    rail.add_workspace(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|view, _: &RenameWorkspace, window, cx| {
+                view.with_rail(window, cx, |rail, window, cx| rail.rename_front(window, cx));
+            }))
+            .on_action(cx.listener(|view, _: &NextWorkspace, window, cx| {
+                view.with_rail(window, cx, |rail, window, cx| rail.step(1, window, cx));
+            }))
+            .on_action(cx.listener(|view, _: &PreviousWorkspace, window, cx| {
+                view.with_rail(window, cx, |rail, window, cx| rail.step(-1, window, cx));
             }))
             .on_action(cx.listener(|view, _: &OpenFolder, window, cx| view.open_folder(window, cx)))
             .on_action(cx.listener(|view, _: &Dismiss, window, cx| view.show(None, window, cx)))

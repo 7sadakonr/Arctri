@@ -3,7 +3,7 @@
 use super::components::{agent_logo, file_image, icon, icon_button};
 use super::drag::{probe, width_probe, Measured, TabDrag};
 use super::theme::{self, palette, sz};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::layout::{split_tabs, Edge, FileMode, Siblings, TabRef};
 use crate::store::Store;
 use crate::windows;
@@ -98,6 +98,25 @@ fn look(store: &Store, tab: &TabRef, active: bool, cx: &App) -> Option<Look> {
         mark,
         dimmed,
     })
+}
+
+/// The lines of a terminal tab's tooltip: its title, what its agent is doing and the folder it is in.
+fn details(store: &Store, session: Option<&str>, title: &str, cx: &App) -> Option<SharedString> {
+    let id = session?;
+    let info = &store.tabs.iter().find(|t| t.info.id == id)?.info;
+    let mut lines = vec![title.to_string()];
+    let state = store.agents.get(id).map(|(s, _)| s.as_str());
+    if let Some(state) = state.filter(|s| *s != "unknown") {
+        let name = t(cx, &format!("agent.state.{state}"));
+        lines.push(tf(cx, "tooltip.status", &[("state", &name)]).to_string());
+        if state == "needs-approval" {
+            lines.push(t(cx, "tooltip.actionInTerminal").to_string());
+        }
+    }
+    if let Some(cwd) = &info.cwd {
+        lines.push(cwd.path().to_string());
+    }
+    Some(lines.join("\n").into())
 }
 
 /// What a strip needs from the view that draws it.
@@ -355,10 +374,12 @@ fn tab(strip: &Strip, key: &str, index: usize, active: bool, cx: &App) -> Option
                     .into_any_element(),
             })
             .child(button)
-            // only a title that may be cut off says itself again
-            .when(full.chars().count() > 14, |s| {
-                s.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
-            })
+            // a terminal says its state and folder; another tab only a title that may be cut off
+            .when_some(
+                details(state, session.as_deref(), &full, cx)
+                    .or_else(|| (full.chars().count() > 14).then(|| full.clone())),
+                |s, text| s.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)),
+            )
             .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
                 if !pinned {
                     close(window, cx);

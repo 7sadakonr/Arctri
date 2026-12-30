@@ -328,6 +328,78 @@ async fn reopen(
     }
 }
 
+/// Brings back the workspace that was closed last, with its tabs.
+pub fn reopen_closed(store: &Entity<Store>, window: &mut gpui::Window, cx: &mut App) {
+    let backend = store.read(cx).backend.clone();
+    let scrollback = store.read(cx).prefs.scrollback as usize;
+    let default = store.read(cx).default_profile().map(|p| p.id.clone());
+    let known: HashSet<String> = store
+        .read(cx)
+        .profiles
+        .iter()
+        .map(|p| p.id.clone())
+        .collect();
+    let store = store.clone();
+    let window = window.window_handle();
+    cx.spawn(async move |cx| {
+        #[derive(Deserialize)]
+        struct Closed {
+            path: EnvPath,
+            json: Option<String>,
+        }
+        let closed = backend.call("workspace:reopen", Value::Null).await;
+        let Some(closed) = closed
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|v| serde_json::from_value::<Closed>(v).ok())
+        else {
+            return;
+        };
+        let made = backend
+            .call("spaces:addWorkspace", json!({ "cwd": closed.path }))
+            .await;
+        let Some(space) = made
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|v| serde_json::from_value::<Space>(v["value"].clone()).ok())
+        else {
+            return;
+        };
+        let panes = closed
+            .json
+            .as_deref()
+            .and_then(snapshot::parse)
+            .map_or_else(Vec::new, |s| s.panes);
+        let mut first = None;
+        for pane in &panes {
+            let profile = match &default {
+                Some(id) if !known.contains(&pane.profile_id) => id,
+                _ => &pane.profile_id,
+            };
+            let Some(info) = reopen(&backend, pane, &space, profile).await else {
+                continue;
+            };
+            first.get_or_insert_with(|| info.id.clone());
+            let added = window.update(cx, |_, window, cx| {
+                store.update(cx, |s, cx| {
+                    let id = info.id.clone();
+                    s.push_tab(info, SIZE, scrollback, Vec::new(), window, cx);
+                    s.layout.ensure_session(&id);
+                })
+            });
+            if added.is_err() {
+                return;
+            }
+        }
+        if let Some(id) = first {
+            let _ = window.update(cx, |_, window, cx| {
+                store.update(cx, |s, cx| s.activate(&id, window, cx))
+            });
+        }
+    })
+    .detach();
+}
+
 async fn restore(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<()> {
     let backend = cx.update(|cx| store.read(cx).backend.clone());
     let profiles = backend
