@@ -20,12 +20,6 @@ gpui-component = { version = "=1.2.0", features = [
 ] }
 gpui-kit-assets = "=1.2.0"
 alacritty_terminal = "=0.26.0"
-# math and diagrams of the Markdown preview, drawn as SVG
-mermaid-rs-renderer = { version = "0.3.1", default-features = false }
-ratex-layout = { version = "0.1.16", default-features = false }
-ratex-parser = { version = "0.1.16", default-features = false }
-ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
-ratex-types = "0.1.16"
 base64 = "0.22"
 semver = "1"
 ureq = { version = "3", default-features = false, features = ["json", "native-tls"] }

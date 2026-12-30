@@ -1,7 +1,7 @@
 //! The rendered side of a Markdown file.
 use super::super::components::icon_button;
 use super::super::theme::{palette, sz};
-use super::{kind, rich};
+use super::kind;
 use super::{tip, FileView};
 use crate::i18n::t;
 use gpui::{div, prelude::*, App, Context, Entity, Image, ImageSource, SharedString, WeakEntity};
@@ -18,7 +18,6 @@ pub struct Preview {
     pub headings: Vec<kind::Heading>,
     /// By the address written in the file. `None` while it is read, or when it cannot be shown.
     images: HashMap<String, Option<Arc<Image>>>,
-    drawings: rich::Drawings,
     source: String,
 }
 
@@ -29,7 +28,6 @@ impl Preview {
             meta: Vec::new(),
             headings: Vec::new(),
             images: HashMap::new(),
-            drawings: Default::default(),
             source: String::new(),
         }
     }
@@ -42,7 +40,6 @@ impl Preview {
         cx: &mut Context<FileView>,
     ) -> Vec<(String, String)> {
         let external = t(cx, "viewer.webImage");
-        self.drawings.free(false, cx);
         let (meta, body) = kind::frontmatter(text);
         let (body, local) = kind::images(body, rel, &external);
         self.meta = meta;
@@ -85,7 +82,6 @@ impl Preview {
 
     /// Lets go of the decoded pictures.
     pub fn free(&mut self, cx: &mut App) {
-        self.drawings.free(true, cx);
         for (_, image) in self.images.drain() {
             if let Some(image) = image {
                 image.remove_asset(cx);
@@ -119,7 +115,6 @@ impl Preview {
             .scrollable(true)
             .selectable(true)
             .image_source(resolve)
-            .markdown_extensions(self.drawings.extensions(&p))
             .on_link_click(move |url: &SharedString, _, window, cx| {
                 let url = url.to_string();
                 let _ = view.update(cx, |view, cx| view.follow_link(&url, window, cx));
