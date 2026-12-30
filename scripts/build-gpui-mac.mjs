@@ -101,7 +101,12 @@ Install
   The app is signed ad hoc: macOS may ask you to allow it in System Settings > Privacy & Security.
 
 Not finished yet
-  The agent bar and starting agents from the app, worktree dialogs, links in the terminal, notifications,
-  the quit dialog and updates. A file tab cannot be moved to a new window, and open tabs do not follow a
-  renamed file. Windows has not been built. Typing with a Thai input source has not been checked.
+  A file path clicked in the terminal opens the file but does not jump to the line. The warning shown before
+  work starts has no "Update branch" button. Attachments have no large preview on hover. A file tab on its own
+  cannot be moved to a new window, and open tabs do not follow a renamed file. With a terminal open and nothing
+  happening the app uses about 1% of one CPU core.
+
+Not checked
+  Real macOS notifications and the Dock badge, the update check, Quit from the Dock, and typing with a Thai
+  input source. In the terminal, Thai leading vowels can show a gap after them. Windows has not been built.
 `);
