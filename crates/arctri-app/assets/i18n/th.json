@@ -442,6 +442,7 @@
   "agent.richInputHint": "เขียนข้อความยาว ๆ (Ctrl+G) หมายเหตุ: ปุ่มนี้จะแทนที่ Ctrl+G ของ CLI เอง",
   "agent.richPlaceholder": "เขียนข้อความที่นี่ Enter ส่ง Shift+Enter ขึ้นบรรทัดใหม่",
   "agent.send": "ส่ง",
+  "agent.commands": "คำสั่ง",
   "agent.changes": "ไฟล์ที่เปลี่ยน {n} ไฟล์",
   "agent.changesNone": "ไม่มีการเปลี่ยนแปลง",
   "agent.remoteControl": "/remote-control",

@@ -442,6 +442,7 @@
   "agent.richInputHint": "Write a longer message (Ctrl+G). Note: this replaces the CLI's own Ctrl+G.",
   "agent.richPlaceholder": "Write your message. Enter sends it, Shift+Enter adds a line.",
   "agent.send": "Send",
+  "agent.commands": "Commands",
   "agent.changes": "{n} changed files",
   "agent.changesNone": "No changes",
   "agent.remoteControl": "/remote-control",

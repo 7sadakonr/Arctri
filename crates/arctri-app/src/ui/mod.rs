@@ -3,6 +3,7 @@ pub mod actions;
 pub mod agent_bar;
 mod agent_launch;
 mod agent_menu;
+mod attachment_preview;
 pub mod blocks;
 pub mod components;
 mod drag;
