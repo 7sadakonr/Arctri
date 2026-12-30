@@ -209,8 +209,9 @@ fn tab_menu(mut menu: PopupMenu, store: &Entity<Store>, key: &str, cx: &App) -> 
     menu = menu
         .item(split("pane.splitRight", Edge::Right))
         .item(split("pane.splitDown", Edge::Bottom));
-    if let TabRef::Session { session_id, .. } = tab {
-        let (id, from, aux) = (session_id.clone(), store.clone(), state.aux);
+    if !matches!(tab, TabRef::Transcript { .. }) {
+        let (id, from, aux) = (tab.session_id().to_string(), store.clone(), state.aux);
+        let front = matches!(tab, TabRef::File(_)).then(|| k.clone());
         let label = if aux {
             "tab.moveToMain"
         } else {
@@ -222,7 +223,7 @@ fn tab_menu(mut menu: PopupMenu, store: &Entity<Store>, key: &str, cx: &App) -> 
             } else {
                 windows::To::New(None)
             };
-            windows::move_session(from.clone(), id.clone(), to, cx);
+            windows::move_session(from.clone(), id.clone(), front.clone(), to, cx);
         }));
     }
     let close = k.clone();

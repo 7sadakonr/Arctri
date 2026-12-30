@@ -313,8 +313,16 @@ pub enum To {
     Window(AnyWindowHandle),
 }
 
-/// Moves a session's tab (and its files) to another window. Deferred: call it from anywhere.
-pub fn move_session(from: Entity<Store>, id: String, to: To, cx: &mut App) {
+/// Moves a session's tab (and its files) to another window. Deferred: call it from anywhere. `front` is the key of
+/// the file tab that asked, shown there in place of the terminal: a file is read through its terminal, so the two
+/// cannot be in different windows.
+pub fn move_session(
+    from: Entity<Store>,
+    id: String,
+    front: Option<String>,
+    to: To,
+    cx: &mut App,
+) {
     cx.defer(move |cx| {
         let unsaved = {
             let s = from.read(cx);
@@ -335,14 +343,14 @@ pub fn move_session(from: Entity<Store>, id: String, to: To, cx: &mut App) {
         match to {
             To::Main => {
                 if let Some((handle, _)) = list.first() {
-                    transfer(&from, &id, *handle, cx);
+                    transfer(&from, &id, front, *handle, cx);
                 }
             }
-            To::Window(handle) => transfer(&from, &id, handle, cx),
+            To::Window(handle) => transfer(&from, &id, front, handle, cx),
             To::New(origin) => {
                 let opened = open_window(&from, origin, cx);
                 cx.spawn(async move |cx| match opened.await {
-                    Ok(handle) => cx.update(|cx| transfer(&from, &id, handle.into(), cx)),
+                    Ok(handle) => cx.update(|cx| transfer(&from, &id, front, handle.into(), cx)),
                     Err(e) => eprintln!("could not open the window: {e}"),
                 })
                 .detach();
@@ -351,7 +359,13 @@ pub fn move_session(from: Entity<Store>, id: String, to: To, cx: &mut App) {
     });
 }
 
-fn transfer(from: &Entity<Store>, id: &str, to: AnyWindowHandle, cx: &mut App) {
+fn transfer(
+    from: &Entity<Store>,
+    id: &str,
+    front: Option<String>,
+    to: AnyWindowHandle,
+    cx: &mut App,
+) {
     let list = cx.global::<Windows>().list.clone();
     let (Some((source, _)), Some((handle, dest))) = (
         list.iter().find(|(_, s)| s == from),
@@ -372,7 +386,12 @@ fn transfer(from: &Entity<Store>, id: &str, to: AnyWindowHandle, cx: &mut App) {
         return;
     };
     let _ = handle.update(cx, |_, window, cx| {
-        dest.update(cx, |s, cx| put(s, parcel, window, cx));
+        dest.update(cx, |s, cx| {
+            put(s, parcel, window, cx);
+            if let Some(key) = front {
+                s.arrange(|l| l.reveal(&key), window, cx);
+            }
+        });
         window.activate_window();
     });
     if from.read(cx).aux && from.read(cx).tabs.is_empty() {
