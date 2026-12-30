@@ -264,13 +264,20 @@ impl FileView {
         };
         // the store is opening this tab: it can only be read once that is done
         view.loading = true;
-        cx.defer_in(window, |this, window, cx| {
-            this.cwd = session_cwd(this.store.read(cx), &this.tab.session_id);
-            this.load(window, cx);
-            this.watch(window, cx);
-            this.load_changes(cx);
-        });
+        cx.defer_in(window, |this, window, cx| this.start(window, cx));
         view
+    }
+
+    /// The first reading. A tab brought back after a restart can be here before its shell has said which folder it
+    /// is in, and the core refuses to read until then.
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cwd = session_cwd(self.store.read(cx), &self.tab.session_id);
+        if self.cwd.is_empty() {
+            return;
+        }
+        self.load(window, cx);
+        self.watch(window, cx);
+        self.load_changes(cx);
     }
 
     /// The same tab was asked for again, perhaps as a diff or at another commit.
@@ -837,6 +844,9 @@ impl FileView {
                 .is_some_and(|ids| ids.iter().any(|x| x.as_str() == Some(session)))
         };
         match event.channel.as_str() {
+            "session:changed" if self.cwd.is_empty() && p["id"].as_str() == Some(session) => {
+                self.start(window, cx)
+            }
             "fs:changed" if p["id"].as_str() == Some(session) => {
                 let folder = parent(self.tab.file_path());
                 let hit = p["dirs"]
