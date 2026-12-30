@@ -179,6 +179,15 @@ impl CommandEditor {
         }
     }
 
+    /// Types `text` at the caret.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.state.update(cx, |state, cx| {
+            state.insert(text, window, cx);
+            state.focus(window, cx);
+        });
+    }
+
     fn text(&self, cx: &gpui::App) -> String {
         self.state.read(cx).value().to_string()
     }

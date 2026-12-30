@@ -554,6 +554,15 @@ impl TerminalView {
         self.input(data.as_bytes(), cx);
     }
 
+    /// Text for the person to send: into the command bar at a prompt, else pasted into the program.
+    pub fn offer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let bar = self.mode().typing;
+        match self.pane.as_ref().filter(|_| bar) {
+            Some(pane) => pane.editor.update(cx, |e, cx| e.insert(text, window, cx)),
+            None => self.paste(text, cx),
+        }
+    }
+
     pub fn selection_text(&self) -> Option<String> {
         self.session
             .emulator()

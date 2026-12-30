@@ -467,10 +467,12 @@ impl Store {
                 let store = cx.entity();
                 let view = cx.new(|cx| FileView::new(store, tab, window, cx));
                 let edited = key.clone();
+                let session = view.read(cx).tab.session_id.clone();
                 cx.subscribe(&view, move |store, view, _: &FileEvent, cx| {
                     if view.read(cx).is_dirty() {
                         store.layout.keep(&edited);
                     }
+                    store.report_unsaved(&session, cx);
                     cx.notify();
                 })
                 .detach();

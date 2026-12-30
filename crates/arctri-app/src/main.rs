@@ -51,8 +51,11 @@ fn main() {
             i18n::set_language(&prefs.language, cx);
             ui::theme::apply(&prefs.theme, WindowAppearance::Dark, cx);
             ui::actions::bind_keys(cx);
+            ui::viewer::bind_keys(cx);
             platform::commands::bind_keys(cx);
-            cx.on_action(|_: &ui::actions::Quit, cx| cx.quit());
+            cx.on_action(|_: &ui::actions::Quit, cx| {
+                ui::viewer::shell::unless_unsaved(cx, |cx| cx.quit())
+            });
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let quit = backend.clone();
             cx.on_app_quit(move |_| {
@@ -77,6 +80,7 @@ fn main() {
             let opened = cx.open_window(options, move |window, cx| {
                 let store = cx.new(|cx| Store::new(backend, incoming, prefs, window, cx));
                 let view = cx.new(|cx| ui::root::AppView::new(store.clone(), window, cx));
+                ui::viewer::shell::guard(&store, window, cx);
                 #[cfg(feature = "screenshot")]
                 shot::schedule(store, window, cx);
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
