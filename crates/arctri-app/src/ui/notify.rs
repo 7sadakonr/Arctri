@@ -177,7 +177,7 @@ impl Attention {
     /// The number of tabs that want the person, on the Dock icon.
     fn count(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let count = commands::attention(store, cx).len();
+        let count = commands::attention_count(&commands::attention(store, cx));
         if count != self.badge {
             self.badge = count;
             dock::badge(count);

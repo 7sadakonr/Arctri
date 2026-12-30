@@ -1,6 +1,7 @@
 //! The bar under an agent's terminal: `src/renderer/features/agents/AgentBar.tsx`.
 use super::attachment_preview;
 use super::components::{agent_logo, button, icon, Kind};
+use super::status;
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
 use crate::platform::System;
@@ -503,11 +504,9 @@ impl Render for AgentBar {
         let exited = info.state == SessionState::Exited;
         let state = cx.global::<System>().statuses.get(&info.id);
         let model = state.and_then(|s| s.model.clone());
-        // "Unknown" says nothing to the person reading it
-        let state_label = state
-            .map(|s| s.label_key())
-            .filter(|key| *key != "agent.state.unknown")
-            .map(|key| t(cx, key));
+        let (shown, unread) = status::of(&info, false, cx);
+        let state_label = status::label(&info, shown, cx);
+        let why = status::details(&info, cx);
         let chips = self.attachment_chips(&list, cx);
         let changes = self.changes_button(cx);
         let hooks = self.hooks_button(cx);
@@ -596,7 +595,16 @@ impl Render for AgentBar {
                             .text_color(p.fg)
                             .child(meta(agent).name),
                     )
-                    .children(state_label)
+                    .child(
+                        div()
+                            .id("agent-status")
+                            .flex()
+                            .items_center()
+                            .gap(sz(5.0))
+                            .child(status::indicator(shown, unread, cx))
+                            .child(state_label)
+                            .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx)),
+                    )
                     .children(model.map(|m| {
                         div()
                             .max_w(sz(160.0))
@@ -636,7 +644,7 @@ impl Render for AgentBar {
                             action(
                                 "agent-rich",
                                 "message-square-plus",
-                                format!("{}  Ctrl+G", t(cx, "agent.richInput")),
+                                t(cx, "agent.richInput"),
                             )
                             .tooltip(t(cx, "agent.richInputHint"))
                             .on_click(

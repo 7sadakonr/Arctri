@@ -1,11 +1,12 @@
 //! The command palette: every command that can run now and every open session, searched and run from the keyboard.
 //! It also asks for the address of a repository to clone.
 use super::components::{agent_logo, icon};
+use super::status;
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
 use crate::platform::commands::{self, shortcut, Command};
 use crate::platform::fuzzy::rank;
-use crate::platform::{system, take_request, Request, System};
+use crate::platform::{take_request, Request, System};
 use crate::store::{Launch, Overlay, Store};
 use gpui::{
     div, prelude::*, Action, Context, Entity, ScrollHandle, SharedString, Subscription, Window,
@@ -166,11 +167,11 @@ impl Palette {
             .map(|tab| {
                 let info = &tab.info;
                 let agent = info.agent_in_tab().map(|a| agent_name(a.as_str()));
-                let state = agent.and(system(cx).statuses.get(&info.id));
+                let (shown, _) = status::of(info, false, cx);
                 let folder = info.cwd.as_ref().map(|c| c.path().to_string());
                 let detail = [
                     agent.map(str::to_string),
-                    state.map(|s| t(cx, s.label_key()).to_string()),
+                    Some(status::label(info, shown, cx).to_string()),
                     folder,
                 ]
                 .into_iter()
@@ -180,7 +181,7 @@ impl Palette {
                 let branch = info.git_branch.clone().unwrap_or_default();
                 (
                     info.id.clone(),
-                    info.title.clone(),
+                    status::tab_label(info).to_string(),
                     detail,
                     branch,
                     info.agent_in_tab().map(|a| a.as_str()),
@@ -347,6 +348,7 @@ impl Render for Palette {
                     .child(div().flex_1().truncate().child(command.title.clone()))
                     .children(shortcut(command.action.as_ref(), cx).into_iter().map(key)),
                 Row::Session {
+                    id,
                     title,
                     detail,
                     agent,
@@ -371,6 +373,16 @@ impl Render for Palette {
                                     .text_color(p.muted)
                                     .child(detail.clone()),
                             ),
+                    )
+                    .children(
+                        self.store
+                            .read(cx)
+                            .tabs
+                            .iter()
+                            .find(|t| t.info.id == *id)
+                            .map(|t| {
+                                status::indicator(status::of(&t.info, false, cx).0, false, cx)
+                            }),
                     )
                     .child(
                         div()

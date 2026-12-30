@@ -277,6 +277,8 @@ impl SidePanel {
             // picking does not open anything
         } else if row.is_dir {
             self.toggle_dir(path, cx);
+        } else if mods.alt {
+            self.insert_path(&path, cx);
         } else if clicks == 1 {
             self.open_file(&path, window, cx);
         }
@@ -448,6 +450,24 @@ impl SidePanel {
         let Some(tab) = &self.tab else {
             return;
         };
+        // an agent reads "@path" as a reference to the file
+        let agent = self
+            .store
+            .read(cx)
+            .tabs
+            .iter()
+            .find(|t| t.info.id == tab.id && t.info.agent_in_tab().is_some())
+            .map(|t| t.view.clone());
+        if let Some(view) = agent {
+            let special = |c: char| c.is_whitespace() || "\"'`$()&;|<>".contains(c);
+            let text = if rel.contains(special) {
+                format!("@\"{}\" ", rel.replace('"', "\\\""))
+            } else {
+                format!("@{rel} ")
+            };
+            view.update(cx, |view, cx| view.paste_now(&text, cx));
+            return;
+        }
         let text = if rel.contains([' ', '(', ')', '\'']) {
             format!("\"{rel}\" ")
         } else {
