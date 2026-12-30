@@ -533,6 +533,10 @@ impl Store {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the core may list a session among the running ones while the call that made it is still to be answered
+        if self.tabs.iter().any(|t| t.info.id == info.id) {
+            return;
+        }
         let link = Some((info.id.clone(), self.backend.clone()));
         let (session, events) = Session::new(link, size, scrollback);
         let metrics = self.metrics;
@@ -1198,5 +1202,67 @@ impl Store {
             "screen:reply",
             json!({ "requestId": payload["requestId"], "text": text }),
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod tests {
+    use super::*;
+    use arctri_core::core::Machine;
+    use arctri_core::{Core, EventSink, Paths};
+    use gpui::TestAppContext;
+    use std::sync::Arc;
+
+    struct Silent;
+
+    impl EventSink for Silent {
+        fn emit(&self, _: &str, _: Value) {}
+        fn data(&self, _: &str, _: &str) {}
+    }
+
+    /// A core that keeps everything, the home folder included, in `dir`.
+    pub(crate) fn backend(dir: &std::path::Path) -> Backend {
+        let env = [("HOME", dir.to_string_lossy().into_owned())];
+        let machine = Machine {
+            daemon: None,
+            env: env.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            ..Machine::default()
+        };
+        let paths = Paths {
+            user_data: dir.join("data"),
+            resources: crate::paths::resources(),
+        };
+        Backend::around(Core::start(paths, Arc::new(Silent), machine))
+    }
+
+    fn info(id: &str) -> SessionInfo {
+        serde_json::from_value(json!({
+            "id": id, "title": "zsh", "titleSource": "auto", "profileId": "local:zsh", "env": { "kind": "local" },
+            "shell": "zsh", "kind": "shell", "presentation": "blocks", "integration": "active", "phase": "editing",
+            "pid": 1, "state": "running", "nonce": "n", "createdAt": 0
+        }))
+        .unwrap()
+    }
+
+    /// A terminal opened while the saved ones are coming back is also among the running sessions restore lists.
+    #[gpui::test]
+    fn a_session_gets_one_tab_however_often_it_is_reported(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path());
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::ui::theme::Palette::dark());
+            crate::windows::init(futures::channel::mpsc::unbounded().1, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let store = cx.update(|window, cx| {
+            cx.new(|cx| Store::new(backend, Prefs::default(), window, cx))
+        });
+        store.update_in(cx, |s, window, cx| {
+            let (size, scrollback) = s.new_grid();
+            s.add_tab(info("a"), size, scrollback, window, cx);
+            s.push_tab(info("a"), size, scrollback, Vec::new(), window, cx);
+            assert_eq!(s.tabs.len(), 1);
+        });
     }
 }

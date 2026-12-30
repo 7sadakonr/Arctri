@@ -3,13 +3,14 @@ use crate::store::{Overlay, Store};
 use gpui::{App, Entity, Window};
 use std::time::Duration;
 
-/// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
+/// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). The first step runs after
+/// `ARCTRI_SHOT_AT_MS` (default 800). `ARCTRI_SHOT_DO` is a space
 /// separated list of steps done first: `terminal`, `settings`, `palette`, `split-right`,
 /// `split-down`, `open:<file>`, `size:640x400`, the mouse at a point of the window (`click:x,y`, `click2:x,y`,
 /// `rclick:x,y`, and `down:x,y` `move:x,y` `up:x,y` to drag), or a keystroke in GPUI's notation. Other windows are
 /// saved beside the image as `<path>.2.png` and so on; `window:2` sends the steps after it to that one.
 /// Also `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`. `hold:alt` (or `cmd`,
-/// `shift`, `none`) is the modifier held in the mouse steps after it.
+/// `shift`, `none`) is the modifier held in the mouse steps after it. `state` prints how many tabs there are.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -18,6 +19,11 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
+    // 0 does the steps while the saved tabs are still coming back
+    let first = std::env::var("ARCTRI_SHOT_AT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(800);
     // the system's alerts are not part of the window's image: draw them inside it, to see and click them
     cx.set_prompt_builder(gpui::fallback_prompt_renderer);
     // `Keystroke::parse` wants a 'static string
@@ -26,7 +32,7 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
         .spawn(cx, async move |cx| {
             let executor = cx.background_executor().clone();
             let timer = |ms| executor.timer(Duration::from_millis(ms));
-            timer(800).await;
+            timer(first).await;
             let mut held = false;
             let mut mods = gpui::Modifiers::default();
             let mut target = None;
@@ -136,6 +142,8 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                                                               "body": "proj" });
                             cx.emit(crate::store::CoreEvent { channel: "agent:notify".into(), payload });
                         });
+                    } else if step == "state" {
+                        print_state(&store, cx);
                     } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));
@@ -170,6 +178,25 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
             });
         })
         .detach();
+}
+
+/// What the window holds, for a test that opens and closes the app many times.
+fn print_state(store: &Entity<Store>, cx: &App) {
+    let s = store.read(cx);
+    let mut grids: Vec<usize> = s.shelf.values().map(|g| g.tabs.len()).collect();
+    grids.sort_unstable();
+    println!(
+        "state tabs={} front={} shelf={grids:?} welcome={} restoring={}",
+        s.tabs.len(),
+        s.layout.tabs.len(),
+        s.layout.root.is_none(),
+        s.restoring
+    );
+}
+
+/// Whether the app runs for a test only, and must stay off the person's screen (`ARCTRI_SHOT_HIDDEN`).
+pub fn hidden() -> bool {
+    std::env::var_os("ARCTRI_SHOT_HIDDEN").is_some()
 }
 
 const MOUSE: [&str; 6] = ["click", "click2", "rclick", "down", "move", "up"];

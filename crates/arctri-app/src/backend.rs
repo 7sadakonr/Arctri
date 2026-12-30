@@ -67,7 +67,7 @@ impl Backend {
         (Self::around(core), rx)
     }
 
-    fn around(core: Arc<Core>) -> Self {
+    pub(crate) fn around(core: Arc<Core>) -> Self {
         let (ordered, jobs) = std_mpsc::channel::<Job>();
         std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
         // a slow call (git, a WSL probe) must not hold up the others
