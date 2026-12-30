@@ -8,7 +8,7 @@ use crate::i18n::t;
 use crate::layout::{FileMode, OpenFile};
 use gpui::{
     div, prelude::*, uniform_list, AnyElement, ClipboardItem, Context, DragMoveEvent, ElementId,
-    SharedString, WeakEntity, Window,
+    MouseButton, SharedString, WeakEntity, Window,
 };
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -179,6 +179,7 @@ impl SidePanel {
         let panel = cx.entity().downgrade();
         let menu_row = row.clone();
         let click_row = row.clone();
+        let middle_row = row.clone();
         let hover_row = row.clone();
         let into = self.drop_dir(&row);
         let drag = self.drag_of(&row.path);
@@ -189,6 +190,10 @@ impl SidePanel {
         };
         div()
             .id(ElementId::Name(SharedString::from(row.path.clone())))
+            .debug_selector({
+                let path = row.path.clone();
+                move || format!("row-{path}")
+            })
             .h(sz(ROW_H))
             .w_full()
             .pl(sz(4.0 + 13.0 * row.depth as f32))
@@ -253,6 +258,16 @@ impl SidePanel {
                     this.click_row(&click_row, event.click_count(), mods, window, cx);
                 }),
             )
+            // a middle click opens a file, as a plain click does
+            .when(!row.is_dir, |s| {
+                s.on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
+                        window.focus(&this.tree_focus, cx);
+                        this.click_row(&middle_row, 1, Default::default(), window, cx);
+                    }),
+                )
+            })
             .context_menu(move |menu, _, cx| {
                 let paste = panel.upgrade().is_some_and(|p| p.read(cx).can_paste());
                 row_menu(menu, panel.clone(), menu_row.clone(), paste, cx)

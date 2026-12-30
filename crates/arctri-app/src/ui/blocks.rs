@@ -42,8 +42,10 @@ fn action(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let p = palette(cx);
+    let (kind, block) = id;
     div()
         .id(id)
+        .debug_selector(move || format!("{kind}-{block}"))
         .size(sz(22.0))
         .flex()
         .items_center()

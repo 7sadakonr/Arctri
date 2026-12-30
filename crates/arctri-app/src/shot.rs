@@ -6,7 +6,7 @@ use std::time::Duration;
 /// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
 /// separated list of steps done first: `terminal`, `settings`, `palette`, `split-right`,
 /// `split-down`, `open:<file>`, `size:640x400`, the mouse at a point of the window (`click:x,y`, `click2:x,y`,
-/// `rclick:x,y`, and `down:x,y` `move:x,y` `up:x,y` to drag), or a keystroke in GPUI's notation. Other windows are
+/// `rclick:x,y`, `mclick:x,y`, and `down:x,y` `move:x,y` `up:x,y` to drag), or a keystroke in GPUI's notation. Other windows are
 /// saved beside the image as `<path>.2.png` and so on; `window:2` sends the steps after it to that one.
 /// Also `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2` and `cwd:<folder>`. `hold:alt` (or `cmd`,
 /// `shift`, `none`) is the modifier held in the mouse steps after it.
@@ -172,7 +172,7 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-const MOUSE: [&str; 6] = ["click", "click2", "rclick", "down", "move", "up"];
+const MOUSE: [&str; 7] = ["click", "click2", "rclick", "mclick", "down", "move", "up"];
 
 fn save(window: &Window, path: &str) {
     match window.render_to_image().map(|image| image.save(path)) {
@@ -195,10 +195,10 @@ fn mouse(
         return;
     };
     let position = gpui::point(gpui::px(x), gpui::px(y));
-    let button = if kind == "rclick" {
-        gpui::MouseButton::Right
-    } else {
-        gpui::MouseButton::Left
+    let button = match kind {
+        "rclick" => gpui::MouseButton::Right,
+        "mclick" => gpui::MouseButton::Middle,
+        _ => gpui::MouseButton::Left,
     };
     let click_count = if kind == "click2" { 2 } else { 1 };
     let moved = |held: bool| {
