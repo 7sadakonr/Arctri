@@ -280,11 +280,22 @@ pub fn save_now(cx: &mut App) {
 
 /// The grid of each workspace to put the reopened tabs back in, the one that was in front first.
 fn arrangement(found: &[(Space, Snapshot)]) -> Vec<(String, Layout)> {
+    // An earlier build of this app put its whole grid, shared by all workspaces, into every snapshot: the workspace
+    // in front is then the one of the tab that was in front there.
     let front = found
         .iter()
-        .filter(|(_, s)| s.window.is_some())
-        .max_by_key(|(_, s)| s.saved_at)
-        .map(|(space, _)| space.id.clone());
+        .filter_map(|(space, s)| Some((space, s.saved_at, s.window.as_ref()?)))
+        .max_by_key(|(_, at, _)| *at)
+        .map(|(space, _, window)| {
+            window
+                .active_session()
+                .and_then(|id| {
+                    found
+                        .iter()
+                        .find(|(_, s)| s.panes.iter().any(|p| p.id == id))
+                })
+                .map_or_else(|| space.id.clone(), |(owner, _)| owner.id.clone())
+        });
     let mut grids: Vec<(String, Layout)> = found
         .iter()
         .filter(|(_, s)| !s.layout.tabs.is_empty())
@@ -670,6 +681,29 @@ mod tests {
         let order: Vec<&str> = grids.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(order, ["two", "one"]);
         assert!(grids.iter().all(|(_, g)| g.tabs.len() == 1));
+    }
+
+    #[test]
+    fn a_grid_shared_by_all_workspaces_says_which_one_was_in_front() {
+        let (state, spaces) = two_spaces();
+        let snaps = snapshots(&state, &spaces, &HashMap::new());
+        let second = snaps["two"].panes[0].id.clone();
+        let mut whole = snaps["one"].layout.clone();
+        whole.ensure_session(&second);
+        whole.reveal(&layout::session_key(&second));
+        // in either order: every snapshot of that build carries the same grid
+        for order in [[0, 1], [1, 0]] {
+            let found: Vec<(Space, Snapshot)> = order
+                .map(|i| {
+                    let mut snap = snaps[&spaces[i].id].clone();
+                    snap.window = Some(whole.clone());
+                    (spaces[i].clone(), snap)
+                })
+                .into();
+            let grids = arrangement(&found);
+            assert_eq!(grids[0].0, "two");
+            assert!(grids.iter().all(|(_, g)| g.tabs.len() == 1));
+        }
     }
 
     #[test]

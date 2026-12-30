@@ -58,7 +58,8 @@ fn request(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut App) {
                     );
                 }
                 if unsaved {
-                    body = format!("{body}\n\n{}", t(cx, "viewer.quitUnsaved"));
+                    let gap = if body.is_empty() { "" } else { "\n\n" };
+                    body = format!("{body}{gap}{}", t(cx, "viewer.quitUnsaved"));
                 }
                 cx.activate(true);
                 window.prompt(

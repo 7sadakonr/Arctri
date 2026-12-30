@@ -875,17 +875,29 @@ impl Store {
     pub fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.keys_of(id);
         let id = id.to_string();
-        self.unless_unsaved(&keys.clone(), window, cx, move |store, window, cx| {
-            store.backend.send("session:close", json!({ "id": id }));
-            store.closed.push_back(id.clone());
-            if store.closed.len() > 64 {
-                store.closed.pop_front();
-            }
-            store.tabs.retain(|t| t.info.id != id);
-            store.pinned.remove(&id);
-            store.lift(&id);
-            store.sync(window, cx);
+        self.unless_unsaved(&keys, window, cx, move |store, window, cx| {
+            store.drop_tab(&id, window, cx);
         });
+    }
+
+    /// [`Store::close_tab`] without its question, for a caller that has asked already.
+    pub(crate) fn drop_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.backend.send("session:close", json!({ "id": id }));
+        self.closed.push_back(id.to_string());
+        if self.closed.len() > 64 {
+            self.closed.pop_front();
+        }
+        self.tabs.retain(|t| t.info.id != id);
+        self.pinned.remove(id);
+        self.lift(id);
+        self.sync(window, cx);
+    }
+
+    /// Whether a file opened from one of these terminals holds edits not on disk yet.
+    pub(crate) fn holds_unsaved(&self, ids: &[String], cx: &gpui::App) -> bool {
+        ids.iter()
+            .flat_map(|id| self.keys_of(id))
+            .any(|k| self.files.get(&k).is_some_and(|f| f.read(cx).is_dirty()))
     }
 
     pub fn show(&mut self, overlay: Option<Overlay>, window: &mut Window, cx: &mut Context<Self>) {
