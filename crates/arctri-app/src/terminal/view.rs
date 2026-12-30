@@ -994,7 +994,7 @@ pub fn paint_cursor(
     match shape {
         // a bar that does not have the keyboard is not drawn at all, as in Arctri
         CursorShape::Beam if focused && blink_on => {
-            let bar = Bounds::new(at, size(px(2.0), cell.height));
+            let bar = Bounds::new(at, size(px(1.0), cell.height));
             window.paint_quad(fill(bar, rgb(color)));
         }
         CursorShape::Underline if focused && blink_on => {
