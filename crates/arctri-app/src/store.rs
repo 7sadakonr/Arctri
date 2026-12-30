@@ -1249,6 +1249,8 @@ pub(crate) mod tests {
     fn a_session_gets_one_tab_however_often_it_is_reported(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let backend = backend(dir.path());
+        // the core answers from its own threads, which the test scheduler refuses unless told
+        cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_global(crate::ui::theme::Palette::dark());
