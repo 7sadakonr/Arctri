@@ -185,8 +185,13 @@ fn print_state(store: &Entity<Store>, cx: &App) {
     let s = store.read(cx);
     let mut grids: Vec<usize> = s.shelf.values().map(|g| g.tabs.len()).collect();
     grids.sort_unstable();
+    let blocks: Vec<usize> = s
+        .tabs
+        .iter()
+        .map(|t| t.view.read(cx).blocks().len())
+        .collect();
     println!(
-        "state tabs={} front={} shelf={grids:?} welcome={} restoring={}",
+        "state tabs={} front={} shelf={grids:?} blocks={blocks:?} welcome={} restoring={}",
         s.tabs.len(),
         s.layout.tabs.len(),
         s.layout.root.is_none(),

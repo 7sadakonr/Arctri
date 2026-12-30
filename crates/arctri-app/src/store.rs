@@ -1255,9 +1255,8 @@ pub(crate) mod tests {
             crate::windows::init(futures::channel::mpsc::unbounded().1, cx);
         });
         let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
-        let store = cx.update(|window, cx| {
-            cx.new(|cx| Store::new(backend, Prefs::default(), window, cx))
-        });
+        let store =
+            cx.update(|window, cx| cx.new(|cx| Store::new(backend, Prefs::default(), window, cx)));
         store.update_in(cx, |s, window, cx| {
             let (size, scrollback) = s.new_grid();
             s.add_tab(info("a"), size, scrollback, window, cx);
