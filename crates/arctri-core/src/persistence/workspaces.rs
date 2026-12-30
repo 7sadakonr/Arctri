@@ -49,6 +49,20 @@ pub fn load_all(db: &Connection) -> Result<BTreeMap<String, String>> {
     all(db, "SELECT space_id, json FROM workspace_snapshots")
 }
 
+/// The workspaces whose saved layout holds at least one tab.
+pub fn with_tabs(db: &Connection) -> HashSet<String> {
+    let has_tabs = |json: &str| {
+        serde_json::from_str::<serde_json::Value>(json)
+            .is_ok_and(|v| v["panes"].as_array().is_some_and(|p| !p.is_empty()))
+    };
+    load_all(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, json)| has_tabs(json))
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// Forgets the snapshots of workspaces that no longer exist.
 pub fn prune(db: &Connection, keep: &HashSet<String>) -> Result<()> {
     for id in load_all(db)?.keys().filter(|id| !keep.contains(*id)) {
@@ -204,5 +218,17 @@ mod tests {
         assert_eq!(load_blocks(&db).unwrap(), map(&[("t", "[]")]));
         drop_blocks(&db, "t").unwrap();
         assert!(load_blocks(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_layouts_that_hold_a_tab_are_listed() {
+        let mut db = db::memory(&db::UI_MIGRATIONS).unwrap();
+        let layouts = map(&[
+            ("tabs", r#"{"panes":[{"id":"a"}]}"#),
+            ("empty", r#"{"panes":[]}"#),
+            ("broken", "{"),
+        ]);
+        save(&mut db, &layouts, 1).unwrap();
+        assert_eq!(with_tabs(&db), HashSet::from(["tabs".to_string()]));
     }
 }

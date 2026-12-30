@@ -704,13 +704,25 @@ fn restore_brings_back_an_agents_worktree_and_forgets_missing_folders() {
     let again = SpaceService::new(Box::new(t.fake.clone()), Waits::default());
     assert!(again.get(&a.id).unwrap().session_ids.is_empty());
     let before = t.fake.w().created.len();
-    again.restore(&HashSet::new());
+    again.restore(&HashSet::new(), &HashSet::new());
     assert!(again.get(&b.id).is_none());
     assert_eq!(again.get(&a.id).unwrap().session_ids.len(), 1);
     let w = t.fake.w();
     assert_eq!(w.created.len(), before + 1);
     let options = &w.created[before].agent.as_ref().unwrap().options;
     assert_eq!(options.resume.as_deref(), Some("last"));
+}
+
+/// The window reopens the tabs it saved; an agent started here as well would be a second one in the same folder.
+#[test]
+fn restore_starts_no_agent_where_the_window_has_saved_tabs() {
+    let t = setup();
+    let a = t.named("kept", Some("boss")).unwrap();
+    let again = SpaceService::new(Box::new(t.fake.clone()), Waits::default());
+    let before = t.fake.w().created.len();
+    again.restore(&HashSet::new(), &HashSet::from([a.id.clone()]));
+    assert_eq!(t.fake.w().created.len(), before);
+    assert!(again.get(&a.id).unwrap().session_ids.is_empty());
 }
 
 // --- worktree.test.ts

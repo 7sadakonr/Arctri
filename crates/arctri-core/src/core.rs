@@ -660,13 +660,15 @@ impl Core {
         if self.spaces.list().is_empty() {
             return;
         }
+        // read now: the window may save over them while the shells are looked up
+        let saved = workspaces::with_tabs(&self.ui_db());
         let core = self.me.clone();
         std::thread::spawn(move || {
             let Some(core) = core.upgrade() else { return };
             core.registry.when_wsl_ready();
             core.registry.refresh(false);
             let live = core.sessions.list().into_iter().map(|i| i.id).collect();
-            core.spaces.restore(&live);
+            core.spaces.restore(&live, &saved);
         });
     }
 

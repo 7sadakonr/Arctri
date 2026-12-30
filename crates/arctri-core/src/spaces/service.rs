@@ -1557,7 +1557,8 @@ impl SpaceService {
     }
 
     /// After a restart: forget Spaces whose folder is gone and bring the others' agents back, resuming.
-    pub fn restore(&self, live: &HashSet<String>) {
+    /// `live` are the sessions still running, `saved` the Spaces the window has tabs saved for.
+    pub fn restore(&self, live: &HashSet<String>, saved: &HashSet<String>) {
         let _changing = self.changing();
         for s in self.list() {
             if !matches!(s.path, EnvPath::Wsl { .. }) && !Path::new(s.path.path()).exists() {
@@ -1573,8 +1574,11 @@ impl SpaceService {
                 let mut fresh = s.clone();
                 fresh.session_ids.clear();
                 self.put(fresh.clone());
-                // a failure is kept on the Space
-                let _ = self.launch_agent(&fresh, None, true, false);
+                // where the window saved tabs it reopens them itself, agent included
+                if !saved.contains(&s.id) {
+                    // a failure is kept on the Space
+                    let _ = self.launch_agent(&fresh, None, true, false);
+                }
             }
         }
         self.deps.emit(&self.list());
