@@ -8,7 +8,7 @@ use gpui::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTes
 use serde_json::json;
 
 /// The app's window over a core with an empty profile folder, with no terminals yet.
-fn window(cx: &mut TestAppContext) -> (Entity<Store>, &mut VisualTestContext) {
+pub(super) fn window(cx: &mut TestAppContext) -> (Entity<Store>, &mut VisualTestContext) {
     let data = std::env::temp_dir().join(format!(
         "arctri-click-{}-{:?}",
         std::process::id(),
@@ -39,7 +39,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Store>, &mut VisualTestContext) {
 }
 
 /// A shell tab that has nothing behind it.
-fn tab(store: &Entity<Store>, id: &str, cx: &mut VisualTestContext) {
+pub(super) fn tab(store: &Entity<Store>, id: &str, cx: &mut VisualTestContext) {
     let info: SessionInfo = serde_json::from_value(json!({
         "id": id, "title": id, "titleSource": "user", "profileId": "zsh", "env": { "kind": "local" },
         "shell": "zsh", "kind": "shell", "presentation": "blocks", "integration": "active", "phase": "editing",

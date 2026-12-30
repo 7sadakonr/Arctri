@@ -8,6 +8,7 @@ use super::actions::{OpenSettings, RenameTab};
 use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
+use crate::store::RecentProject;
 use crate::store::{CoreEvent, Store};
 use arctri_core::types::{Space, SpaceKind, SpaceState};
 use gpui::{
@@ -392,6 +393,27 @@ impl Rail {
                     .update(cx, |s, cx| s.open_terminal(Some(path), window, cx));
             }
         }
+    }
+
+    /// A folder from the recent list: its workspace if it already is one, else a new one.
+    fn open_recent(
+        &mut self,
+        project: &RecentProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let have = self
+            .spaces
+            .iter()
+            .find(|s| s.kind == SpaceKind::Project && s.path.path() == project.path);
+        if let Some(id) = have.map(|s| s.id.clone()) {
+            self.select(&id, window, cx);
+            return cx.notify();
+        }
+        let cwd = json!({ "cwd": {
+            "env": project.env, "path": project.path, "distro": project.distro,
+        }});
+        self.make("spaces:addWorkspace", cwd, window, cx);
     }
 
     /// Makes a workspace through `channel` and shows it.
@@ -1361,5 +1383,54 @@ impl Rail {
             }
             s.set_prefs(Value::Object(patch), cx);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::click_tests::{tab, window};
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_recent_folder_that_is_a_workspace_is_gone_to_not_opened_again(cx: &mut TestAppContext) {
+        let (store, cx) = window(cx);
+        tab(&store, "one", cx);
+        let rail = cx.update(|window, cx| cx.new(|cx| Rail::new(store.clone(), window, cx)));
+        // the core answers on threads of its own
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                cx.run_until_parked();
+            }
+        };
+        // the list of workspaces the column asks for at first is empty, and must be in before ours
+        settle(cx);
+        // a folder that exists: the core would gladly make a second workspace of it
+        let folder = std::env::temp_dir().to_string_lossy().into_owned();
+        let at = json!({ "env": "local", "path": folder });
+        let space: Space = serde_json::from_value(json!({
+            "id": "here", "kind": "project", "repoRoot": at, "name": "p", "branch": "", "baseBranch": "",
+            "path": at, "createdBy": "user", "createdAt": 0, "sessionIds": ["one"], "state": "ready"
+        }))
+        .unwrap();
+        let project = RecentProject {
+            env: "local".into(),
+            distro: None,
+            path: folder,
+            opened_at: 0.0,
+        };
+        rail.update_in(cx, |rail, window, cx| {
+            rail.spaces = vec![space];
+            rail.space_of.insert("one".into(), "here".into());
+            rail.open_recent(&project, window, cx);
+        });
+        // a second workspace would be made by the core
+        settle(cx);
+        assert_eq!(rail.read_with(cx, |rail, _| rail.spaces.len()), 1);
+        assert_eq!(
+            store.read_with(cx, |s, _| s.active.clone()).as_deref(),
+            Some("one")
+        );
     }
 }

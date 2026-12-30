@@ -12,7 +12,6 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Sizable as _;
-use serde_json::json;
 
 const SHOWN: usize = 8;
 
@@ -186,12 +185,7 @@ fn recent_items(
                     .children(open.clone().map(note))
             })
             .on_click(move |_, window, cx| {
-                let cwd = json!({ "cwd": {
-                    "env": project.env, "path": project.path, "distro": project.distro,
-                }});
-                let _ = rail.update(cx, |this, cx| {
-                    this.make("spaces:addWorkspace", cwd, window, cx);
-                });
+                let _ = rail.update(cx, |this, cx| this.open_recent(&project, window, cx));
             }),
         );
     }
