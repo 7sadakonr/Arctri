@@ -5,6 +5,7 @@ use super::super::git::Mark;
 use super::super::theme::{self, palette, sz};
 use super::{widgets, Edit, SidePanel};
 use crate::i18n::{t, tf};
+use crate::layout::{FileMode, OpenFile};
 use gpui::{
     div, prelude::*, uniform_list, AnyElement, ClipboardItem, Context, ElementId, PromptLevel,
     SharedString, WeakEntity, Window,
@@ -181,9 +182,11 @@ impl SidePanel {
                     .text_color(color)
                     .child(mark.letter())
             }))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                this.click_row(&click_row, event.click_count(), cx);
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.click_row(&click_row, event.click_count(), window, cx);
+                }),
+            )
             .context_menu(move |menu, _, cx| row_menu(menu, panel.clone(), menu_row.clone(), cx))
             .into_any_element()
     }
@@ -206,15 +209,15 @@ impl SidePanel {
             .into_any_element()
     }
 
-    fn click_row(&mut self, row: &Row, clicks: usize, cx: &mut Context<Self>) {
+    fn click_row(&mut self, row: &Row, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         let path = row.path.clone();
         if let Some(data) = self.data_mut() {
             data.selected = Some(path.clone());
         }
         if row.is_dir {
             self.toggle_dir(path, cx);
-        } else if clicks == 2 {
-            self.open_file(&path, cx);
+        } else if clicks == 1 {
+            self.open_file(&path, window, cx);
         }
         cx.notify();
     }
@@ -229,14 +232,41 @@ impl SidePanel {
         self.reload_tree(cx);
     }
 
-    /// Until the viewer is ported, a file opens in the program the system uses for it.
-    pub(super) fn open_file(&mut self, rel: &str, cx: &mut Context<Self>) {
-        if let Some(tab) = &self.tab {
-            self.store.read(cx).backend.send(
-                "fs:openExternal",
-                json!({ "sessionId": tab.id, "rel": rel }),
-            );
-        }
+    pub(super) fn open_file(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(rel.to_string(), FileMode::File, None, false, window, cx);
+    }
+
+    /// Opens a tab in the store. `rev` shows the file as that commit changed it.
+    pub(super) fn open_tab(
+        &mut self,
+        path: String,
+        mode: FileMode,
+        rev: Option<String>,
+        preview: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.tab.as_ref().map(|t| t.id.clone()) else {
+            return;
+        };
+        let file = OpenFile {
+            session_id,
+            rel: rev
+                .as_ref()
+                .map_or_else(|| path.clone(), |r| format!("{r}:{path}")),
+            mode,
+            path: rev.is_some().then_some(path),
+            rev,
+            preview,
+        };
+        let key = crate::layout::file_key(&file.session_id, &file.rel);
+        self.store.update(cx, |s, cx| {
+            s.open_file(file, window, cx);
+            if !preview {
+                s.layout.keep(&key);
+                cx.notify();
+            }
+        });
     }
 
     fn start_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
@@ -453,8 +483,8 @@ fn row_menu(
         menu = create_items(menu, &panel, row.path.clone(), cx).separator();
     } else {
         let path = row.path.clone();
-        menu = menu.item(item("files.open", &panel, cx, move |this, _, cx| {
-            this.open_file(&path, cx)
+        menu = menu.item(item("files.open", &panel, cx, move |this, window, cx| {
+            this.open_file(&path, window, cx)
         }));
     }
     let (insert, full, rel, reveal) = (

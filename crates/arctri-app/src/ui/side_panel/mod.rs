@@ -518,16 +518,22 @@ impl SidePanel {
             polling: bool,
         }
         let id = id.to_string();
-        self.fetch::<Watched>(
-            "fs:watch",
-            json!({ "sessionId": id, "dirs": dirs }),
-            cx,
-            move |this, watched, _| {
-                if let (Some(data), Some(watched)) = (this.data.get_mut(&id), watched) {
+        let backend = self.store.read(cx).backend.clone();
+        let answer = super::viewer::watch::watch(&backend, &id, "panel", dirs, cx);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(answer)) = answer.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, _| {
+                if let (Some(data), Ok(watched)) = (
+                    this.data.get_mut(&id),
+                    serde_json::from_value::<Watched>(answer),
+                ) {
                     data.polling = watched.polling;
                 }
-            },
-        );
+            });
+        })
+        .detach();
     }
 
     fn on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
