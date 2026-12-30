@@ -5,7 +5,8 @@ use std::time::Duration;
 
 /// `ARCTRI_SHOT=<path>` saves one image after `ARCTRI_SHOT_MS` (default 3000). `ARCTRI_SHOT_DO` is a space
 /// separated list of steps done first: `terminal`, `settings`, `palette`, `split-right`,
-/// `split-down`, `open:<file>`, `size:640x400`, or a keystroke in GPUI's notation.
+/// `split-down`, `open:<file>`, `size:640x400`, `type:<text>` (`_` is a space), `wait`, `drag:x,y,x2,y2`,
+/// `click:x,y` (window points), or a keystroke in GPUI's notation.
 pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
     let Ok(path) = std::env::var("ARCTRI_SHOT") else {
         return;
@@ -42,6 +43,21 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                             crate::layout::Edge::Bottom
                         };
                         store.update(cx, |s, cx| s.split(edge, window, cx));
+                    } else if let Some(text) = step.strip_prefix("type:") {
+                        for c in text.chars() {
+                            let c = if c == '_' { ' ' } else { c };
+                            let key = gpui::Keystroke {
+                                key: c.to_string(),
+                                key_char: Some(c.to_string()),
+                                ..Default::default()
+                            };
+                            window.dispatch_keystroke(key, cx);
+                        }
+                    } else if let Some(at) = step.strip_prefix("drag:") {
+                        mouse(at, window, cx);
+                    } else if let Some(at) = step.strip_prefix("click:") {
+                        mouse(at, window, cx);
+                    } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));
                     } else if let Ok(key) = gpui::Keystroke::parse(step) {
@@ -63,4 +79,46 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
             });
         })
         .detach();
+}
+
+/// A press at the first point, a move to the last and a release there.
+fn mouse(at: &str, window: &mut Window, cx: &mut App) {
+    use gpui::{px, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let n: Vec<f32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
+    let (Some(x), Some(y)) = (n.first(), n.get(1)) else {
+        return;
+    };
+    let from = gpui::point(px(*x), px(*y));
+    let to = match (n.get(2), n.get(3)) {
+        (Some(x), Some(y)) => gpui::point(px(*x), px(*y)),
+        _ => from,
+    };
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position: from,
+        click_count: 1,
+        ..Default::default()
+    };
+    let moved = MouseMoveEvent {
+        position: to,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    };
+    let up = MouseUpEvent {
+        button: MouseButton::Left,
+        position: to,
+        click_count: 1,
+        ..Default::default()
+    };
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: from,
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    window.draw(cx).clear(cx);
+    window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+    window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }

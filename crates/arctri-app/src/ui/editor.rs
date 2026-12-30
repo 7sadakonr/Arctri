@@ -9,8 +9,8 @@ use gpui::{
     MouseButton, ScrollHandle, SharedString, Subscription, TextRun, Window,
 };
 use gpui_component::input::{
-    Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveEnd, MoveRight, MoveToEnd,
-    MoveToStart, MoveUp, Textarea, TextareaState,
+    Backspace, Copy, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveEnd, MoveRight,
+    MoveToEnd, MoveToStart, MoveUp, Textarea, TextareaState,
 };
 use gpui_component::Sizable;
 use serde::Deserialize;
@@ -26,6 +26,8 @@ pub enum EditorEvent {
     Toggle,
     Clear,
     Submitted,
+    /// Copy with nothing selected in the line: the selection in the blocks is meant.
+    Copy,
 }
 
 #[derive(Deserialize, Clone)]
@@ -171,6 +173,14 @@ impl CommandEditor {
         self.cwd = if leaf.is_empty() { path } else { leaf }.to_string().into();
         self.branch = info.git_branch.clone().map(Into::into);
         cx.notify();
+    }
+
+    /// Types `text` at the caret.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.state
+            .update(cx, |state, cx| state.insert(text, window, cx));
+        self.focus(window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -573,6 +583,12 @@ impl Render for CommandEditor {
                             .state
                             .update(cx, |state, cx| state.insert(keeps, window, cx));
                     });
+                }
+            }))
+            .capture_action(cx.listener(|editor, _: &Copy, _, cx| {
+                if editor.state.read(cx).selected_range().is_empty() {
+                    cx.stop_propagation();
+                    cx.emit(EditorEvent::Copy);
                 }
             }))
             // Cmd+Up and Cmd+Down (Ctrl elsewhere) walk the blocks

@@ -3,8 +3,9 @@ use crate::backend::{Backend, Incoming};
 use crate::i18n::t;
 use crate::layout::{self, Edge, FileMode, Layout, OpenFile, TabRef};
 use crate::platform::recent;
+use crate::terminal::links;
 use crate::terminal::session::{GridSize, Session};
-use crate::terminal::view::{Metrics, TerminalView};
+use crate::terminal::view::{Metrics, TermEvent, TerminalView};
 use crate::ui::viewer::{FileEvent, FileView};
 use arctri_core::types::{SessionInfo, ShellProfile};
 use futures::channel::mpsc::UnboundedReceiver;
@@ -356,6 +357,7 @@ impl Store {
         let metrics = self.metrics;
         let view = cx.new(|cx| TerminalView::new(session, events, metrics, cx));
         let id = info.id.clone();
+        self.follow_terminal(&view, &id, window, cx);
         let backend = self.backend.clone();
         view.update(cx, |view, cx| {
             view.attach(info.clone(), backend, window, cx)
@@ -616,6 +618,8 @@ impl Store {
             Incoming::Event { channel, payload } => {
                 if channel == "session:changed" {
                     self.changed(&payload, cx);
+                } else if channel == "screen:request" {
+                    self.answer_screen(&payload, cx);
                 } else if channel == "agentStatus:changed" {
                     self.agent_status(&payload, cx);
                 }
@@ -655,5 +659,134 @@ impl Store {
             tab.info = info;
             cx.notify();
         }
+    }
+}
+
+/// What a terminal pane asks of the window.
+impl Store {
+    fn follow_terminal(
+        &mut self,
+        view: &Entity<TerminalView>,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.to_string();
+        cx.subscribe_in(
+            view,
+            window,
+            move |store, view, event, window, cx| match event {
+                TermEvent::OpenPath { written, base } => {
+                    store.open_written(&id, written, base, window, cx)
+                }
+                TermEvent::ConfirmPaste(text) => Store::confirm_paste(view, text, window, cx),
+                TermEvent::Clipboard(text) => {
+                    if store.prefs.osc52 {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                    }
+                }
+            },
+        )
+        .detach();
+    }
+
+    fn confirm_paste(
+        view: &Entity<TerminalView>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines = text.lines().count().to_string();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &crate::i18n::tf(cx, "paste.confirm", &[("lines", &lines)]),
+            None,
+            &[
+                PromptButton::ok(t(cx, "common.ok")),
+                PromptButton::cancel(t(cx, "common.cancel")),
+            ],
+            cx,
+        );
+        let (view, text) = (view.clone(), text.to_string());
+        cx.spawn(async move |_, cx| {
+            if answer.await == Ok(0) {
+                view.update(cx, |view, cx| view.paste_now(&text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// A path clicked in a terminal: a file of the tab's folder opens in a tab, anything else that exists is shown
+    /// in the file manager.
+    fn open_written(
+        &mut self,
+        id: &str,
+        written: &str,
+        base: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self
+            .tabs
+            .iter()
+            .find(|t| t.info.id == id)
+            .and_then(|t| t.info.cwd.as_ref())
+            .map(|c| c.path().to_string());
+        let Some(root) = root else {
+            return;
+        };
+        let home = std::env::var("HOME").ok();
+        let Some(rel) = links::relative(written, base, &root, home.as_deref()) else {
+            let full = std::path::PathBuf::from(written);
+            if full.is_absolute() {
+                cx.spawn(async move |_, cx| {
+                    let there = full.clone();
+                    let exists = cx
+                        .background_executor()
+                        .spawn(async move { there.exists() })
+                        .await;
+                    if exists {
+                        cx.update(|cx| cx.reveal_path(&full));
+                    }
+                })
+                .detach();
+            }
+            return;
+        };
+        let asked = self
+            .backend
+            .call("fs:stat", json!({ "sessionId": id, "rel": rel }));
+        let session_id = id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            if !matches!(asked.await, Ok(Ok(found)) if !found.is_null()) {
+                return;
+            }
+            let _ = this.update_in(cx, |store, window, cx| {
+                let file = OpenFile {
+                    session_id,
+                    rel,
+                    mode: FileMode::File,
+                    path: None,
+                    rev: None,
+                    preview: true,
+                };
+                store.open_file(file, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The last `lines` rows of a terminal, for an agent that asks what another one shows.
+    fn answer_screen(&self, payload: &Value, cx: &Context<Self>) {
+        let lines = payload["lines"].as_u64().unwrap_or(40).clamp(1, 2000) as usize;
+        let text = self
+            .tabs
+            .iter()
+            .find(|t| payload["sessionId"] == t.info.id.as_str())
+            .map(|t| t.view.read(cx).screen_text(lines));
+        self.backend.send(
+            "screen:reply",
+            json!({ "requestId": payload["requestId"], "text": text }),
+        );
     }
 }

@@ -1,16 +1,19 @@
 //! A terminal pane: keyboard, IME, mouse, selection, clipboard and drawing of one [`Session`]. A shell with Arctri's
 //! integration shows its commands as blocks above a command bar; full-screen programs and agents show the grid.
 use super::blocks::{Block, Snapshot};
+use super::input::{asks_attention, cluster_keeps, ThaiInput};
 use super::keys;
+use super::links::{self, Link};
 use super::paint::{Painter, Row, Style, DRAWN};
+use super::select::{self, BlockSelection, Cell};
 use super::session::{now_ms, GridSize, Msg, Session};
 use super::theme::{self, TermTheme};
 use crate::backend::Backend;
 use crate::ui::editor::{CommandEditor, EditorEvent};
 use crate::ui::theme::{palette, sz};
 use alacritty_terminal::event::{Event, WindowSize};
-use alacritty_terminal::grid::Scroll;
-use alacritty_terminal::index::{Column, Point as GridPoint, Side};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
@@ -23,14 +26,16 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use gpui::{
     canvas, div, fill, list, outline, point, prelude::*, px, rgb, size, App, BorderStyle, Bounds,
-    ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
-    Focusable, FollowMode, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Size, Task,
-    UTF16Selection, Window,
+    ClipboardEntry, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollEvent, SharedString, Size, Task, UTF16Selection, Window,
 };
-use serde_json::json;
+use gpui_component::input::{Copy, Paste, SelectAll};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -84,7 +89,21 @@ impl Metrics {
     }
 }
 
+/// What the pane asks of the window around it.
+pub enum TermEvent {
+    /// A file path was clicked, as written, in a shell that stood in `base`.
+    OpenPath { written: String, base: String },
+    /// Several lines would run one by one as they are pasted: ask first.
+    ConfirmPaste(String),
+    /// The program wants the clipboard (OSC 52).
+    Clipboard(String),
+}
+
 pub struct TerminalView {
+    /// The selection in the output of a command block.
+    pub block_selection: Option<BlockSelection>,
+    selecting_block: bool,
+    thai: ThaiInput,
     pub session: Session,
     pub focus_handle: FocusHandle,
     pub title: SharedString,
@@ -160,6 +179,9 @@ impl TerminalView {
         let list = ListState::new(0, ListAlignment::Top, px(400.0));
         list.set_follow_mode(FollowMode::Tail);
         Self {
+            block_selection: None,
+            selecting_block: false,
+            thai: ThaiInput::default(),
             session,
             pane: None,
             list,
@@ -386,8 +408,10 @@ impl TerminalView {
                 self.wrapped.clear();
                 cx.notify();
             }
+            EditorEvent::Copy => self.copy(cx),
             EditorEvent::Submitted => {
                 self.selected = None;
+                self.block_selection = None;
                 self.list.scroll_to_end();
                 cx.notify();
             }
@@ -413,7 +437,22 @@ impl TerminalView {
     }
 
     pub fn output(&mut self, chunk: &str) {
+        if asks_attention(chunk) {
+            self.signal_attention();
+        }
         self.session.output(chunk);
+    }
+
+    /// A bell or a notification sequence is only a hint, and only an agent's tab may raise one.
+    fn signal_attention(&self) {
+        if let Some(pane) = self.pane.as_ref().filter(|_| self.is_agent()) {
+            pane.backend
+                .send("agentStatus:signal", json!({ "sessionId": pane.info.id }));
+        }
+    }
+
+    pub fn is_agent(&self) -> bool {
+        self.info().is_some_and(|i| i.agent_in_tab().is_some())
     }
 
     pub fn cursor_blinks(&self) -> bool {
@@ -510,16 +549,9 @@ impl TerminalView {
                 });
                 self.session.write(answer.as_bytes());
             }
-            // a bell is only a hint, and only an agent's tab may raise one
-            Event::Bell => {
-                if let Some(pane) = &self.pane {
-                    if pane.info.agent_in_tab().is_some() {
-                        pane.backend
-                            .send("agentStatus:signal", json!({ "sessionId": pane.info.id }));
-                    }
-                }
-            }
-            // OSC 52 is off by default in Arctri; the rest needs no answer here
+            Event::Bell => self.signal_attention(),
+            // the window decides: OSC 52 is off by default
+            Event::ClipboardStore(_, text) => cx.emit(TermEvent::Clipboard(text)),
             _ => {}
         }
     }
@@ -541,11 +573,25 @@ impl TerminalView {
             emulator.term.scroll_display(Scroll::Bottom);
         }
         self.blink_on = true;
+        self.block_selection = None;
+        if self.is_agent() {
+            self.thai.feed(&String::from_utf8_lossy(data));
+        }
         self.session.write(data);
         cx.notify();
     }
 
+    /// Pastes into the program. Without bracketed paste a shell would run each line, so that is asked about.
     pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
+        let lines = text.trim_end_matches(['\r', '\n']).split(['\r', '\n']);
+        let several = lines.filter(|l| !l.is_empty()).count() > 1;
+        if several && !self.term_mode().contains(TermMode::BRACKETED_PASTE) {
+            return cx.emit(TermEvent::ConfirmPaste(text.to_string()));
+        }
+        self.paste_now(text, cx);
+    }
+
+    pub fn paste_now(&mut self, text: &str, cx: &mut Context<Self>) {
         let data = if self.term_mode().contains(TermMode::BRACKETED_PASTE) {
             format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
         } else {
@@ -555,11 +601,286 @@ impl TerminalView {
     }
 
     pub fn selection_text(&self) -> Option<String> {
+        if let Some(text) = self.block_selection_text() {
+            return Some(text);
+        }
         self.session
             .emulator()
             .term
             .selection_to_string()
             .filter(|s| !s.is_empty())
+    }
+
+    fn block_selection_text(&self) -> Option<String> {
+        let selection = self.block_selection.filter(|s| !s.is_empty())?;
+        let block = self.blocks().iter().find(|b| b.id == selection.block)?;
+        let cols = self.session.size.cols as usize;
+        if block.status == super::blocks::Status::Running {
+            let tracker = self.session.tracker.as_ref()?;
+            let live = tracker.live(&self.session.emulator());
+            return select::text(&live.lines, cols, &selection);
+        }
+        select::text(&block.output.lines, cols, &selection)
+    }
+
+    /// The last `lines` lines of the grid and its scrollback, as text.
+    pub fn screen_text(&self, lines: usize) -> String {
+        let emulator = self.session.emulator();
+        let term = &emulator.term;
+        let bottom = term.bottommost_line();
+        let top = term.topmost_line().max(bottom - (lines.saturating_sub(1)));
+        let text = term.bounds_to_string(
+            GridPoint::new(top, Column(0)),
+            GridPoint::new(bottom, term.last_column()),
+        );
+        text.trim_end().to_string()
+    }
+
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.selection_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        {
+            let mut emulator = self.session.emulator();
+            let term = &mut emulator.term;
+            let top = GridPoint::new(term.topmost_line(), Column(0));
+            let end = GridPoint::new(term.bottommost_line(), term.last_column());
+            let mut all = Selection::new(SelectionType::Simple, top, Side::Left);
+            all.update(end, Side::Right);
+            term.selection = Some(all);
+        }
+        cx.notify();
+    }
+
+    /// Cmd+V: files and pictures on the clipboard go to an agent as attachments; everything else is text.
+    pub fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut picture = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::ExternalPaths(paths) => files.extend_from_slice(paths.paths()),
+                ClipboardEntry::Image(_) => picture = true,
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        if !files.is_empty() {
+            return self.take_files(files, cx);
+        }
+        if let Some(text) = item.text().filter(|t| !t.is_empty()) {
+            return self.paste(&text, cx);
+        }
+        // the agent reads the picture from the clipboard itself, with its own paste key
+        if let (true, Some(info)) = (picture, self.info()) {
+            if let Some(agent) = info.agent_in_tab() {
+                let windows = info.env == arctri_core::types::EnvRef::Windows;
+                let key: &[u8] = if windows && agent != arctri_core::types::AgentId::Codex {
+                    b"\x1bv"
+                } else {
+                    b"\x16"
+                };
+                self.input(key, cx);
+            }
+        }
+    }
+
+    /// Files dropped on the pane or copied in the file manager: an agent gets them attached, a shell their paths.
+    pub fn take_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let paths: Vec<String> = files
+            .iter()
+            .take(100)
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        if self.is_agent() {
+            return self.attach_paths(paths, cx);
+        }
+        let text: String = paths.iter().map(|p| format!("{} ", quoted(p))).collect();
+        if self.mode().typing {
+            if let Some(editor) = self.pane.as_ref().map(|p| p.editor.clone()) {
+                cx.defer(move |cx| {
+                    let windows = cx.windows();
+                    if let Some(window) = windows.first() {
+                        let _ = window.update(cx, |_, window, cx| {
+                            editor.update(cx, |e, cx| e.insert(&text, window, cx));
+                        });
+                    }
+                });
+            }
+            return;
+        }
+        self.paste(&text, cx);
+    }
+
+    /// Puts files into the agent's message as `@path` references. Nothing is sent.
+    pub fn attach_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        let Some(pane) = &self.pane else {
+            return;
+        };
+        let asked = pane.backend.call(
+            "app:attachPaths",
+            json!({ "sessionId": pane.info.id, "paths": paths }),
+        );
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Value::Array(found))) = asked.await else {
+                return;
+            };
+            let refs: Vec<&str> = found.iter().filter_map(|a| a["ref"].as_str()).collect();
+            if !refs.is_empty() {
+                let text = format!("{} ", refs.join(" "));
+                let _ = this.update(cx, |view, cx| view.paste_now(&text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The link at a viewport cell of the grid; soft-wrapped rows are one line.
+    fn grid_link(&self, position: Point<Pixels>) -> Option<Link> {
+        let (point, _) = self.grid_point(position);
+        let emulator = self.session.emulator();
+        let grid = emulator.term.grid();
+        let last = grid.last_column();
+        let wrapped = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
+        let mut top = point.line;
+        while top > grid.topmost_line() && point.line - top < 20 && wrapped(top - 1) {
+            top -= 1;
+        }
+        let mut text = String::new();
+        let mut at = None;
+        let mut line = top;
+        loop {
+            for col in 0..grid.columns() {
+                let cell = &grid[line][Column(col)];
+                if line == point.line && col == point.column.0 {
+                    at = Some(text.chars().count());
+                }
+                if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER) {
+                    text.push(cell.c);
+                    text.extend(cell.zerowidth().unwrap_or_default());
+                }
+            }
+            if line >= grid.bottommost_line() || line - top >= 40 || !wrapped(line) {
+                break;
+            }
+            line += 1;
+        }
+        links::find(&text, at?)
+    }
+
+    /// The link at a cell of a block's wrapped output.
+    fn block_link(&self, block: u64, at: Cell) -> Option<(Link, Option<String>)> {
+        let block = self.blocks().iter().find(|b| b.id == block)?;
+        let cols = self.session.size.cols as usize;
+        let mut row = 0;
+        for line in &block.output.lines {
+            let rows = line.wrap(cols);
+            if at.0 < row + rows.len() {
+                let cells: Vec<String> = rows
+                    .iter()
+                    .flat_map(|r| select::row_cells(r, cols))
+                    .collect();
+                let upto = (at.0 - row) * cols + at.1.min(cols.saturating_sub(1));
+                let index = cells.iter().take(upto).map(|c| c.chars().count()).sum();
+                let link = links::find(&cells.concat(), index)?;
+                return Some((link, block.cwd.clone()));
+            }
+            row += rows.len();
+        }
+        None
+    }
+
+    fn follow_link(&self, link: Link, base: Option<String>, cx: &mut Context<Self>) {
+        match link {
+            Link::Url(url) => cx.open_url(&url),
+            Link::Path(written) => {
+                let here = self.info().and_then(|i| i.cwd.as_ref());
+                if let Some(base) = base.or_else(|| here.map(|c| c.path().to_string())) {
+                    cx.emit(TermEvent::OpenPath { written, base });
+                }
+            }
+        }
+    }
+
+    /// A press on a block's output: Cmd+click follows a link, anything else starts a selection.
+    #[allow(clippy::too_many_arguments)] // one press, as the block saw it
+    pub fn block_mouse_down(
+        &mut self,
+        block: u64,
+        at: Cell,
+        cell: Cell,
+        row: &Row,
+        clicks: usize,
+        follow: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if follow {
+            if let Some((link, base)) = self.block_link(block, cell) {
+                self.follow_link(link, base, cx);
+            }
+            return;
+        }
+        self.session.emulator().term.selection = None;
+        let cols = self.session.size.cols as usize;
+        let (anchor, head) = match clicks {
+            2 => {
+                let (from, to) = select::word_at(row, cols, cell.1);
+                ((cell.0, from), (cell.0, to))
+            }
+            3 => ((cell.0, 0), (cell.0, cols)),
+            _ => (at, at),
+        };
+        self.block_selection = Some(BlockSelection {
+            block,
+            anchor,
+            head,
+        });
+        self.selecting_block = true;
+        cx.notify();
+    }
+
+    pub fn block_mouse_drag(&mut self, block: u64, at: Cell, cx: &mut Context<Self>) {
+        if !self.selecting_block {
+            return;
+        }
+        if let Some(selection) = self.block_selection.as_mut().filter(|s| s.block == block) {
+            selection.head = at;
+            cx.notify();
+        }
+    }
+
+    pub fn block_mouse_up(&mut self) {
+        self.selecting_block = false;
+    }
+
+    /// Backspace after a Thai cluster in a program that would delete all of it.
+    fn thai_backspace(&mut self) -> Option<String> {
+        let info = self.info()?;
+        if info.agent_in_tab().is_some() {
+            return self.thai.backspace();
+        }
+        let tracker = self.session.tracker.as_ref()?;
+        if info.shell != arctri_core::types::ShellKind::Bash
+            || tracker.sm.phase != ShellPhase::Editing
+        {
+            return None;
+        }
+        let emulator = self.session.emulator();
+        let grid = emulator.term.grid();
+        let at = grid.cursor.point;
+        if emulator.term.mode().contains(TermMode::ALT_SCREEN) || at.column.0 == 0 {
+            return None;
+        }
+        let cell = &grid[at.line][at.column - 1];
+        let mut cluster = String::from(cell.c);
+        cluster.extend(cell.zerowidth().unwrap_or_default());
+        cluster_keeps(&cluster)
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -568,20 +889,21 @@ impl TerminalView {
         if !self.focus_handle.is_focused(window) || !self.marked.is_empty() {
             return; // the IME owns the keys while it composes
         }
+        let plain = !k.modifiers.control && !k.modifiers.alt && !k.modifiers.shift;
         if k.modifiers.platform {
             match k.key.as_str() {
-                "c" => {
-                    if let Some(text) = self.selection_text() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                }
-                "v" => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        self.paste(&text, cx);
-                    }
-                }
+                "c" => self.copy(cx),
+                "v" => self.paste_clipboard(cx),
+                "a" => self.select_all(cx),
                 _ => return, // tab and pane chords bubble up to the workspace
             }
+            cx.stop_propagation();
+        } else if let Some(keeps) = (k.key == "backspace" && plain)
+            .then(|| self.thai_backspace())
+            .flatten()
+        {
+            // not through `input`: the tracker has already taken this into account
+            self.session.write(format!("\x7f{keeps}").as_bytes());
             cx.stop_propagation();
         } else if let Some(bytes) = keys::encode(k, self.term_mode()) {
             self.report_agent_key(k.key.as_str(), k.modifiers.control);
@@ -663,6 +985,12 @@ impl TerminalView {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
+        self.block_selection = None;
+        if follows_links(&e.modifiers) {
+            if let Some(link) = self.grid_link(e.position) {
+                return self.follow_link(link, None, cx);
+            }
+        }
         if self.term_mode().intersects(TermMode::MOUSE_MODE) && !e.modifiers.shift {
             self.reporting_button = Some(0);
             self.report_mouse(0, e.position, true);
@@ -830,6 +1158,27 @@ impl EntityInputHandler for TerminalView {
     }
 }
 
+impl EventEmitter<TermEvent> for TerminalView {}
+
+/// The key that turns a click into following a link: Cmd on a Mac, Ctrl elsewhere.
+pub fn follows_links(modifiers: &gpui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.platform
+    } else {
+        modifiers.control
+    }
+}
+
+/// A path as a shell takes it: quoted when it holds anything a shell would read.
+fn quoted(path: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+,:@%=".contains(c) || c >= '\u{80}';
+    if path.chars().all(plain) {
+        path.to_string()
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
 impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -876,6 +1225,13 @@ impl Render for TerminalView {
             .key_context("ArctriTerminal")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|view, _: &Copy, _, cx| view.copy(cx)))
+            .on_action(cx.listener(|view, _: &Paste, _, cx| view.paste_clipboard(cx)))
+            .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
+            .on_drop(cx.listener(|view, files: &ExternalPaths, window, cx| {
+                window.focus(&view.focus_handle, cx);
+                view.take_files(files.paths().to_vec(), cx);
+            }))
             .child(grid);
         if !mode.blocks {
             return root
