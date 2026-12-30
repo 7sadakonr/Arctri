@@ -31,7 +31,11 @@ fn upsert(db: &mut Connection, sql: &str, rows: &BTreeMap<String, String>, now: 
 
 fn all(db: &Connection, sql: &str) -> Result<BTreeMap<String, String>> {
     let mut st = db.prepare(sql)?;
-    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // a value that is not text reads as junk, which the window keeps as it is: one must not hide the rest
+    let rows = st.query_map([], |r| {
+        let value = r.get_ref(1)?.as_bytes().unwrap_or_default();
+        Ok((r.get(0)?, String::from_utf8_lossy(value).into_owned()))
+    })?;
     rows.collect()
 }
 
@@ -172,6 +176,21 @@ mod tests {
         let id = list[5].id;
         assert_eq!(take(&db, Some(id)).unwrap().unwrap().id, id);
         assert_eq!(list_closed(&db).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn a_row_that_is_not_text_does_not_hide_the_others() {
+        let mut db = db::memory(&db::UI_MIGRATIONS).unwrap();
+        save(&mut db, &map(&[("a", "1")]), 1).unwrap();
+        db.execute(
+            "INSERT INTO workspace_snapshots VALUES ('b', x'ff00', 1)",
+            [],
+        )
+        .unwrap();
+        let all = load_all(&db).unwrap();
+        assert_eq!(all["a"], "1");
+        // it is still listed, so that it is seen as unreadable and not written over
+        assert!(all.contains_key("b"));
     }
 
     #[test]
