@@ -82,6 +82,8 @@ ${entries}
 </dict>
 </plist>
 `);
+// the file icons are compiled in; their licence travels with them
+copyFileSync(join(ROOT, 'src/renderer/public/file-icons/LICENSE.material-icon-theme.txt'), join(resources, 'LICENSE.material-icon-theme.txt'));
 run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app]);
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
 

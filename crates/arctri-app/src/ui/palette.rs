@@ -1,6 +1,6 @@
 //! The command palette: every command that can run now and every open session, searched and run from the keyboard.
 //! It also asks for the address of a repository to clone.
-use super::components::icon;
+use super::components::{agent_logo, icon};
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
 use crate::platform::commands::{self, shortcut, Command};
@@ -25,7 +25,7 @@ enum Row {
         id: String,
         title: String,
         detail: String,
-        agent: bool,
+        agent: Option<&'static str>,
     },
 }
 
@@ -160,7 +160,7 @@ impl Palette {
                 }
             }
         }
-        let sessions: Vec<(String, String, String, String, bool)> = store
+        let sessions: Vec<(String, String, String, String, Option<&'static str>)> = store
             .tabs
             .iter()
             .map(|tab| {
@@ -183,7 +183,7 @@ impl Palette {
                     info.title.clone(),
                     detail,
                     branch,
-                    agent.is_some(),
+                    info.agent_in_tab().map(|a| a.as_str()),
                 )
             })
             .collect();
@@ -353,10 +353,9 @@ impl Render for Palette {
                     ..
                 } => base
                     .h(sz(46.0))
-                    .child(if *agent {
-                        icon("sparkles", 14.0, p.warn)
-                    } else {
-                        icon("square-terminal", 14.0, p.muted)
+                    .child(match agent {
+                        Some(agent) => agent_logo(agent, 14.0, cx),
+                        None => icon("square-terminal", 14.0, p.muted),
                     })
                     .child(
                         div()

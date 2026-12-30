@@ -1,5 +1,5 @@
 //! Source control: tick files, write a message and commit, then publish, push or update.
-use super::super::components::{button, icon, Kind};
+use super::super::components::{button, file_image, icon, Kind};
 use super::super::git::{
     self, base_name, dir_name, tick_of, Branch, ChangedFile, Mark, Remote, Snapshot, Tick,
 };
@@ -485,6 +485,13 @@ impl SidePanel {
                         this.stage(vec![ticked_path.clone()], !on, cx);
                     })),
             )
+            .child(file_image(
+                base_name(&file.path),
+                // git lists a new folder as one entry, with a slash at the end
+                file.path.ends_with('/'),
+                false,
+                14.0,
+            ))
             .child(
                 div()
                     .flex_1()

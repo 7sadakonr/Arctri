@@ -4,7 +4,7 @@ use super::controls::{self, FieldKind};
 use super::Settings;
 use crate::i18n::{t, tf};
 use crate::platform::{detect_agents, install_guide, system, Agent, AgentEnv};
-use crate::ui::components::{icon, Kind};
+use crate::ui::components::{agent_logo, Kind};
 use crate::ui::theme::{self, palette, sz};
 use arctri_core::types::{env_setting_key, EnvRef};
 use gpui::{div, prelude::*, AnyElement, Context, SharedString, Window};
@@ -149,7 +149,7 @@ impl Settings {
                             .items_center()
                             .gap(sz(8.0))
                             .font_family(theme::FONT_MEDIUM)
-                            .child(icon("sparkles", 14.0, p.fg))
+                            .child(agent_logo(&adapter, 14.0, cx))
                             .child(agent.display_name.clone()),
                     )
                     .child(status),

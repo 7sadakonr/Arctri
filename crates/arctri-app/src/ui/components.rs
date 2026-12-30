@@ -12,6 +12,27 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
+/// The logo of an agent CLI, by its id (`claude-code`, `codex`, `antigravity`).
+pub fn agent_logo(agent: &str, size: f32, cx: &App) -> Svg {
+    let (file, color) = match agent {
+        "codex" => ("codex", palette(cx).fg),
+        "antigravity" => ("antigravity", gpui::rgb(0x4285f4).into()),
+        _ => ("claude-code", gpui::rgb(0xd97757).into()),
+    };
+    svg()
+        .path(SharedString::from(format!("agents/{file}.svg")))
+        .size(sz(size))
+        .flex_none()
+        .text_color(color)
+}
+
+/// The icon of a file or folder, in the colours of its type.
+pub fn file_image(name: &str, is_dir: bool, open: bool, size: f32) -> gpui::Img {
+    gpui::img(crate::icons::file_icon(name, is_dir, open))
+        .size(sz(size))
+        .flex_none()
+}
+
 /// A rounded, bordered card: the panels of the window and the command blocks.
 pub fn panel(cx: &App) -> gpui::Div {
     let p = palette(cx);

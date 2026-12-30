@@ -1,7 +1,7 @@
 //! The strip at the top: traffic lights (macOS) or menus and window buttons (Windows), the folder of the tab in
 //! front in the middle, its git branch, what waits for the person and the side panel.
 use super::actions::ToggleSidePanel;
-use super::components::{icon, icon_button};
+use super::components::{agent_logo, icon, icon_button};
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
 use crate::platform::commands::{self, shortcut};
@@ -203,10 +203,19 @@ impl TitleBar {
     fn bell(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let store = self.store.read(cx);
-        let waiting: Vec<(String, String, &'static str)> = commands::attention(store, cx)
-            .into_iter()
-            .map(|(id, title, state)| (id.to_string(), title.to_string(), state))
-            .collect();
+        let waiting: Vec<(String, String, &'static str, &'static str)> =
+            commands::attention(store, cx)
+                .into_iter()
+                .map(|(id, title, state)| {
+                    let agent = store
+                        .tabs
+                        .iter()
+                        .find(|tab| tab.info.id == *id)
+                        .and_then(|tab| tab.info.agent_in_tab())
+                        .map_or("claude-code", |a| a.as_str());
+                    (id.to_string(), title.to_string(), state, agent)
+                })
+                .collect();
         let open = self.open == Some(Open::Bell);
         let list = open.then(|| {
             let mut list = self.dropdown(cx).right_0().w(sz(280.0)).child(
@@ -227,7 +236,7 @@ impl TitleBar {
                         .child(t(cx, "attention.empty")),
                 );
             }
-            for (i, (id, title, state)) in waiting.iter().cloned().enumerate() {
+            for (i, (id, title, state, agent)) in waiting.iter().cloned().enumerate() {
                 list = list.child(
                     div()
                         .id(("attention", i))
@@ -240,7 +249,7 @@ impl TitleBar {
                         .cursor_pointer()
                         .hover(|s| s.bg(p.hover))
                         .text_size(sz(12.0))
-                        .child(icon("sparkles", 13.0, p.warn))
+                        .child(agent_logo(agent, 13.0, cx))
                         .child(div().flex_1().truncate().child(title))
                         .child(div().text_color(p.muted).child(t(cx, state)))
                         .on_click(cx.listener(move |bar, _, window, cx| {

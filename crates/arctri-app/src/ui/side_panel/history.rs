@@ -1,5 +1,5 @@
 //! The latest commits of the current branch. Opening one lists the files it changed.
-use super::super::components::icon;
+use super::super::components::{file_image, icon};
 use super::super::git::{self, base_name, dir_name, Commit, CommitFile};
 use super::super::theme::{self, palette, sz};
 use super::{widgets, SidePanel};
@@ -191,6 +191,7 @@ impl SidePanel {
             .flex()
             .items_center()
             .gap(sz(8.0))
+            .child(file_image(base_name(&f.path), false, false, 14.0))
             .child(
                 div()
                     .flex_1()

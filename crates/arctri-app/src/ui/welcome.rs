@@ -1,7 +1,7 @@
 //! The page shown while no tab is open: start something new, go back to a recent folder, and see what was found
 //! on this computer.
 use super::actions::{NewTab, OpenFolder};
-use super::components::icon;
+use super::components::{agent_logo, icon};
 use super::theme::{self, palette, sz};
 use super::titlebar::logo;
 use crate::i18n::t;
@@ -229,7 +229,7 @@ impl Welcome {
                         .child(title.to_uppercase()),
                 )
         };
-        let line = |ok: bool, name: String, note: SharedString| {
+        let line = |ok: bool, logo: Option<gpui::Svg>, name: String, note: SharedString| {
             div()
                 .flex()
                 .items_center()
@@ -240,6 +240,7 @@ impl Welcome {
                 } else {
                     p.subtle
                 }))
+                .children(logo)
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .child(
                     div()
@@ -265,7 +266,7 @@ impl Welcome {
             } else {
                 "env.shellClassic"
             };
-            shells = shells.child(line(true, profile.label.clone(), t(cx, note)));
+            shells = shells.child(line(true, None, profile.label.clone(), t(cx, note)));
         }
 
         let mut agents = column(t(cx, "env.agents"));
@@ -287,6 +288,7 @@ impl Welcome {
             if !found.is_empty() {
                 agents = agents.child(line(
                     true,
+                    Some(agent_logo(&agent.adapter_id, 13.0, cx)),
                     agent.display_name.clone(),
                     t(cx, "system.ready"),
                 ));
@@ -294,7 +296,13 @@ impl Welcome {
             }
             let guide = install_guide(&agent.adapter_id);
             agents = agents.child(
-                line(false, agent.display_name.clone(), "".into()).child(
+                line(
+                    false,
+                    Some(agent_logo(&agent.adapter_id, 13.0, cx)),
+                    agent.display_name.clone(),
+                    "".into(),
+                )
+                .child(
                     div()
                         .id(("guide", i))
                         .text_size(sz(11.5))

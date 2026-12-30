@@ -3,6 +3,7 @@
 mod backend;
 mod fonts;
 mod i18n;
+mod icons;
 mod paths;
 mod platform;
 #[cfg(feature = "screenshot")]
@@ -42,7 +43,7 @@ fn main() {
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::AllAssets)
+        .with_assets(icons::Assets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             fonts::load(cx);

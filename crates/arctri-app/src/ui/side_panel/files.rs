@@ -1,5 +1,5 @@
 //! The file tree: the files below the tab's folder, with what git says about them.
-use super::super::components::icon;
+use super::super::components::{file_image, icon};
 use super::super::files::{self, Marks, Row};
 use super::super::git::Mark;
 use super::super::theme::{self, palette, sz};
@@ -140,11 +140,6 @@ impl SidePanel {
         } else {
             "chevron-right"
         };
-        let kind = match (row.is_dir, row.open) {
-            (true, true) => "folder-open",
-            (true, false) => "folder",
-            _ => "file",
-        };
         div()
             .id(ElementId::Name(SharedString::from(row.path.clone())))
             .h(sz(ROW_H))
@@ -164,7 +159,7 @@ impl SidePanel {
                     .flex_none()
                     .when(row.is_dir, |s| s.child(icon(chevron, 11.0, p.subtle))),
             )
-            .child(icon(kind, 13.0, if dim { p.subtle } else { p.muted }))
+            .child(file_image(&row.name, row.is_dir, row.open, 14.0).when(dim, |s| s.opacity(0.55)))
             .child(
                 div()
                     .flex_1()
@@ -193,8 +188,7 @@ impl SidePanel {
             .into_any_element()
     }
 
-    fn name_row(&mut self, depth: usize, is_dir: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
+    fn name_row(&mut self, depth: usize, is_dir: bool, _: &mut Context<Self>) -> AnyElement {
         div()
             .h(sz(ROW_H))
             .w_full()
@@ -202,7 +196,7 @@ impl SidePanel {
             .flex()
             .items_center()
             .gap(sz(6.0))
-            .child(icon(if is_dir { "folder" } else { "file" }, 13.0, p.muted))
+            .child(file_image("", is_dir, false, 14.0))
             .child(
                 div()
                     .flex_1()

@@ -3,7 +3,7 @@
 mod model;
 
 use super::actions::OpenSettings;
-use super::components::{button, icon, icon_button, panel, Kind};
+use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
 use super::theme::{self, palette, sz};
 use crate::i18n::{t, tf};
 use crate::store::{CoreEvent, Store};
@@ -793,7 +793,7 @@ impl Rail {
             .cursor_pointer()
             .when(active, |s| s.bg(p.surface))
             .hover(|s| s.bg(p.hover))
-            .child(icon("sparkles", 13.0, p.muted))
+            .child(agent_logo(row.agent, 13.0, cx))
             .child(
                 div()
                     .flex_1()

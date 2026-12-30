@@ -1,5 +1,5 @@
 //! The row of tabs above the main pane: title, what runs there, activity and close.
-use super::components::{icon, icon_button};
+use super::components::{agent_logo, icon, icon_button};
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
 use crate::store::{CoreEvent, Store};
@@ -82,7 +82,7 @@ impl Render for Tabs {
                     info.id.clone(),
                     SharedString::from(info.title.clone()),
                     store.active.as_deref() == Some(info.id.as_str()),
-                    info.agent_in_tab().is_some(),
+                    info.agent_in_tab().map(|a| a.as_str()),
                     matches!(info.state, SessionState::Exited | SessionState::Failed),
                     self.activity(&info.id, tab.unread),
                 )
@@ -145,11 +145,12 @@ impl Render for Tabs {
                                 .font_family(theme::FONT_MEDIUM)
                         })
                         .when(!active, |s| s.hover(|s| s.bg(p.hover)))
-                        .child(icon(
-                            if agent { "sparkles" } else { "square-terminal" },
-                            13.0,
-                            if active { p.fg } else { p.muted },
-                        ))
+                        .child(match agent {
+                            Some(agent) => agent_logo(agent, 13.0, cx),
+                            None => {
+                                icon("square-terminal", 13.0, if active { p.fg } else { p.muted })
+                            }
+                        })
                         .child(
                             div()
                                 .flex_1()
