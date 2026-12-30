@@ -337,7 +337,8 @@ impl FileView {
         self.tab.mode = mode;
         let key = self.tab.key.clone();
         self.store.update(cx, |s, cx| {
-            if let Some(crate::layout::TabRef::File(tab)) = s.layout.tabs.get_mut(&key) {
+            let found = s.grids_mut().find_map(|g| g.tabs.get_mut(&key));
+            if let Some(crate::layout::TabRef::File(tab)) = found {
                 tab.mode = mode;
                 tab.preview &= mode != FileMode::File;
                 cx.notify();

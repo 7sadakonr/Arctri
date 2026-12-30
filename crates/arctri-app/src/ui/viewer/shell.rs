@@ -42,10 +42,10 @@ impl Store {
             .files
             .iter()
             .filter(|(key, view)| {
-                matches!(self.layout.tabs.get(*key), Some(TabRef::File(f)) if f.session_id == session)
+                matches!(self.grids().find_map(|g| g.tabs.get(*key)), Some(TabRef::File(f)) if f.session_id == session)
                     && view.read(cx).is_dirty()
             })
-            .filter_map(|(key, _)| match self.layout.tabs.get(key) {
+            .filter_map(|(key, _)| match self.grids().find_map(|g| g.tabs.get(key)) {
                 Some(TabRef::File(f)) => Some(f.file_path().to_string()),
                 _ => None,
             })

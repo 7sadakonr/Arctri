@@ -311,9 +311,8 @@ impl SidePanel {
         let sep = self.tab.as_ref().map_or('/', |t| t.sep);
         self.store.update(cx, |s, cx| {
             let gone: Vec<String> = s
-                .layout
-                .tabs
-                .values()
+                .grids()
+                .flat_map(|g| g.tabs.values())
                 .filter_map(|tab| match tab {
                     TabRef::File(f)
                         if f.session_id == session
@@ -327,7 +326,9 @@ impl SidePanel {
                 .collect();
             for key in gone {
                 if !s.files.get(&key).is_some_and(|f| f.read(cx).is_dirty()) {
-                    s.close_key(&key, window, cx);
+                    // it may be in a workspace that is not on screen
+                    s.grids_mut().for_each(|g| g.close_tab(&key));
+                    s.sync(window, cx);
                 }
             }
         });
