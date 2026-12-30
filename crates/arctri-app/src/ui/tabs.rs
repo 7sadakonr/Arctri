@@ -1,5 +1,4 @@
 //! The row of tabs above the main pane: title, what runs there, activity and close.
-use super::actions::ToggleSidePanel;
 use super::components::{icon, icon_button};
 use super::theme::{self, palette, sz};
 use crate::i18n::t;
@@ -224,11 +223,6 @@ impl Render for Tabs {
                                 }
                             }),
                     ),
-            )
-            .child(
-                icon_button("toggle-side-panel", "panel-right", cx).on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(ToggleSidePanel), cx);
-                }),
             )
     }
 }
