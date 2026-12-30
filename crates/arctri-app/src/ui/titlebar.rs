@@ -63,6 +63,50 @@ impl TitleBar {
         Self { store, open }
     }
 
+    /// The git branch of the session in front, beside the window's buttons; a click lists the branches.
+    fn branch(&self, window: &Window, cx: &App) -> Option<impl IntoElement> {
+        let p = palette(cx);
+        let store = self.store.read(cx);
+        let name = store.active_tab()?.info.git_branch.clone()?;
+        // above the workspaces column, as wide as it leaves room for
+        let prefs = &store.prefs;
+        let room = if prefs.spaces_rail_open {
+            let window_width = f32::from(window.viewport_size().width) / prefs.ui_scale;
+            let rail = prefs
+                .spaces_rail_width
+                .min(((window_width - 280.0) / 2.0).max(150.0));
+            (rail - 80.0).max(60.0)
+        } else {
+            BRANCH_ROOM - 10.0
+        };
+        let entity = self.store.clone();
+        Some(
+            div()
+                .id("title-branch")
+                .h(sz(24.0))
+                .max_w(sz(room))
+                .flex()
+                .items_center()
+                .gap(sz(6.0))
+                .px(sz(8.0))
+                .rounded(sz(theme::RADIUS_XS))
+                .cursor_pointer()
+                .text_size(sz(12.0))
+                .text_color(p.muted)
+                .hover(|s| s.bg(p.hover).text_color(p.fg))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    commands::set_pref(
+                        &entity,
+                        json!({ "sidebarOpen": true, "sidebarView": "branches" }),
+                        cx,
+                    )
+                })
+                .child(icon("git-branch", 13.0, p.muted))
+                .child(div().min_w_0().truncate().child(name)),
+        )
+    }
+
     fn set_open(&mut self, open: Option<Open>, cx: &mut Context<Self>) {
         self.open = open;
         cx.notify();
@@ -351,6 +395,9 @@ pub fn left_room(window: &Window) -> f32 {
     }
 }
 
+/// Room kept for the branch beside the window's buttons while the workspaces column is hidden (design px).
+pub const BRANCH_ROOM: f32 = 160.0;
+
 /// Room the bell and the side panel button take at the right of the top row (design px).
 pub const RIGHT_ROOM: f32 = 66.0;
 
@@ -377,7 +424,8 @@ impl Render for TitleBar {
                     s.pl(sz(14.0))
                 }
             })
-            .children(menus);
+            .children(menus)
+            .children(self.branch(window, cx));
         let right = div()
             .h_full()
             .flex()

@@ -8,8 +8,8 @@ use crate::terminal::attachments::{self, meta, Tracked};
 use crate::terminal::view::{AgentAction, TermEvent, TerminalView};
 use arctri_core::types::{AgentId, SessionState};
 use gpui::{
-    div, img, prelude::*, Anchor, ClipboardItem, Context, Entity, Focusable, Image, ObjectFit,
-    SharedString, StyledImage, Subscription, WeakEntity, Window,
+    div, img, prelude::*, Anchor, Context, Entity, Focusable, Image, ObjectFit, SharedString,
+    StyledImage, Subscription, WeakEntity, Window,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Enter, Escape, Textarea, TextareaState};
@@ -349,18 +349,39 @@ impl AgentBar {
             "agent.changes",
             &[("n", &self.changes.count.to_string())],
         );
-        let summary = format!("{label}  +{} −{}", self.changes.added, self.changes.deleted);
+        let p = palette(cx);
+        let (ok, danger) = (p.ok, p.danger);
+        let counts = move |added: u64, deleted: u64| {
+            div()
+                .flex()
+                .gap(sz(6.0))
+                .child(div().text_color(ok).child(format!("+{added}")))
+                .child(div().text_color(danger).child(format!("−{deleted}")))
+        };
+        let summary = counts(self.changes.added, self.changes.deleted);
         let files = self.changes.files.clone();
         let pane = self.pane.clone();
         Some(
-            action("agent-changes", "file-diff", summary)
+            Button::new("agent-changes")
+                .outline()
+                .small()
+                .icon(Icon::default().path(SharedString::from("icons/file-diff.svg")))
+                .child(label)
+                .child(summary)
                 .dropdown_caret(true)
                 .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu: PopupMenu, _, _| {
                     files.iter().fold(menu.scrollable(true), |menu, f| {
                         let pane = pane.clone();
                         let rel = f.path.clone();
-                        let label = format!("{}   +{} −{}", f.path, f.added, f.deleted);
-                        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        let (path, added, deleted) = (f.path.clone(), f.added, f.deleted);
+                        let row = PopupMenuItem::element(move |_, _| {
+                            div()
+                                .flex()
+                                .gap(sz(12.0))
+                                .child(path.clone())
+                                .child(counts(added, deleted))
+                        });
+                        menu.item(row.on_click(move |_, _, cx| {
                             let rel = rel.clone();
                             emit(&pane, TermEvent::OpenChange(rel), cx);
                         }))
@@ -371,79 +392,92 @@ impl AgentBar {
 
     fn commands_button(&self, agent: AgentId, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane.clone();
+        let session = self.session_items(agent, cx);
         action("agent-commands", "square-slash", t(cx, "agent.commands"))
             .dropdown_caret(true)
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu: PopupMenu, _, _| {
-                meta(agent).commands.iter().fold(menu, |menu, &text| {
+                let menu = meta(agent).commands.iter().fold(menu, |menu, &text| {
                     let pane = pane.clone();
                     menu.item(
                         PopupMenuItem::new(text).on_click(move |_, _, cx| command(&pane, text, cx)),
+                    )
+                });
+                session.iter().fold(menu.separator(), |menu, item| {
+                    let (label, pane, run) = item.clone();
+                    menu.item(
+                        PopupMenuItem::new(label).on_click(move |_, _, cx| match &run {
+                            Run::Command(text) => command(&pane, text, cx),
+                            Run::Agent(what) => emit(&pane, TermEvent::Agent(what()), cx),
+                        }),
                     )
                 })
             })
     }
 
-    /// What can be done with the session besides writing to the agent. A button is here only if it can do its job.
-    fn session_buttons(&self, agent: AgentId, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    /// What can be done with the session besides writing to the agent. An entry is here only if it can do its job.
+    fn session_items(
+        &self,
+        agent: AgentId,
+        cx: &mut Context<Self>,
+    ) -> Vec<(SharedString, WeakEntity<TerminalView>, Run)> {
         let mut out = Vec::new();
         let Some(view) = self.pane.upgrade() else {
             return out;
         };
-        let view = view.read(cx);
-        let Some(info) = view.info().cloned() else {
+        let Some(info) = view.read(cx).info().cloned() else {
             return out;
         };
-        let state = cx.global::<System>().statuses.get(&info.id);
-        let hooks = state.is_some_and(|s| s.reason.as_deref() == Some("no-hooks-antigravity"));
         let owns = info.kind == arctri_core::types::SessionKind::Agent;
-        let resume = owns
+        if let Some(remote) = meta(agent).remote_control {
+            let label = t(cx, "agent.remoteControl");
+            out.push((label, self.pane.clone(), Run::Command(remote)));
+        }
+        if owns
             && info
                 .agent_caps
                 .as_ref()
-                .is_some_and(|c| c["resumeLast"] == true);
-        let env = serde_json::to_value(&info.env).unwrap_or_default();
-        if let Some(backend) = view.backend().cloned().filter(|_| hooks) {
-            out.push(
-                action("agent-hooks", "activity", t(cx, "agent.enableHooks"))
-                    .on_click(move |_, _, _| {
-                        backend.send(
-                            "agents:antigravityHooks",
-                            json!({ "env": env, "action": "enable" }),
-                        );
-                    })
-                    .into_any_element(),
-            );
-        }
-        if let Some(remote) = meta(agent).remote_control {
-            let pane = self.pane.clone();
-            out.push(
-                action("agent-remote", "radio", t(cx, "agent.remoteControl"))
-                    .on_click(move |_, _, cx| command(&pane, remote, cx))
-                    .into_any_element(),
-            );
-        }
-        if resume {
-            let pane = self.pane.clone();
-            out.push(
-                action("agent-resume", "rotate-ccw", t(cx, "agent.resume"))
-                    .on_click(move |_, _, cx| {
-                        emit(&pane, TermEvent::Agent(AgentAction::Resume), cx)
-                    })
-                    .into_any_element(),
-            );
+                .is_some_and(|c| c["resumeLast"] == true)
+        {
+            let run = Run::Agent(|| AgentAction::Resume);
+            out.push((t(cx, "agent.resume"), self.pane.clone(), run));
         }
         if owns {
-            let pane = self.pane.clone();
-            out.push(
-                action("agent-shell", "square-terminal", t(cx, "agent.openShell"))
-                    .on_click(move |_, _, cx| {
-                        emit(&pane, TermEvent::Agent(AgentAction::OpenShell), cx)
-                    })
-                    .into_any_element(),
-            );
+            let run = Run::Agent(|| AgentAction::OpenShell);
+            out.push((t(cx, "agent.openShell"), self.pane.clone(), run));
         }
         out
     }
+
+    /// Shown only while Antigravity cannot report its status.
+    fn hooks_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let view = self.pane.upgrade()?;
+        let view = view.read(cx);
+        let info = view.info()?;
+        let needed = cx
+            .global::<System>()
+            .statuses
+            .get(&info.id)
+            .is_some_and(|s| s.reason.as_deref() == Some("no-hooks-antigravity"));
+        let env = serde_json::to_value(&info.env).unwrap_or_default();
+        let backend = view.backend().cloned().filter(|_| needed)?;
+        Some(
+            action("agent-hooks", "activity", t(cx, "agent.enableHooks")).on_click(
+                move |_, _, _| {
+                    backend.send(
+                        "agents:antigravityHooks",
+                        json!({ "env": env, "action": "enable" }),
+                    );
+                },
+            ),
+        )
+    }
+}
+
+/// What an entry of the Commands menu does.
+#[derive(Clone)]
+enum Run {
+    Command(&'static str),
+    Agent(fn() -> AgentAction),
 }
 
 /// A button of the bar: bordered, so it reads as one, with an icon and what it does in words.
@@ -474,10 +508,9 @@ impl Render for AgentBar {
             .map(|s| s.label_key())
             .filter(|key| *key != "agent.state.unknown")
             .map(|key| t(cx, key));
-        let folder = info.cwd.as_ref().map(|c| c.path().to_string());
         let chips = self.attachment_chips(&list, cx);
         let changes = self.changes_button(cx);
-        let session = self.session_buttons(agent, cx);
+        let hooks = self.hooks_button(cx);
         let commands = self.commands_button(agent, cx);
         let pane = self.pane.clone();
         let again = self.pane.clone();
@@ -570,33 +603,6 @@ impl Render for AgentBar {
                             .truncate()
                             .child(SharedString::from(m))
                     }))
-                    .children(folder.map(|path| {
-                        let leaf = path
-                            .trim_end_matches(['/', '\\'])
-                            .rsplit(['/', '\\'])
-                            .next()
-                            .unwrap_or_default()
-                            .to_string();
-                        let hint = SharedString::from(path.clone());
-                        div()
-                            .id("agent-folder")
-                            .flex()
-                            .items_center()
-                            .gap(sz(4.0))
-                            .max_w(sz(180.0))
-                            .px(sz(6.0))
-                            .py(sz(3.0))
-                            .rounded(sz(theme::RADIUS_XS))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.hover))
-                            .child(icon("folder", 13.0, p.muted))
-                            .child(div().min_w_0().truncate().child(leaf))
-                            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
-                            })
-                    }))
-                    .child(div().w(sz(1.0)).h(sz(18.0)).mx(sz(2.0)).bg(p.border_strong))
                     .map(|s| {
                         if exited {
                             return s
@@ -639,8 +645,7 @@ impl Render for AgentBar {
                         )
                         .child(commands)
                         .children(changes)
-                        .child(div().flex_1())
-                        .children(session)
+                        .children(hooks)
                     }),
             )
     }

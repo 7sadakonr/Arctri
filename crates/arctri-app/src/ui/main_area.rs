@@ -261,7 +261,12 @@ impl MainArea {
             .min_w_0()
             .flex()
             .when(place.left && !rail, |s| {
-                s.child(div().flex_none().w(gpui::px(lights)))
+                s.child(div().flex_none().w(gpui::px(lights))).when(
+                    store
+                        .active_tab()
+                        .is_some_and(|t| t.info.git_branch.is_some()),
+                    |s| s.child(div().flex_none().w(sz(titlebar::BRANCH_ROOM))),
+                )
             })
             .when(place.right && !side, |s| s.pr(sz(titlebar::RIGHT_ROOM)))
     }

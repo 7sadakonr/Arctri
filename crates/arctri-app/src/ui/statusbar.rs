@@ -1,11 +1,9 @@
-//! The strip at the bottom: the folder of the session in front (click copies it, double click shows it in the file
-//! manager) and its git branch (click lists the branches).
+//! The strip at the bottom: the folder of the session in front, in the middle. A click copies it, a double click
+//! shows it in the file manager.
 use super::components::icon;
 use super::theme::{self, palette, sz};
-use crate::platform::commands;
 use crate::store::Store;
 use gpui::{div, prelude::*, App, ClipboardItem, Context, Entity, SharedString, Stateful, Window};
-use serde_json::json;
 
 pub struct StatusBar {
     store: Entity<Store>,
@@ -42,7 +40,6 @@ impl Render for StatusBar {
         let folder = info
             .and_then(|i| i.cwd.as_ref())
             .map(|c| c.path().to_string());
-        let branch = info.and_then(|i| i.git_branch.clone());
         let folder = folder.map(|path| {
             let shown: SharedString = path.clone().into();
             entry("status-folder", "folder", shown, cx).on_click(move |event, _, cx| {
@@ -53,31 +50,16 @@ impl Render for StatusBar {
                 }
             })
         });
-        let branch = branch.map(|name| {
-            let store = self.store.clone();
-            entry("status-branch", "git-branch", name.into(), cx)
-                .flex_none()
-                .max_w(sz(240.0))
-                .on_click(move |_, _, cx| {
-                    commands::set_pref(
-                        &store,
-                        json!({ "sidebarOpen": true, "sidebarView": "branches" }),
-                        cx,
-                    )
-                })
-        });
         div()
             .h(sz(24.0))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(sz(8.0))
+            .justify_center()
             .px(sz(8.0))
             .text_size(sz(11.0))
             .text_color(p.muted)
-            .child(div().min_w_0().flex().children(folder))
-            .children(branch)
+            .children(folder)
     }
 }
