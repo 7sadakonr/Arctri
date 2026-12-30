@@ -37,7 +37,8 @@ rmSync(app, { recursive: true, force: true });
 mkdirSync(join(contents, 'MacOS'), { recursive: true });
 mkdirSync(resources, { recursive: true });
 const target = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? 'target');
-copyFileSync(join(target, 'release', 'arctri-gpui'), join(contents, 'MacOS', appName));
+// the installer and the agents' commands look for Contents/MacOS/Arctri, whatever the bundle is called
+copyFileSync(join(target, 'release', 'arctri-gpui'), join(contents, 'MacOS', 'Arctri'));
 for (const dir of ['agent-hooks', 'bin', 'plugin-marketplace', 'shell-integration']) {
   cpSync(join(ROOT, 'resources', dir), join(resources, dir), { recursive: true });
 }
@@ -59,7 +60,7 @@ run('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')]);
 const plist = {
   CFBundleDevelopmentRegion: 'en',
   CFBundleDisplayName: appName,
-  CFBundleExecutable: appName,
+  CFBundleExecutable: 'Arctri',
   CFBundleIconFile: 'AppIcon',
   CFBundleIdentifier: `dev.arctri.${flavor.toLowerCase()}`,
   CFBundleInfoDictionaryVersion: '6.0',

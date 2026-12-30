@@ -5,6 +5,8 @@
 //   node scripts/build-mac-installer.mjs [--arch arm64|x64] [--payload <Arctri.app>] [--suffix <added to the dmg name>] [--out <folder for the dmg>]
 import { execFileSync } from 'node:child_process';
 import {
+  accessSync,
+  constants,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -53,6 +55,9 @@ if (!payloadSource) {
   console.error('Run `electron-builder --mac --dir` first.');
   process.exit(1);
 }
+
+// main.swift refuses an installed bundle without it, after the copy
+accessSync(join(payloadSource, 'Contents', 'MacOS', 'Arctri'), constants.X_OK);
 
 function run(cmd, cmdArgs) {
   execFileSync(cmd, cmdArgs, { stdio: 'inherit' });
