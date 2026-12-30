@@ -1,6 +1,6 @@
 //! What the window shows: the state every view reads, changed only here or through the methods here.
 use crate::backend::{Backend, Incoming};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::layout::{self, Edge, FileMode, FileTab, Layout, OpenFile, TabRef};
 use crate::platform::recent;
 use crate::terminal::blocks::Block;
@@ -10,6 +10,7 @@ use crate::terminal::view::{AgentAction, Metrics, TermEvent, TerminalView};
 use crate::ui::transcript::TranscriptView;
 use crate::ui::viewer::{FileEvent, FileView};
 use crate::windows;
+use arctri_core::session::FOLDER_MISSING;
 use arctri_core::types::{SessionInfo, SessionKind, SessionState, ShellProfile};
 use gpui::{
     prelude::*, AnyWindowHandle, Context, Entity, EventEmitter, PromptButton, PromptLevel,
@@ -406,7 +407,13 @@ impl Store {
                         store.add_tab(info, size, scrollback, window, cx)
                     }
                     Err(e) => {
-                        store.error = Some(e.to_string());
+                        let reason = e.to_string();
+                        match launch.cwd.as_ref().and_then(|cwd| cwd["path"].as_str()) {
+                            Some(path) if reason.contains(FOLDER_MISSING) => {
+                                store.folder_is_gone(path, window, cx)
+                            }
+                            _ => store.error = Some(reason),
+                        }
                         store.arrange(Layout::prune_empty, window, cx);
                     }
                 }
@@ -428,6 +435,23 @@ impl Store {
             }
         })
         .detach();
+    }
+
+    /// Says that a folder was moved or deleted, and takes it off the recent projects.
+    fn folder_is_gone(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = self.prefs.recent_projects.iter().any(|p| p.path == path);
+        if listed {
+            let mut next = self.prefs.recent_projects.clone();
+            next.retain(|p| p.path != path);
+            self.set_prefs(json!({ "recentProjects": next }), cx);
+        }
+        let key = if listed {
+            "session.folderMissingRemoved"
+        } else {
+            "session.folderMissing"
+        };
+        let text = tf(cx, key, &[("name", recent::project_name(path))]);
+        crate::ui::notify::toast(text, None, window, cx);
     }
 
     pub(crate) fn remember_project(&mut self, cwd: &Value, cx: &mut Context<Self>) {
