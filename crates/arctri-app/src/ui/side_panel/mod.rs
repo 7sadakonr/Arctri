@@ -1,6 +1,7 @@
 //! The panel at the right (`features/sidebar`): the files, changes, branches and history of the tab's folder.
 mod branches;
 mod changes;
+mod clipboard;
 mod files;
 mod history;
 mod widgets;
@@ -135,6 +136,12 @@ pub struct SidePanel {
     creating_branch: bool,
     name: Entity<InputState>,
     edit: Option<Edit>,
+    /// The rows of the tree picked with Shift and Cmd/Ctrl, and where a Shift range starts.
+    picked: HashSet<String>,
+    anchor: Option<String>,
+    clip: Option<clipboard::Clip>,
+    hide_dotfiles: bool,
+    tree_focus: gpui::FocusHandle,
     /// The git action running now.
     busy: Option<&'static str>,
     /// What went wrong last, until it is dismissed.
@@ -234,6 +241,11 @@ impl SidePanel {
             creating_branch: false,
             name,
             edit: None,
+            picked: HashSet::new(),
+            anchor: None,
+            clip: None,
+            hide_dotfiles: false,
+            tree_focus: cx.focus_handle(),
             busy: None,
             notice: None,
             placeholders: SharedString::default(),

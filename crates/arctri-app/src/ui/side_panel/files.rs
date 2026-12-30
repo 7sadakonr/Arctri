@@ -3,11 +3,11 @@ use super::super::components::{file_image, icon};
 use super::super::files::{self, Row};
 use super::super::theme::{self, palette, sz};
 use super::{widgets, Edit, SidePanel};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::layout::{FileMode, OpenFile};
 use gpui::{
-    div, prelude::*, uniform_list, AnyElement, ClipboardItem, Context, ElementId, PromptLevel,
-    SharedString, WeakEntity, Window,
+    div, prelude::*, uniform_list, AnyElement, ClipboardItem, Context, ElementId, SharedString,
+    WeakEntity, Window,
 };
 use gpui_component::input::Input;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -62,8 +62,21 @@ impl SidePanel {
             return Vec::new();
         };
         let filter = self.filter.read(cx).value();
-        let rows = files::rows(&data.tree, &data.expanded, &filter, tab.sep);
+        let mut rows = files::rows(&data.tree, &data.expanded, &filter, tab.sep);
+        if self.hide_dotfiles {
+            rows.retain(|r| !r.path.split(tab.sep).any(|part| part.starts_with('.')));
+        }
         lines(rows, self.edit.as_ref())
+    }
+
+    pub(super) fn shown_paths(&self, cx: &Context<Self>) -> Vec<String> {
+        self.tree_lines(cx)
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Entry(row) => Some(row.path),
+                Line::Name { .. } => None,
+            })
+            .collect()
     }
 
     pub(super) fn files_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -120,11 +133,19 @@ impl SidePanel {
             .child(
                 div()
                     .id("tree-area")
+                    .track_focus(&self.tree_focus)
+                    .on_key_down(cx.listener(Self::tree_key))
                     .flex_1()
                     .min_h_0()
                     .pb(sz(6.0))
                     .child(body)
-                    .context_menu(move |menu, _, cx| root_menu(menu, panel.clone(), cx)),
+                    .context_menu(move |menu, _, cx| {
+                        let state = panel.upgrade().map(|p| {
+                            let p = p.read(cx);
+                            (p.can_paste(), p.hide_dotfiles)
+                        });
+                        root_menu(menu, panel.clone(), state.unwrap_or_default(), cx)
+                    }),
             )
             .into_any_element()
     }
@@ -136,9 +157,15 @@ impl SidePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = palette(cx);
-        let selected = self
-            .data()
-            .is_some_and(|d| d.selected.as_ref() == Some(&row.path));
+        let selected = self.picked.contains(&row.path)
+            || self
+                .data()
+                .is_some_and(|d| d.selected.as_ref() == Some(&row.path));
+        let cut = self
+            .tab
+            .as_ref()
+            .zip(self.clip.as_ref())
+            .is_some_and(|(tab, clip)| clip.is_cut(&tab.id, &row.path));
         let edited = !row.is_dir && unsaved.contains(&row.path.replace('\\', "/"));
         let dim = row.name.starts_with('.');
         let color = if dim { p.subtle } else { p.fg };
@@ -163,6 +190,7 @@ impl SidePanel {
             .cursor_pointer()
             .when(selected, |s| s.bg(p.surface))
             .hover(|s| s.bg(p.hover))
+            .when(cut, super::clipboard::faded)
             .child(
                 div()
                     .w(sz(11.0))
@@ -183,10 +211,15 @@ impl SidePanel {
             })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    this.click_row(&click_row, event.click_count(), window, cx);
+                    window.focus(&this.tree_focus, cx);
+                    let mods = event.modifiers();
+                    this.click_row(&click_row, event.click_count(), mods, window, cx);
                 }),
             )
-            .context_menu(move |menu, _, cx| row_menu(menu, panel.clone(), menu_row.clone(), cx))
+            .context_menu(move |menu, _, cx| {
+                let paste = panel.upgrade().is_some_and(|p| p.read(cx).can_paste());
+                row_menu(menu, panel.clone(), menu_row.clone(), paste, cx)
+            })
             .into_any_element()
     }
 
@@ -208,12 +241,41 @@ impl SidePanel {
             .into_any_element()
     }
 
-    fn click_row(&mut self, row: &Row, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn click_row(
+        &mut self,
+        row: &Row,
+        clicks: usize,
+        mods: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = row.path.clone();
+        if mods.shift {
+            let shown = self.shown_paths(cx);
+            let anchor = self.anchor.clone().unwrap_or_else(|| path.clone());
+            let find = |p: &str| shown.iter().position(|s| s == p);
+            if let (Some(a), Some(b)) = (find(&anchor), find(&path)) {
+                self.picked = shown[a.min(b)..=a.max(b)].iter().cloned().collect();
+            }
+        } else if mods.secondary(cx) {
+            // the row that was selected alone is part of what is being picked
+            if self.picked.is_empty() {
+                self.picked
+                    .extend(self.data().and_then(|d| d.selected.clone()));
+            }
+            if !self.picked.remove(&path) {
+                self.picked.insert(path.clone());
+            }
+        } else {
+            self.picked.clear();
+            self.anchor = Some(path.clone());
+        }
         if let Some(data) = self.data_mut() {
             data.selected = Some(path.clone());
         }
-        if row.is_dir {
+        if mods.shift || mods.secondary(cx) {
+            // picking does not open anything
+        } else if row.is_dir {
             self.toggle_dir(path, cx);
         } else if clicks == 1 {
             self.open_file(&path, window, cx);
@@ -268,7 +330,7 @@ impl SidePanel {
         });
     }
 
-    fn start_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tab.clone() else {
             return;
         };
@@ -297,7 +359,7 @@ impl SidePanel {
         cx.notify();
     }
 
-    pub(super) fn commit_name(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.name.read(cx).value().trim().to_string();
         let (Some(edit), Some(tab)) = (self.edit.take(), self.tab.clone()) else {
             return;
@@ -316,7 +378,29 @@ impl SidePanel {
                 let to = files::join(&parent, &typed, tab.sep);
                 if to != from {
                     let payload = json!({ "sessionId": tab.id, "from": from, "to": to });
-                    self.file_action("fs:rename", payload, parent, cx);
+                    let asked = self.store.read(cx).backend.call("fs:rename", payload);
+                    cx.spawn_in(window, async move |this, cx| {
+                        let done = asked.await.ok().and_then(Result::ok);
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            match done.as_ref().filter(|d| d["ok"] == true) {
+                                Some(_) => {
+                                    this.follow_move(&tab.id, &from, &to, window, cx);
+                                    this.load_dir(parent, cx);
+                                }
+                                None => {
+                                    let exists = done.is_some_and(|d| d["error"] == "exists");
+                                    let key = if exists {
+                                        "files.exists"
+                                    } else {
+                                        "files.opFailed"
+                                    };
+                                    this.notice = Some(t(cx, key));
+                                }
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                 }
             }
             Edit::Create { parent, is_dir } => {
@@ -328,7 +412,7 @@ impl SidePanel {
         }
     }
 
-    fn file_action(
+    pub(super) fn file_action(
         &mut self,
         channel: &'static str,
         payload: serde_json::Value,
@@ -349,38 +433,6 @@ impl SidePanel {
                 }
             }
         });
-    }
-
-    fn delete(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tab.clone() else {
-            return;
-        };
-        let title = tf(cx, "files.deleteTitle", &[("name", &row.name)]);
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &title,
-            Some(&t(cx, "files.deleteTrash")),
-            &[
-                gpui::PromptButton::ok(t(cx, "files.delete")),
-                gpui::PromptButton::cancel(t(cx, "common.cancel")),
-            ],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await != Ok(0) {
-                return;
-            }
-            let _ = this.update(cx, |this, cx| {
-                let parent = files::parent_of(&row.path, tab.sep).to_string();
-                if let Some(data) = this.data_mut() {
-                    data.expanded
-                        .retain(|d| !files::is_under(d, &row.path, tab.sep));
-                }
-                let payload = json!({ "sessionId": tab.id, "rel": row.path });
-                this.file_action("fs:delete", payload, parent, cx);
-            });
-        })
-        .detach();
     }
 
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
@@ -461,9 +513,28 @@ fn create_items(
     ))
 }
 
-fn root_menu(menu: PopupMenu, panel: WeakEntity<SidePanel>, cx: &gpui::App) -> PopupMenu {
-    create_items(menu, &panel, String::new(), cx)
-        .separator()
+fn root_menu(
+    menu: PopupMenu,
+    panel: WeakEntity<SidePanel>,
+    (can_paste, hidden): (bool, bool),
+    cx: &gpui::App,
+) -> PopupMenu {
+    let mut menu = create_items(menu, &panel, String::new(), cx);
+    if can_paste {
+        menu = menu.item(item("files.paste", &panel, cx, |this, window, cx| {
+            this.paste(String::new(), window, cx)
+        }));
+    }
+    let dotfiles = if hidden {
+        "files.showDotfiles"
+    } else {
+        "files.hideDotfiles"
+    };
+    menu.separator()
+        .item(item(dotfiles, &panel, cx, |this, _, cx| {
+            this.hide_dotfiles = !this.hide_dotfiles;
+            cx.notify();
+        }))
         .item(item("files.refresh", &panel, cx, |this, _, cx| {
             this.refresh(cx)
         }))
@@ -476,6 +547,7 @@ fn row_menu(
     mut menu: PopupMenu,
     panel: WeakEntity<SidePanel>,
     row: Row,
+    can_paste: bool,
     cx: &gpui::App,
 ) -> PopupMenu {
     if row.is_dir {
@@ -492,29 +564,45 @@ fn row_menu(
         row.path.clone(),
         row.path.clone(),
     );
-    let (rename, delete) = (row.path.clone(), row);
-    menu.item(item("files.insertPath", &panel, cx, move |this, _, cx| {
-        this.insert_path(&insert, cx)
-    }))
-    .item(item("files.copyPath", &panel, cx, move |this, _, cx| {
-        this.copy_path(&full, true, cx)
-    }))
-    .item(item("files.copyRelPath", &panel, cx, move |this, _, cx| {
-        this.copy_path(&rel, false, cx)
-    }))
-    .item(item("files.reveal", &panel, cx, move |this, _, cx| {
-        if let Some(tab) = &this.tab {
-            this.store
-                .read(cx)
-                .backend
-                .send("fs:reveal", json!({ "sessionId": tab.id, "rel": reveal }));
-        }
-    }))
-    .separator()
-    .item(item("files.rename", &panel, cx, move |this, window, cx| {
-        this.start_edit(Edit::Rename(rename.clone()), window, cx)
-    }))
-    .item(item("files.delete", &panel, cx, move |this, window, cx| {
-        this.delete(delete.clone(), window, cx)
-    }))
+    let (rename, delete) = (row.path.clone(), row.path.clone());
+    let (cut, copy) = (row.path.clone(), row.path.clone());
+    let into = row.is_dir.then(|| row.path.clone());
+    menu = menu
+        .item(item("files.insertPath", &panel, cx, move |this, _, cx| {
+            this.insert_path(&insert, cx)
+        }))
+        .item(item("files.copyPath", &panel, cx, move |this, _, cx| {
+            this.copy_path(&full, true, cx)
+        }))
+        .item(item("files.copyRelPath", &panel, cx, move |this, _, cx| {
+            this.copy_path(&rel, false, cx)
+        }))
+        .item(item("files.reveal", &panel, cx, move |this, _, cx| {
+            if let Some(tab) = &this.tab {
+                this.store
+                    .read(cx)
+                    .backend
+                    .send("fs:reveal", json!({ "sessionId": tab.id, "rel": reveal }));
+            }
+        }))
+        .separator()
+        .item(item("files.cut", &panel, cx, move |this, _, cx| {
+            this.keep_clip(&cut, true, cx)
+        }))
+        .item(item("files.copy", &panel, cx, move |this, _, cx| {
+            this.keep_clip(&copy, false, cx)
+        }));
+    if let Some(into) = into.filter(|_| can_paste) {
+        menu = menu.item(item("files.paste", &panel, cx, move |this, window, cx| {
+            this.paste(into.clone(), window, cx)
+        }));
+    }
+    menu.separator()
+        .item(item("files.rename", &panel, cx, move |this, window, cx| {
+            this.start_edit(Edit::Rename(rename.clone()), window, cx)
+        }))
+        .item(item("files.delete", &panel, cx, move |this, window, cx| {
+            let paths = this.acting(&delete);
+            this.delete_picked(paths, window, cx)
+        }))
 }
