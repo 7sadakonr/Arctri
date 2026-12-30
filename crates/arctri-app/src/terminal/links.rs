@@ -145,8 +145,14 @@ mod tests {
     #[test]
     fn paths_lose_line_numbers_and_diff_prefixes() {
         let path = |p: &str| Some(Link::Path(p.into()));
-        assert_eq!(at(" --> src/main.rs:12:5", "main"), path("src/main.rs:12:5"));
-        assert_eq!(split_line("src/main.rs:12:5"), ("src/main.rs", Some((12, 5))));
+        assert_eq!(
+            at(" --> src/main.rs:12:5", "main"),
+            path("src/main.rs:12:5")
+        );
+        assert_eq!(
+            split_line("src/main.rs:12:5"),
+            ("src/main.rs", Some((12, 5)))
+        );
         assert_eq!(split_line("a.py:7"), ("a.py", Some((7, 1))));
         assert_eq!(split_line("a.py"), ("a.py", None));
         assert_eq!(at("+++ b/ไทย/a.txt", "a.txt"), path("ไทย/a.txt"));

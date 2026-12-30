@@ -316,13 +316,7 @@ pub enum To {
 /// Moves a session's tab (and its files) to another window. Deferred: call it from anywhere. `front` is the key of
 /// the file tab that asked, shown there in place of the terminal: a file is read through its terminal, so the two
 /// cannot be in different windows.
-pub fn move_session(
-    from: Entity<Store>,
-    id: String,
-    front: Option<String>,
-    to: To,
-    cx: &mut App,
-) {
+pub fn move_session(from: Entity<Store>, id: String, front: Option<String>, to: To, cx: &mut App) {
     cx.defer(move |cx| {
         let unsaved = {
             let s = from.read(cx);
