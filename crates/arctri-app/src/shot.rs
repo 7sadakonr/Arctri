@@ -65,6 +65,23 @@ pub fn schedule(store: Entity<Store>, window: &mut Window, cx: &mut App) {
                         if let Some(view) = view {
                             view.update(cx, |v, cx| v.attach_paths(vec![path.to_string()], cx));
                         }
+                    } else if step == "team" {
+                        // what a team's hooks would report, for the tab in front
+                        store.update(cx, |s, cx| {
+                            let Some(id) = s.active.clone() else {
+                                return;
+                            };
+                            let member = serde_json::json!({ "id": "a1", "name": "reviewer", "kind": "general",
+                                                             "state": "working", "activity": "Reading src" });
+                            let task = serde_json::json!({ "id": "1", "subject": "Check it", "status": "completed" });
+                            for (channel, payload) in [
+                                ("agent:team", serde_json::json!({ "sessionId": id, "members": [member] })),
+                                ("agent:tasks", serde_json::json!({ "sessionId": id, "tasks": [task] })),
+                            ] {
+                                cx.emit(crate::store::CoreEvent { channel: channel.into(), payload });
+                            }
+                            s.arrange(|l| l.open_transcript(&id, "a1", "reviewer"), window, cx);
+                        });
                     } else if step == "wait" {
                     } else if overlay.is_some() {
                         store.update(cx, |s, cx| s.show(overlay, window, cx));

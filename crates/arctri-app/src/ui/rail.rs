@@ -1,6 +1,7 @@
 //! The column at the left (`features/spaces`): the workspaces, one per folder, and below them the agents that are
 //! running.
 mod model;
+mod team;
 
 use super::actions::OpenSettings;
 use super::components::{agent_logo, button, icon, icon_button, panel, Kind};
@@ -46,6 +47,7 @@ pub struct Rail {
     last: HashMap<String, String>,
     at: HashMap<String, Where>,
     status: HashMap<String, Status>,
+    teams: team::Teams,
     front: Option<String>,
     renaming: Option<String>,
     renaming_since: Instant,
@@ -121,6 +123,7 @@ impl Rail {
             last: HashMap::new(),
             at: HashMap::new(),
             status: HashMap::new(),
+            teams: team::Teams::default(),
             front: None,
             renaming: None,
             renaming_since: Instant::now(),
@@ -152,6 +155,11 @@ impl Rail {
                 self.tick(cx);
                 cx.notify();
             }
+            channel @ ("agent:team" | "agent:tasks") => {
+                if self.teams.take(channel, &event.payload) {
+                    cx.notify();
+                }
+            }
             _ => {}
         }
     }
@@ -176,6 +184,7 @@ impl Rail {
         }
         self.space_of
             .retain(|id, _| tabs.iter().any(|t| &t.id == id));
+        self.teams.keep(|id| tabs.iter().any(|t| t.id == id));
         for info in &tabs {
             if self.space_of.get(&info.id).is_some_and(|s| self.has(s))
                 || self.placing.contains(&info.id)
@@ -894,7 +903,9 @@ impl Rail {
             for row in rows {
                 let is_active = active.as_ref() == Some(&row.session_id);
                 let space = space_name(&row);
+                let session = row.session_id.clone();
                 out.push(self.agent_row(row, space, is_active, cx));
+                out.extend(self.team_rows(&session, cx));
             }
         }
         out

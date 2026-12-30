@@ -18,5 +18,6 @@ mod side_panel;
 pub mod tabs;
 pub mod theme;
 mod titlebar;
+pub mod transcript;
 pub mod viewer;
 mod welcome;

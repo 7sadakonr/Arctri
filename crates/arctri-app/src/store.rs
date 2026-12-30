@@ -6,6 +6,7 @@ use crate::platform::recent;
 use crate::terminal::links;
 use crate::terminal::session::{GridSize, Session};
 use crate::terminal::view::{AgentAction, Metrics, TermEvent, TerminalView};
+use crate::ui::transcript::TranscriptView;
 use crate::ui::viewer::{FileEvent, FileView};
 use arctri_core::types::{SessionInfo, ShellProfile};
 use futures::channel::mpsc::UnboundedReceiver;
@@ -156,6 +157,8 @@ pub struct Store {
     pub layout: Layout,
     /// The open files, by tab key.
     pub files: HashMap<String, Entity<FileView>>,
+    /// The open transcripts of teammates, by tab key.
+    pub transcripts: HashMap<String, Entity<TranscriptView>>,
     /// State of the agent in each session and whether it is unread, as the core last said.
     pub agents: HashMap<String, (String, bool)>,
     /// The session in front, which the side panel and the status bar follow.
@@ -207,6 +210,7 @@ impl Store {
             tabs: Vec::new(),
             layout: Layout::default(),
             files: HashMap::new(),
+            transcripts: HashMap::new(),
             agents: HashMap::new(),
             active: None,
             overlay: None,
@@ -409,8 +413,30 @@ impl Store {
         }
         self.files
             .retain(|key, _| self.layout.tabs.contains_key(key));
+        self.follow_transcripts(cx);
         self.focus_front(window, cx);
         cx.notify();
+    }
+
+    /// A view for every transcript tab, and none for the closed ones.
+    fn follow_transcripts(&mut self, cx: &mut Context<Self>) {
+        self.transcripts
+            .retain(|key, _| self.layout.tabs.contains_key(key));
+        for tab in self.layout.tabs.values() {
+            if let TabRef::Transcript {
+                key,
+                session_id,
+                agent_id,
+                ..
+            } = tab
+            {
+                let (backend, session, agent) =
+                    (self.backend.clone(), session_id.clone(), agent_id.clone());
+                self.transcripts.entry(key.clone()).or_insert_with(|| {
+                    cx.new(|cx| TranscriptView::new(backend, session, agent, cx))
+                });
+            }
+        }
     }
 
     fn focus_front(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -420,10 +446,12 @@ impl Store {
                 .iter()
                 .find(|t| t.info.id == *session_id)
                 .map(|t| t.view.read(cx).focus_handle.clone()),
-            Some(tab) => self
-                .files
-                .get(tab.key())
-                .map(|f| f.read(cx).focus_handle.clone()),
+            Some(tab) => {
+                let file = self.files.get(tab.key());
+                let transcript = self.transcripts.get(tab.key());
+                file.map(|f| f.read(cx).focus_handle.clone())
+                    .or_else(|| transcript.map(|t| t.read(cx).focus_handle.clone()))
+            }
             None => None,
         };
         if let Some(focus) = focus {

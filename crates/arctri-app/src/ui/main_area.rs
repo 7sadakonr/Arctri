@@ -128,7 +128,11 @@ impl MainArea {
                 Some(view) => body.child(div().flex_1().min_h_0().child(view.clone())),
                 None => body,
             },
-            _ => body,
+            Some(tab @ TabRef::Transcript { .. }) => match store.transcripts.get(tab.key()) {
+                Some(view) => body.child(div().flex_1().min_h_0().child(view.clone())),
+                None => body,
+            },
+            None => body,
         }
     }
 

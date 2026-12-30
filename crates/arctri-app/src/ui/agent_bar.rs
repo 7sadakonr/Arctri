@@ -496,6 +496,7 @@ impl Render for AgentBar {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(sz(8.0))
                     .child(agent_logo(agent.as_str(), 14.0, cx))
