@@ -90,7 +90,7 @@ pub fn clean(key: &str, v: &Value, fill: bool) -> Option<Value> {
     let one_of = |list: &[&str]| keep(v.as_str().is_some_and(|s| list.contains(&s)));
     match key {
         "language" => one_of(&["auto", "en", "th"]),
-        "theme" => one_of(&["dark", "light"]),
+        "theme" => one_of(&["dark", "light", "auto"]),
         "defaultProfile" => keep(text(v, 200)),
         "fontSize" => int(v, 9, 28),
         "cursorStyle" => one_of(&["bar", "block", "underline"]),

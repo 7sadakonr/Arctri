@@ -1,0 +1,2 @@
+claude-code.svg and codex.svg: Simple Icons (CC0). antigravity.svg: drawn for Arctri.
+Same paths as src/renderer/features/agents/AgentLogo.tsx.

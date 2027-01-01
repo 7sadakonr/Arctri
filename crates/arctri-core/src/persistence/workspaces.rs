@@ -31,7 +31,11 @@ fn upsert(db: &mut Connection, sql: &str, rows: &BTreeMap<String, String>, now: 
 
 fn all(db: &Connection, sql: &str) -> Result<BTreeMap<String, String>> {
     let mut st = db.prepare(sql)?;
-    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // a value that is not text reads as junk, which the window keeps as it is: one must not hide the rest
+    let rows = st.query_map([], |r| {
+        let value = r.get_ref(1)?.as_bytes().unwrap_or_default();
+        Ok((r.get(0)?, String::from_utf8_lossy(value).into_owned()))
+    })?;
     rows.collect()
 }
 
@@ -43,6 +47,20 @@ pub fn save(db: &mut Connection, snapshots: &BTreeMap<String, String>, now: i64)
 
 pub fn load_all(db: &Connection) -> Result<BTreeMap<String, String>> {
     all(db, "SELECT space_id, json FROM workspace_snapshots")
+}
+
+/// The workspaces whose saved layout holds at least one tab.
+pub fn with_tabs(db: &Connection) -> HashSet<String> {
+    let has_tabs = |json: &str| {
+        serde_json::from_str::<serde_json::Value>(json)
+            .is_ok_and(|v| v["panes"].as_array().is_some_and(|p| !p.is_empty()))
+    };
+    load_all(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, json)| has_tabs(json))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// Forgets the snapshots of workspaces that no longer exist.
@@ -175,6 +193,21 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_is_not_text_does_not_hide_the_others() {
+        let mut db = db::memory(&db::UI_MIGRATIONS).unwrap();
+        save(&mut db, &map(&[("a", "1")]), 1).unwrap();
+        db.execute(
+            "INSERT INTO workspace_snapshots VALUES ('b', x'ff00', 1)",
+            [],
+        )
+        .unwrap();
+        let all = load_all(&db).unwrap();
+        assert_eq!(all["a"], "1");
+        // it is still listed, so that it is seen as unreadable and not written over
+        assert!(all.contains_key("b"));
+    }
+
+    #[test]
     fn saves_prunes_and_drops() {
         let mut db = db::memory(&db::UI_MIGRATIONS).unwrap();
         save(&mut db, &map(&[("a", "1"), ("b", "2")]), 1).unwrap();
@@ -185,5 +218,17 @@ mod tests {
         assert_eq!(load_blocks(&db).unwrap(), map(&[("t", "[]")]));
         drop_blocks(&db, "t").unwrap();
         assert!(load_blocks(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_layouts_that_hold_a_tab_are_listed() {
+        let mut db = db::memory(&db::UI_MIGRATIONS).unwrap();
+        let layouts = map(&[
+            ("tabs", r#"{"panes":[{"id":"a"}]}"#),
+            ("empty", r#"{"panes":[]}"#),
+            ("broken", "{"),
+        ]);
+        save(&mut db, &layouts, 1).unwrap();
+        assert_eq!(with_tabs(&db), HashSet::from(["tabs".to_string()]));
     }
 }

@@ -3,12 +3,12 @@
 //   node scripts/build-tauri-mac.mjs
 //   ARCTRI_FLAVOR=Rust node scripts/build-tauri-mac.mjs   -> "Arctri Rust", orange, installed beside Arctri
 //
-// The app lands in release/.build/tauri/, the dmg in release/v<version>/. CARGO_TARGET_DIR is honoured.
+// The app lands in release/.build/tauri/, the dmg in release/v<version>/tauri/. CARGO_TARGET_DIR is honoured.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { buildDir, ROOT, version } from './release-paths.mjs';
+import { buildDir, ROOT, tauriDir, version } from './release-paths.mjs';
 
 if (process.platform !== 'darwin') {
   console.error('build-tauri-mac.mjs only runs on macOS');
@@ -49,4 +49,4 @@ run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
 // Until the version is 1.x, the dmg must not take the name of the Electron build of the same version.
 const suffix = version.startsWith('0.') ? '-tauri' : '';
 const flavorArgs = flavor ? ['--flavor', flavor, '--icon', icon] : [];
-run(process.execPath, ['scripts/build-mac-installer.mjs', '--arch', arch, '--payload', app, '--suffix', suffix, ...flavorArgs]);
+run(process.execPath, ['scripts/build-mac-installer.mjs', '--arch', arch, '--payload', app, '--suffix', suffix, '--out', tauriDir, ...flavorArgs]);

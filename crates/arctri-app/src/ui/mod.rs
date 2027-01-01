@@ -1,0 +1,33 @@
+//! The interface. Each region of the window is one view in its own file.
+pub mod actions;
+pub mod agent_bar;
+mod agent_launch;
+mod agent_menu;
+mod attachment_preview;
+pub mod blocks;
+#[cfg(test)]
+pub(crate) mod click_tests;
+pub mod components;
+mod drag;
+pub mod editor;
+mod files;
+mod git;
+mod main_area;
+pub mod notify;
+mod palette;
+mod pane_ops;
+mod rail;
+pub mod root;
+mod settings;
+pub mod shortcuts;
+mod side_panel;
+pub mod status;
+mod statusbar;
+pub mod tabs;
+pub mod theme;
+pub mod titlebar;
+pub mod transcript;
+pub mod update;
+pub mod viewer;
+mod welcome;
+mod worktree;

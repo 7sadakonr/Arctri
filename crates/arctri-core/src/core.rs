@@ -1,6 +1,6 @@
 //! The running core: what `src/main/index.ts` wires together, and the channels of `src/main/ipc/register.ts`.
 
-use crate::agents::launch::{shell_status_env, ShellStatusInput};
+use crate::agents::launch::{is_safe_hook_path, shell_status_env, ShellStatusInput};
 use crate::agents::manager::{AgentManager, LaunchContext, Settings};
 use crate::agents::parse::{Source, State as AgentState};
 use crate::agents::status::{Status, StatusDeps, StatusService};
@@ -92,6 +92,9 @@ pub struct Core {
     db: Mutex<rusqlite::Connection>,
     /// `ui.db`: layouts, closed workspaces, command blocks.
     ui_db: Mutex<rusqlite::Connection>,
+    /// The list of workspaces came from disk. When it did not (the database is broken, held or new after a
+    /// repair), a layout without a workspace here is not proof that the workspace is gone.
+    spaces_read: bool,
     /// The shell tabs the previous run left.
     saved: Vec<saved::SavedSession>,
     /// Once the sessions are being ended, what the page still reports is no longer what the person left.
@@ -118,7 +121,12 @@ pub struct Core {
     attached: Mutex<BTreeMap<String, String>>,
 }
 
-fn open_db(logger: &Logger, file: std::path::PathBuf, migrations: &[&str]) -> rusqlite::Connection {
+/// The database, and whether it is the one that was on disk.
+fn open_db(
+    logger: &Logger,
+    file: std::path::PathBuf,
+    migrations: &[&str],
+) -> (rusqlite::Connection, bool) {
     match db::open(&file, migrations) {
         Ok((conn, recovered)) => {
             if recovered {
@@ -127,7 +135,7 @@ fn open_db(logger: &Logger, file: std::path::PathBuf, migrations: &[&str]) -> ru
                     json!({ "file": file }),
                 );
             }
-            conn
+            (conn, !recovered)
         }
         Err(e) => {
             // the app still works, it just keeps nothing this time
@@ -135,7 +143,8 @@ fn open_db(logger: &Logger, file: std::path::PathBuf, migrations: &[&str]) -> ru
                 "database could not be opened",
                 json!({ "file": file, "error": e.to_string() }),
             );
-            db::memory(migrations).expect("an in-memory database")
+            let conn = db::memory(migrations).expect("an in-memory database");
+            (conn, false)
         }
     }
 }
@@ -411,6 +420,13 @@ impl SessionHooks for Hooks {
                 .then_some(plugin.as_path()),
         };
         let env = shell_status_env(&input, &|d, p| core.wsl.to_posix(d, p));
+        // a path the hooks cannot carry turns status off for every agent: say so instead of staying quiet
+        if env.is_none() && input.script.to_str().is_some_and(|p| !is_safe_hook_path(p)) {
+            core.logger.warn(
+                "agent status is off: the hook script's path cannot be used",
+                json!({ "path": input.script }),
+            );
+        }
         if env.is_some() {
             core.agent_status.expect_hooks(c.id);
         } else {
@@ -535,15 +551,23 @@ impl Core {
         }
         let store = Arc::new(Store::open(&paths.user_data));
         let prefs = PrefsStore::open(store.clone());
-        let db = open_db(
+        let (db, db_read) = open_db(
             &logger,
             paths.user_data.join("arctri.db"),
             &db::APP_MIGRATIONS,
         );
-        let ui_db = open_db(&logger, paths.user_data.join("ui.db"), &db::UI_MIGRATIONS);
+        let (ui_db, _) = open_db(&logger, paths.user_data.join("ui.db"), &db::UI_MIGRATIONS);
         let mut startup = saved::load(&db).unwrap_or_default();
         startup.retain(|s| s.kind == "shell");
-        let spaces_saved = crate::persistence::spaces::load(&db).unwrap_or_default();
+        let spaces_saved = crate::persistence::spaces::load(&db);
+        if let Err(e) = &spaces_saved {
+            logger.error(
+                "the workspaces could not be read",
+                json!({ "error": e.to_string() }),
+            );
+        }
+        let spaces_read = db_read && spaces_saved.is_ok();
+        let spaces_saved = spaces_saved.unwrap_or_default();
         let background = Background::connect(&machine, &prefs, &paths.user_data, &logger);
         let backend = background.backend().unwrap_or(machine.backend);
         let registry = ProfileRegistry::new(machine.wsl.clone(), store.clone());
@@ -600,6 +624,7 @@ impl Core {
                 prefs,
                 db: Mutex::new(db),
                 ui_db: Mutex::new(ui_db),
+                spaces_read,
                 saved: startup,
                 frozen: AtomicBool::new(false),
                 agents: AgentManager::new(machine.wsl.clone(), resources.clone(), agent_env),
@@ -635,13 +660,15 @@ impl Core {
         if self.spaces.list().is_empty() {
             return;
         }
+        // read now: the window may save over them while the shells are looked up
+        let saved = workspaces::with_tabs(&self.ui_db());
         let core = self.me.clone();
         std::thread::spawn(move || {
             let Some(core) = core.upgrade() else { return };
             core.registry.when_wsl_ready();
             core.registry.refresh(false);
             let live = core.sessions.list().into_iter().map(|i| i.id).collect();
-            core.spaces.restore(&live);
+            core.spaces.restore(&live, &saved);
         });
     }
 
@@ -1024,8 +1051,10 @@ impl Core {
             }
             "workspace:load" => {
                 // layouts of Spaces that no longer exist are forgotten
-                let keep = self.spaces.list().into_iter().map(|s| s.id).collect();
-                workspaces::prune(&self.ui_db(), &keep).map_err(failed)?;
+                if self.spaces_read {
+                    let keep = self.spaces.list().into_iter().map(|s| s.id).collect();
+                    workspaces::prune(&self.ui_db(), &keep).map_err(failed)?;
+                }
                 answer(workspaces::load_all(&self.ui_db()).map_err(failed)?)
             }
             "workspace:loadBlocks" => {

@@ -491,6 +491,10 @@ impl SpaceService {
         if let Some(known) = self.space_for_cwd(cwd) {
             return Ok(known);
         }
+        // a tab can outlive its folder (a deleted worktree): that must not leave a workspace behind
+        if matches!(cwd, EnvPath::Local { .. }) && !Path::new(cwd.path()).is_dir() {
+            return Err("That folder no longer exists.".into());
+        }
         let env = env_ref_of(cwd);
         let here = resolve_repo(&env, cwd.path());
         let root = here.as_ref().map_or(cwd.path(), |h| h.root.as_str());
@@ -531,6 +535,30 @@ impl SpaceService {
             .first()
             .map_or_else(|| root_path.clone(), |s| s.repo_root.clone());
         Ok(self.new_project(repo_root, root_path, name, branch))
+    }
+
+    /// The workspace of this folder (of its repository), the oldest when there are several; else a new one. A
+    /// workspace of a folder further out does not count.
+    pub fn open_workspace(&self, cwd: &EnvPath) -> Outcome<Space> {
+        let found = {
+            let env = env_ref_of(cwd);
+            let here = resolve_repo(&env, cwd.path());
+            let root = here.as_ref().map_or(cwd.path(), |h| h.root.as_str());
+            let at = env_path_of(&env, root);
+            let place = real(&at);
+            self.list()
+                .into_iter()
+                .filter(|s| {
+                    s.path.kind_name() == at.kind_name()
+                        && distro_of(&s.path) == distro_of(&at)
+                        && real(&s.path) == place
+                })
+                .min_by_key(|s| (s.kind != SpaceKind::Project, s.created_at))
+        };
+        match found {
+            Some(space) => Ok(space),
+            None => self.add_workspace(cwd),
+        }
     }
 
     /// The same folder again, as another workspace.
@@ -1533,7 +1561,8 @@ impl SpaceService {
     }
 
     /// After a restart: forget Spaces whose folder is gone and bring the others' agents back, resuming.
-    pub fn restore(&self, live: &HashSet<String>) {
+    /// `live` are the sessions still running, `saved` the Spaces the window has tabs saved for.
+    pub fn restore(&self, live: &HashSet<String>, saved: &HashSet<String>) {
         let _changing = self.changing();
         for s in self.list() {
             if !matches!(s.path, EnvPath::Wsl { .. }) && !Path::new(s.path.path()).exists() {
@@ -1549,8 +1578,11 @@ impl SpaceService {
                 let mut fresh = s.clone();
                 fresh.session_ids.clear();
                 self.put(fresh.clone());
-                // a failure is kept on the Space
-                let _ = self.launch_agent(&fresh, None, true, false);
+                // where the window saved tabs it reopens them itself, agent included
+                if !saved.contains(&s.id) {
+                    // a failure is kept on the Space
+                    let _ = self.launch_agent(&fresh, None, true, false);
+                }
             }
         }
         self.deps.emit(&self.list());

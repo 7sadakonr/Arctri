@@ -455,3 +455,29 @@ fn a_tab_held_by_the_background_process_survives_a_restart() {
     core.invoke("shell:shutdown", json!({ "endTerminals": true }))
         .unwrap();
 }
+
+#[test]
+fn layouts_are_not_forgotten_when_the_workspaces_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = || {
+        let db = rusqlite::Connection::open(dir.path().join("ui.db")).unwrap();
+        crate::persistence::workspaces::load_all(&db).unwrap()
+    };
+    let core = test_core(dir.path(), Arc::default());
+    let project = json!({ "cwd": { "env": "local", "path": dir.path() } });
+    let made = core.invoke("spaces:ensureProject", project).unwrap();
+    let space = made["value"]["id"].as_str().unwrap().to_string();
+    let snapshot = json!({ "snapshots": { space.as_str(): "{}" } });
+    core.invoke("workspace:save", snapshot).unwrap();
+    core.invoke("shell:shutdown", Value::Null).unwrap();
+    drop(core);
+
+    // the list of workspaces is in the other file, and that one is broken
+    for name in ["arctri.db-wal", "arctri.db-shm"] {
+        let _ = std::fs::remove_file(dir.path().join(name));
+    }
+    std::fs::write(dir.path().join("arctri.db"), "not a database ".repeat(400)).unwrap();
+    let core = test_core(dir.path(), Arc::default());
+    core.invoke("workspace:load", Value::Null).unwrap();
+    assert!(kept().contains_key(&space), "forgotten: {:?}", kept());
+}

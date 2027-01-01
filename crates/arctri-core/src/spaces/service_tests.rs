@@ -651,6 +651,31 @@ fn closing_keeps_the_checkout_and_it_opens_again() {
 }
 
 #[test]
+fn opening_a_folder_again_shows_its_workspace() {
+    let t = setup();
+    let a = t.project();
+    std::fs::create_dir(t.dir.join("sub")).unwrap();
+    assert_eq!(t.svc.open_workspace(&t.cwd).unwrap().id, a.id);
+    // a folder inside the repository belongs to the repository's workspace
+    let below = local(&t.dir.join("sub"));
+    assert_eq!(t.svc.open_workspace(&below).unwrap().id, a.id);
+    // Duplicate still makes a second one, and opening then shows the first
+    let b = t.svc.duplicate(&a.id).unwrap();
+    assert_eq!(t.svc.open_workspace(&t.cwd).unwrap().id, a.id);
+    assert_eq!(t.svc.list().len(), 2);
+    t.svc.close_space(&a.id).unwrap();
+    assert_eq!(t.svc.open_workspace(&t.cwd).unwrap().id, b.id);
+    // a workspace around the folder is not the folder's: one for a home folder must not take every project
+    let outside = tempfile::tempdir().unwrap();
+    let around = local(&outside.path().canonicalize().unwrap());
+    std::fs::create_dir(outside.path().join("inner")).unwrap();
+    let parent = t.svc.open_workspace(&around).unwrap();
+    let inner = local(&outside.path().canonicalize().unwrap().join("inner"));
+    let child = t.svc.open_workspace(&inner).unwrap();
+    assert_ne!(child.id, parent.id);
+}
+
+#[test]
 fn the_same_folder_can_be_several_workspaces() {
     let t = setup();
     let a = t.project();
@@ -679,13 +704,35 @@ fn restore_brings_back_an_agents_worktree_and_forgets_missing_folders() {
     let again = SpaceService::new(Box::new(t.fake.clone()), Waits::default());
     assert!(again.get(&a.id).unwrap().session_ids.is_empty());
     let before = t.fake.w().created.len();
-    again.restore(&HashSet::new());
+    again.restore(&HashSet::new(), &HashSet::new());
     assert!(again.get(&b.id).is_none());
     assert_eq!(again.get(&a.id).unwrap().session_ids.len(), 1);
     let w = t.fake.w();
     assert_eq!(w.created.len(), before + 1);
     let options = &w.created[before].agent.as_ref().unwrap().options;
     assert_eq!(options.resume.as_deref(), Some("last"));
+}
+
+/// The window reopens the tabs it saved; an agent started here as well would be a second one in the same folder.
+#[test]
+fn restore_starts_no_agent_where_the_window_has_saved_tabs() {
+    let t = setup();
+    let a = t.named("kept", Some("boss")).unwrap();
+    let again = SpaceService::new(Box::new(t.fake.clone()), Waits::default());
+    let before = t.fake.w().created.len();
+    again.restore(&HashSet::new(), &HashSet::from([a.id.clone()]));
+    assert_eq!(t.fake.w().created.len(), before);
+    assert!(again.get(&a.id).unwrap().session_ids.is_empty());
+}
+
+#[test]
+fn a_deleted_folder_gets_no_workspace() {
+    let t = setup();
+    let a = t.named("merged", Some("boss")).unwrap();
+    let gone = a.path.clone();
+    t.svc.remove(&a.id, true, None).unwrap();
+    assert!(t.svc.ensure_project(&gone).is_err());
+    assert!(t.svc.list().iter().all(|s| s.path.path() != gone.path()));
 }
 
 // --- worktree.test.ts
