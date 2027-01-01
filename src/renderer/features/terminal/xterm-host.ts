@@ -24,6 +24,7 @@ import { inputRegion, isBannerMediaToken, numberOf, placeholdersIn, reconcile, t
 import { insertAttachments } from '../agents/insert';
 import { refreshChanges } from '../agents/useChanges';
 import { BlockTracker } from './block-tracker';
+import { pauseSelectionWithRendering } from './pause-selection';
 import { promptColumns } from './prompt-cols';
 import { ThaiInputTracker } from './thai-input';
 import { registerXtversion } from './xtversion';
@@ -58,6 +59,8 @@ export class TerminalHost {
   private fit = new FitAddon();
   private thaiInput = new ThaiInputTracker();
   private webgl: WebglAddon | undefined;
+  /** How often xterm has drawn rows. Only for tests: a terminal in the background must not be drawn. */
+  renders = 0;
   private resizeTimer: ReturnType<typeof setTimeout> | undefined;
   private unsubData: () => void;
   private observer: ResizeObserver;
@@ -202,6 +205,7 @@ export class TerminalHost {
       this.term.write(chunk, () => api.sessions.ack(info.id, chunk.length));
     });
 
+    this.term.onRender(() => this.renders++);
     this.observer = new ResizeObserver(() => this.scheduleFit());
     this.observer.observe(this.element);
   }
@@ -242,6 +246,7 @@ export class TerminalHost {
     if (moved) requestAnimationFrame(() => requestAnimationFrame(() => { this.fitNow(); this.repaint(); }));
     if (!this.term.element) {
       this.term.open(this.element);
+      pauseSelectionWithRendering(this.term);
       this.enableWebgl();
       this.redrawWhenFontsReady();
     }
@@ -299,6 +304,9 @@ export class TerminalHost {
   setActive(active: boolean): void {
     clearTimeout(this.idleTimer);
     this.active = active;
+    // A tab in the background is not drawn at all. Hidden by `visibility` alone, xterm keeps painting it (with the DOM
+    // renderer once the WebGL context is gone), which costs most of the CPU. The box keeps its size, so fitting still works.
+    this.element.style.contentVisibility = active ? '' : 'hidden';
     if (active) {
       this.webglRetries = 0;
       this.enableWebgl();

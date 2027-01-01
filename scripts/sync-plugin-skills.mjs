@@ -1,7 +1,7 @@
 // Writes the guides of resources/bin into the SKILL.md files of the Claude Code plugin, so a slash command carries its
 // instructions itself: the model answers in one turn, with no `arctri __internal skill` call (and its permission prompt) first.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +26,8 @@ export function bundleVersion() {
   const h = createHash('sha256');
   for (const n of [...skillNames].sort()) h.update(n).update(readFileSync(skillPath(n)));
   h.update(readFileSync(marketJson));
+  const hooks = join(root, 'resources/plugin-marketplace/plugin/hooks');
+  for (const n of readdirSync(hooks).sort()) h.update(n).update(readFileSync(join(hooks, n)));
   return `${pkg}+${h.digest('hex').slice(0, 8)}`;
 }
 export const frontmatterOf = (text) => text.match(/^---\n[\s\S]*?\n---/)[0];

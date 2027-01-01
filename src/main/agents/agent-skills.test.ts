@@ -55,7 +55,8 @@ describe('Arctri skills for Codex and Antigravity', () => {
   });
 });
 
-describe('the automatic step', () => {
+// No agent is looked for on Windows (its tabs have no `arctri` command), so there is no automatic step to test there.
+describe.skipIf(process.platform === 'win32')('the automatic step', () => {
   function setup(found: { codex?: boolean; agy?: boolean }) {
     const home = tmp();
     const mk = join(home, 'mk');

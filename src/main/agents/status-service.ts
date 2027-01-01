@@ -1,10 +1,12 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterUserInput, reduceStatus, type UserInputKind } from '@shared/agents/status-rules';
+import { summarize, withTeam, type TeamSummary } from '@shared/agents/team-status';
 import { REPORT_TO_STATE, type AgentReport } from '@shared/osc/protocol';
 import type { AgentId } from '@shared/types/agent';
 import type { AgentState, AgentStatus, AgentStatusEvent, StatusReason } from '@shared/types/agent-status';
 import type { SessionId } from '@shared/types/session';
+import type { TeamMember, TeamTaskEvent } from '@shared/types/team';
 import { TranscriptModelWatch } from './status/model-watch';
 import { cleanModel } from './status/parse';
 import { EventSpool, type EventMeta } from './status/spool';
@@ -24,8 +26,16 @@ export interface StatusServiceDeps {
   onActivity?: (id: SessionId, activity: string | null) => void;
   /** Conversation title reported by the agent; null when cleared (e.g. /clear). */
   onTopic?: (id: SessionId, topic: string | null) => void;
-  /** A subagent of the agent in a tab started or stopped (its hooks); the agent's own state is not touched. */
+  /** A subagent or teammate of the agent in a tab did something (its hooks); the agent's own state is not touched. */
   onSubagent?: (id: SessionId, s: NonNullable<AgentStatusEvent['subagent']>) => void;
+  /** The task list of the team of the agent in a tab changed. */
+  onTask?: (id: SessionId, task: TeamTaskEvent) => void;
+  /** The agent ended a turn and said which of its subagents still run. */
+  onRunning?: (id: SessionId, ids: string[]) => void;
+  /** The person pressed Esc or Ctrl+C while a member of the team was asking: the request is gone. */
+  onInterrupt?: (id: SessionId) => void;
+  /** How long a team that has just gone quiet still counts as busy (tests shorten it). */
+  settleMs?: number;
   /** Where to read a transcript the agent named (a path as the agent sees it); null when it cannot be reached from here. */
   transcriptFile?: (id: SessionId, agentPath: string) => string | null;
   onChanged: (status: AgentStatus | null, id: SessionId) => void;
@@ -42,11 +52,19 @@ const ACTIVE = new Set<AgentState>(['working', 'needs-approval', 'waiting']);
 
 export const NO_EVENTS_MS = 20_000;
 
+/** A teammate that goes idle wakes its lead a moment later: the tab is not called finished in between. */
+export const SETTLE_MS = 3000;
+
 /** How long after an agent's own report the PostToolUse of the call that made it is still ignored. */
 const REPORT_HOLD_MS = 3000;
 
 export class AgentStatusService {
+  /** What each tab shows. */
   private status = new Map<SessionId, AgentStatus>();
+  /** What the agent of each tab says about itself, before its team is taken into account. */
+  private own = new Map<SessionId, AgentStatus>();
+  private teams = new Map<SessionId, TeamSummary>();
+  private settling = new Map<SessionId, ReturnType<typeof setTimeout>>();
   private spools = new Map<SessionId, EventSpool>();
   private readonly now: () => number;
 
@@ -122,18 +140,25 @@ export class AgentStatusService {
   }
 
   apply(raw: AgentStatusEvent, meta: EventMeta = {}): void {
-    const { activity, topic, transcriptPath, subagent, ...ev } = raw; // the activity, topic, transcript and subagent go elsewhere, not into the status
+    const { activity, topic, transcriptPath, subagent, task, running, ...ev } = raw; // the activity, topic, transcript and team news go elsewhere, not into the status
     if (ev.source !== 'pty' && this.deps.acceptsEvents && !this.deps.acceptsEvents(ev.sessionId)) {
       this.deps.log?.('agent event ignored: no agent runs in this tab', { id: ev.sessionId, event: ev.detail?.event });
       return;
     }
+    if (task) this.deps.onTask?.(ev.sessionId, task);
+    if (running) this.deps.onRunning?.(ev.sessionId, running);
     if (subagent) {
       this.deps.onSubagent?.(ev.sessionId, subagent);
       return;
     }
+    if (ev.detail?.event === 'TaskCreated') return;
     // Claude sends a "needs permission" notification for an AskUserQuestion several seconds after the question is on screen;
     // the question is already shown as waiting, and it is not an approval.
-    const cur = this.status.get(ev.sessionId);
+    const cur = this.own.get(ev.sessionId);
+    const team = this.teams.get(ev.sessionId);
+    // Claude also sends a notification for what a member asks (without saying which): the member's own request already shows it.
+    // And a lead that sits idle while its team works has not gone back to `ready`.
+    if (ev.detail?.event === 'Notification' && ((ev.state === 'needs-approval' && team?.asking) || (ev.state === 'ready' && team?.busy))) return;
     // The agent said blocked / done / idle with a tool call, and Claude's PostToolUse for that very call arrives right after:
     // it only says the call returned, so it must not undo what the agent just said.
     if (
@@ -163,16 +188,57 @@ export class AgentStatusService {
     }
     if (topic !== undefined) this.deps.onTopic?.(ev.sessionId, topic);
     if (ev.state === 'exited') this.stopTranscript(ev.sessionId);
-    const next = reduceStatus(this.status.get(ev.sessionId), ev, this.watching(ev.sessionId));
-    if (next === this.status.get(ev.sessionId)) return;
+    const next = reduceStatus(cur, ev, this.watching(ev.sessionId));
+    if (next === cur) return;
     // the tool's label lasts as long as the tool call; after it (and when the agent stops) the tab goes back to the session's name
     const toolDone = ev.detail?.event === 'PostToolUse' || ev.detail?.event === 'PostToolUseFailure';
     if (ACTIVE.has(next.state) && !toolDone) {
       if (activity) this.deps.onActivity?.(ev.sessionId, activity);
     } else this.deps.onActivity?.(ev.sessionId, null);
-    this.status.set(ev.sessionId, next);
+    this.own.set(ev.sessionId, next);
     this.deps.log?.('agent status', { id: ev.sessionId, state: next.state, source: next.source, event: ev.detail?.event, ...meta });
-    this.deps.onChanged(next, ev.sessionId);
+    this.publish(ev.sessionId);
+  }
+
+  /** Puts the agent's own status and its team together and tells what the tab shows now, when that changed. */
+  private publish(id: SessionId): void {
+    const own = this.own.get(id);
+    if (!own) return;
+    const prev = this.status.get(id);
+    const next = withTeam(own, this.teams.get(id), prev, this.watching(id), this.now());
+    if (prev && next !== own && next.state === prev.state && next.since === prev.since && next.unread === prev.unread && next.model === prev.model && next.message === prev.message) return;
+    this.status.set(id, next);
+    this.deps.onChanged(next, id);
+  }
+
+  /** The members of the team of the agent in a tab, as they are now. */
+  setTeam(id: SessionId, members: readonly TeamMember[]): void {
+    const next = summarize(members);
+    const was = this.teams.get(id);
+    this.cancelSettle(id);
+    if (was?.busy && !next.busy && !next.asking) {
+      const t = setTimeout(() => {
+        this.settling.delete(id);
+        this.teams.set(id, next);
+        this.publish(id);
+      }, this.deps.settleMs ?? SETTLE_MS);
+      t.unref?.();
+      this.settling.set(id, t);
+      this.teams.set(id, { busy: true });
+    } else this.teams.set(id, next);
+    this.publish(id);
+  }
+
+  private cancelSettle(id: SessionId): void {
+    const t = this.settling.get(id);
+    if (t) clearTimeout(t);
+    this.settling.delete(id);
+  }
+
+  private dropTeam(id: SessionId): void {
+    this.cancelSettle(id);
+    this.teams.delete(id);
+    this.own.delete(id);
   }
 
   private transcripts = new Map<SessionId, TranscriptModelWatch>();
@@ -213,6 +279,8 @@ export class AgentStatusService {
     const cur = this.status.get(id);
     const clean = cleanModel(model);
     if (!cur || !clean || cur.model === clean) return;
+    const own = this.own.get(id);
+    if (own) this.own.set(id, { ...own, model: clean });
     const next = { ...cur, model: clean };
     this.status.set(id, next);
     this.deps.onChanged(next, id);
@@ -228,7 +296,7 @@ export class AgentStatusService {
    * It goes through the same reducer as a hook event, so it never overrides a newer one.
    */
   report(id: SessionId, agentId: AgentId, r: AgentReport, source: 'osc-7501' | 'mcp-report'): void {
-    const cur = this.status.get(id);
+    const cur = this.own.get(id);
     this.apply({
       sessionId: id, agentId, state: REPORT_TO_STATE[r.state], timestamp: this.now(), source, confidence: 'high',
       detail: { event: `report:${r.state}` }, ...(r.message ? { message: r.message } : {}),
@@ -246,12 +314,13 @@ export class AgentStatusService {
   }
 
   userInput(id: SessionId, kind: UserInputKind): void {
-    const cur = this.status.get(id);
+    if (kind === 'interrupt' && this.status.get(id)?.member) this.deps.onInterrupt?.(id);
+    const cur = this.own.get(id);
     if (!cur) return;
     const next = afterUserInput(cur, this.now(), kind);
     if (next !== cur) {
-      this.status.set(id, next);
-      this.deps.onChanged(next, id);
+      this.own.set(id, next);
+      this.publish(id);
     }
   }
 
@@ -259,6 +328,8 @@ export class AgentStatusService {
     for (const [k, v] of this.status) {
       if ((id === 'all' || id === k) && v.unread) {
         const next = { ...v, unread: false };
+        const own = this.own.get(k);
+        if (own) this.own.set(k, { ...own, unread: false });
         this.status.set(k, next);
         this.deps.onChanged(next, k);
       }
@@ -298,6 +369,7 @@ export class AgentStatusService {
     this.spools.get(id)?.discardPending();
     this.spools.get(id)?.setFast(false);
     this.stopTranscript(id);
+    this.dropTeam(id);
     if (this.status.delete(id)) {
       this.deps.log?.('agent status cleared', { id });
       this.deps.onChanged(null, id);
@@ -339,6 +411,7 @@ export class AgentStatusService {
     this.noHooksTabs.delete(id);
     this.agentTranscripts.delete(id);
     this.stopTranscript(id);
+    this.dropTeam(id);
     if (!this.spools.has(id) && !this.status.has(id)) return;
     this.spools.get(id)?.stop();
     this.spools.delete(id);

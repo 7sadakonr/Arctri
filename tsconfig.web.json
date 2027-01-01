@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "paths": { "@shared/*": ["./src/shared/*"], "@/*": ["./src/renderer/*"] }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*", "src/preload/index.d.ts"]
+  "include": ["src/renderer/**/*", "src/shared/**/*", "src/preload/index.d.ts", "src/tauri-shim/**/*"]
 }

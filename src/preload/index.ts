@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { TeamMember, TeamTask } from '@shared/types/team';
 import type { Prefs } from '@shared/prefs';
 import type { EnvironmentRef } from '@shared/types/env';
 import type { SessionId, SessionInfo, SessionSpec } from '@shared/types/session';
 import type { RepoSpaceSettings, Space, SpaceDiffSummary, SpaceMergeResult } from '@shared/types/space';
-import type { StiliSnapshot } from '@shared/types/stili';
 import type { CompletionResponse } from '@shared/types/completion';
 import type { AgentEntry } from '@shared/types/agent';
 import type { Attachment } from '@shared/types/attachment';
@@ -219,7 +219,7 @@ const api = {
     list: (): Promise<Space[]> => ipcRenderer.invoke('spaces:list'),
     create: (fromSpaceId: string, branch?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:create', { fromSpaceId, ...(branch ? { branch } : {}) }),
     checkouts: (id: string): Promise<{ ok: true; value: Array<{ path: string; branch?: string; isMain: boolean; open: boolean; spaceId?: string }> } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:checkouts', { id }),
-    openCheckout: (id: string, path: string, name?: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path, ...(name ? { name } : {}) }),
+    openCheckout: (id: string, path: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:openCheckout', { id, path }),
     ensureProject: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:ensureProject', { cwd }),
     addWorkspace: (cwd: import('@shared/types/env').EnvPath): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:addWorkspace', { cwd }),
     duplicate: (id: string): Promise<{ ok: true; value: Space } | { ok: false; error: string }> => ipcRenderer.invoke('spaces:duplicate', { id }),
@@ -237,12 +237,6 @@ const api = {
     getSettings: (spaceId: string): Promise<{ ok: true; root: string; settings: RepoSpaceSettings } | { ok: false }> => ipcRenderer.invoke('spaces:settingsGet', { spaceId }),
     setSettings: (spaceId: string, settings: RepoSpaceSettings): Promise<{ ok: boolean }> => ipcRenderer.invoke('spaces:settingsSet', { spaceId, settings }),
     onChanged: (cb: (spaces: Space[]) => void): Unsub => subscribe('spaces:changed', cb)
-  },
-  stili: {
-    get: (): Promise<StiliSnapshot> => ipcRenderer.invoke('stili:get'),
-    /** Opens the board in the browser; false when stili is not running. */
-    openBoard: (): Promise<boolean> => ipcRenderer.invoke('stili:openBoard'),
-    onChanged: (cb: (s: StiliSnapshot) => void): Unsub => subscribe('stili:changed', cb)
   },
   gitSync: {
     status: (sessionId: SessionId): Promise<RepoSyncSnapshot | null> => ipcRenderer.invoke('git:syncStatus', { sessionId }),
@@ -268,7 +262,9 @@ const api = {
     /** `null` status: the tab no longer has one. */
     onChanged: (cb: (v: { id: SessionId; status: AgentStatus | null }) => void): Unsub => subscribe('agentStatus:changed', cb),
     /** The teammates of a Claude Code agent team led from this tab (empty when the team ended). */
-    onTeam: (cb: (v: { sessionId: SessionId; members: Array<{ id?: string; name: string; kind: string }> }) => void): Unsub => subscribe('agent:team', cb),
+    onTeam: (cb: (v: { sessionId: SessionId; members: TeamMember[] }) => void): Unsub => subscribe('agent:team', cb),
+    /** The task list of that team (empty when it has none). */
+    onTasks: (cb: (v: { sessionId: SessionId; tasks: TeamTask[] }) => void): Unsub => subscribe('agent:tasks', cb),
     /** An agent asked for a notification with the `notify` tool. */
     onNotifyRequest: (cb: (v: { sessionId: SessionId; title: string; body: string }) => void): Unsub => subscribe('agent:notify', cb)
   },

@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "src-tauri"]
+exclude = ["poc", "vendor"]
+
+# One line differs from the published crate: see vendor/README.md.
+[patch.crates-io]
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

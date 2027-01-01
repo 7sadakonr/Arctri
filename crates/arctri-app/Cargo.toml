@@ -1,0 +1,60 @@
+[package]
+name = "arctri-app"
+version = "1.0.0-beta"
+edition = "2021"
+publish = false
+
+# Takes the name `Arctri` once the Tauri shell is gone: two binaries of one name cannot share a target folder.
+[[bin]]
+name = "arctri-gpui"
+path = "src/main.rs"
+
+[dependencies]
+arctri-core = { path = "../arctri-core" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui-component = { version = "=1.2.0", features = [
+    "tree-sitter-bash", "tree-sitter-css", "tree-sitter-go", "tree-sitter-html", "tree-sitter-javascript",
+    "tree-sitter-markdown", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-sql", "tree-sitter-toml",
+    "tree-sitter-tsx", "tree-sitter-typescript", "tree-sitter-yaml",
+] }
+gpui-kit-assets = "=1.2.0"
+alacritty_terminal = "=0.26.0"
+# math and diagrams of the Markdown preview, drawn as SVG
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+ratex-types = "0.1.16"
+base64 = "0.22"
+semver = "1"
+ureq = { version = "3", default-features = false, features = ["json", "native-tls"] }
+anyhow = "1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+# the changes of a file as a patch, for gpui-component's diff view (which uses the same crate)
+similar = "2"
+
+# the PDF viewer draws with what the system has
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+objc2-pdf-kit = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Data_Pdf", "Foundation", "Storage_Streams", "Win32_System_WinRT"] }
+
+[features]
+# `ARCTRI_SHOT=<png>` saves the window after a few seconds, without the Screen Recording permission. Not for release.
+screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dev-dependencies]
+tempfile = "3"
+gpui = { version = "=0.3.0", features = ["test-support"] }

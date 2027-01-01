@@ -322,7 +322,7 @@ test('the list: a folder opened twice reads "proj", "proj 2"; the empty area has
   for (const name of [/^New workspace/, /^Hide this column/, /^Settings/]) await expect(page.getByRole('menuitem', { name })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Recent projects opens a folder that was opened before: here the one that already is a workspace is shown, not a third made
+  // Recent projects opens a folder that was opened before: one that already is a workspace is opened once more
   await page.evaluate(async (path) => {
     const w = window as unknown as { arctri: { prefs: { set(p: unknown): Promise<unknown> } }; __arctriTest: { setPrefs(p: unknown): void } };
     w.__arctriTest.setPrefs(await w.arctri.prefs.set({ recentProjects: [{ env: 'local', path, openedAt: Date.now() }] }));
@@ -330,7 +330,7 @@ test('the list: a folder opened twice reads "proj", "proj 2"; the empty area has
   await list.click({ button: 'right', position: { x: 30, y: 280 } });
   await expect(page.getByText('Recent', { exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: /^proj/ }).click();
-  await expect(rows.filter({ hasText: /proj/ })).toHaveCount(2);
+  await expect(rows.filter({ hasText: /^Pproj 3$/ })).toHaveCount(1);
 
   // Settings from the same menu
   await list.click({ button: 'right', position: { x: 30, y: 280 } });

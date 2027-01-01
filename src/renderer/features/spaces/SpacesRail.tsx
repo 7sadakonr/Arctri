@@ -1,23 +1,17 @@
-import { Bot, ChevronRight, Clock, Copy, Folder, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, SquareKanban, Trash2, X } from 'lucide-react';
+import { ChevronRight, Clock, Copy, Folder, FolderOpen, GitBranch, GitBranchPlus, GitMerge, PanelLeftClose, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { isStiliWorktree } from '@shared/stili';
 import type { Space } from '@shared/types/space';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import { kbd } from '@/lib/platform';
 import { useAgentStatus } from '@/stores/agent-status';
-import { useAgentTeams } from '@/stores/agent-teams';
-import { useLayout } from '@/stores/layout';
 import { useSessions } from '@/stores/sessions';
 import { spaceColors, spaceLabel, useSpaceNames, useSpaces } from '@/stores/spaces';
-import { useStili } from '@/stores/stili';
 import { useUi } from '@/stores/ui';
-import { openBoard, openCard, startWorker } from '../stili/actions';
-import { CardMenu } from '../stili/CardMenu';
-import { cardDetails, cardsFor, withCards } from '../stili/model';
-import { Dot } from './Dot';
 import { NewWorkspaceMenu } from './NewWorkspaceMenu';
+import { StatusDot } from './StatusDot';
+import { TeamRows } from './TeamRows';
 import { useRecentFolders } from './useRecentFolders';
 import { AgentLogo } from '../agents/AgentLogo';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from '@/components/ui/context-menu';
@@ -53,7 +47,6 @@ export function SpacesRail() {
   const infos = useSessions((s) => s.infos);
   const activeId = useSessions((s) => s.activeId);
   const status = useAgentStatus((s) => s.byId);
-  const teams = useAgentTeams((s) => s.byId);
   const width = useUi((s) => s.prefs.spacesRailWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const renaming = useSpaces((s) => s.renaming);
@@ -69,11 +62,7 @@ export function SpacesRail() {
   const toggleFold = (key: string) => setFolded((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [now, setNow] = useState(() => Date.now());
 
-  const snapshot = useStili((s) => s.snapshot);
-  const rows = useMemo(
-    () => withCards(agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), cardsFor(snapshot, spaces), status, infos),
-    [order, infos, status, sessionSpace, snapshot, spaces]
-  );
+  const rows = useMemo(() => agentRows({ order, infos, status, spaceOf: (id) => sessionSpace[id] }), [order, infos, status, sessionSpace]);
   // the clock of a working agent ticks every second, and only while one works
   const anyWorking = rows.some((r) => fiveState(r.state, r.unread) === 'working');
   useEffect(() => {
@@ -224,7 +213,7 @@ export function SpacesRail() {
           <ChevronRight size={12} className={cn('shrink-0 transition-transform', agentsOpen && 'rotate-90')} />
           <span className="text-[14px]">{t('spaces.agents')}</span>
           {!agentsOpen && rows.length > 0 && <span className="text-[12px] tabular-nums">{rows.length}</span>}
-          {!agentsOpen && rows.some((r) => fiveState(r.state, r.unread) === 'blocked') && <Dot five="blocked" />}
+          {!agentsOpen && rows.some((r) => fiveState(r.state, r.unread) === 'blocked') && <StatusDot five="blocked" />}
         </button>
         <button
           type="button"
@@ -271,7 +260,7 @@ export function SpacesRail() {
                     <span className="min-w-0 flex-1 truncate">{names.get(c.spaceId) ?? '—'}</span>
                     {folded.has(spaceFoldKey(c.spaceId)) && (
                       <>
-                        {c.allRows.some((r) => r.sessionId === activeId || fiveState(r.state, r.unread) === 'blocked') && <Dot five={c.allRows.some((r) => fiveState(r.state, r.unread) === 'blocked') ? 'blocked' : g.five} />}
+                        {c.allRows.some((r) => r.sessionId === activeId || fiveState(r.state, r.unread) === 'blocked') && <StatusDot five={c.allRows.some((r) => fiveState(r.state, r.unread) === 'blocked') ? 'blocked' : g.five} />}
                         <span className="shrink-0 tabular-nums">{c.allRows.length}</span>
                       </>
                     )}
@@ -279,16 +268,14 @@ export function SpacesRail() {
                 )}
                 {!(g.five && c.spaceId && folded.has(spaceFoldKey(c.spaceId))) && c.rows.map((r) => {
               const five = fiveState(r.state, r.unread);
-              const card = r.card;
-              const ownRow = r.sessionId.startsWith('stili:');
-              const row = (
+              return (
+                <Fragment key={r.sessionId}>
                 <button
                   type="button"
                   role="listitem"
                   data-testid="space-agent"
-                  title={card ? cardDetails(card, t(`stili.status.${card.status}` as 'stili.status.running')) : `${r.title} · ${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
-                  data-card={card?.key}
-                  onClick={() => (ownRow ? void openCard(card!, r.spaceId!) : useSessions.getState().setActive(r.sessionId))}
+                  title={`${r.title} · ${r.agent} · ${t(`spaces.five.${five}` as 'spaces.five.idle')}${r.message ? ` · ${r.message}` : ''}`}
+                  onClick={() => useSessions.getState().setActive(r.sessionId)}
                   className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left hover:bg-hover', g.five ? 'pl-[26px]' : 'pl-2.5', r.sessionId === activeId && 'bg-hover')}
                 >
                   <AgentLogo agent={r.agentId} size={14} />
@@ -297,33 +284,10 @@ export function SpacesRail() {
                     {!g.five && r.spaceId && <span className="block truncate text-[11px] text-fg-muted">{names.get(r.spaceId) ?? '—'}</span>}
                     {r.message && <span data-testid="agent-message" className="block truncate text-[11px] text-fg-muted">{r.message}</span>}
                   </span>
-                  {(card || infos[r.sessionId]?.runningAgent?.stili) && (
-                    <span className="shrink-0 rounded border border-border px-1 text-[11px] text-fg-muted">{card?.key ?? 'stili'}</span>
-                  )}
-                  {five === 'working' && r.turnSince > 0 && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.turnSince)}</span>}
-                  <Dot five={five} />
+                  {five === 'working' && <span data-testid="agent-elapsed" className="shrink-0 text-[12px] tabular-nums text-fg-muted">{formatElapsed(now - r.turnSince)}</span>}
+                  <StatusDot five={five} />
                 </button>
-              );
-              return (
-                <Fragment key={r.sessionId}>
-                {card ? <CardMenu card={card} spaceId={r.spaceId!}>{row}</CardMenu> : row}
-                {(card ? [] : (teams[r.sessionId] ?? [])).map((m) => (
-                  <button
-                    key={`${r.sessionId}:${m.id ?? m.name}`}
-                    type="button"
-                    role="listitem"
-                    data-testid="agent-teammate"
-                    title={m.kind ? `${m.name} · ${m.kind}` : m.name}
-                    onClick={() => {
-                      useSessions.getState().setActive(r.sessionId); // brings its Space (and the lead's tab) to the front first
-                      if (m.id) useLayout.getState().openTranscript({ sessionId: r.sessionId, agentId: m.id, title: m.name });
-                    }}
-                    className={cn('flex w-full items-center gap-2 rounded-lg py-1 pr-2.5 text-left text-[12px] text-fg-muted hover:bg-hover', g.five ? 'pl-12' : 'pl-7')}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{m.name}</span>
-                    {m.kind && <span className="shrink-0">{m.kind}</span>}
-                  </button>
-                ))}
+                <TeamRows sessionId={r.sessionId} indent={!!g.five} />
                 </Fragment>
               );
             })}
@@ -352,9 +316,6 @@ function SpaceRow({ space, depth, color, five, active, tabStop, renaming, onRena
   const label = spaceLabel(space, useSpaces((s) => s.where[space.id]));
   const shown = useSpaceNames().get(space.id) ?? label.name;
   const git = space.kind === 'worktree' || !!label.branch;
-  // stili owns its worktrees: it commits, merges and removes them itself
-  const ofStili = isStiliWorktree(space.path.path);
-  const stili = useStili((s) => s.snapshot.state !== 'absent') && git && space.path.env === 'local';
   const rowRef = useRef<HTMLDivElement>(null);
   const wasRenaming = useRef(false);
   useEffect(() => {
@@ -399,7 +360,7 @@ function SpaceRow({ space, depth, color, five, active, tabStop, renaming, onRena
             )}
             {space.state === 'failed' && <span className="block truncate text-[12px] text-danger" title={space.error}>{t('spaces.failedShort')}</span>}
           </span>
-          {five && <Dot five={five} />}
+          {five && <StatusDot five={five} />}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent onCloseAutoFocus={(e) => e.preventDefault()}>
@@ -415,21 +376,12 @@ function SpaceRow({ space, depth, color, five, active, tabStop, renaming, onRena
             <ContextMenuItem onSelect={() => setTimeout(() => openWorktreeOf(space), 0)}><GitBranch size={14} className="text-fg-muted" /> {t('spaces.menu.openWorktree')}</ContextMenuItem>
           </>
         )}
-        {stili && (
-          <>
-            <ContextMenuSeparator />
-            {!ofStili && (
-              <ContextMenuItem onSelect={() => void startWorker(space)}><Bot size={14} className="text-fg-muted" /> {t('stili.menu.worker')}</ContextMenuItem>
-            )}
-            <ContextMenuItem onSelect={() => void openBoard(space)}><SquareKanban size={14} className="text-fg-muted" /> {t('stili.openBoard')}</ContextMenuItem>
-          </>
-        )}
         <ContextMenuSeparator />
-        {!ofStili && space.kind === 'worktree' && space.state === 'ready' && space.baseBranch && (
+        {space.kind === 'worktree' && space.state === 'ready' && space.baseBranch && (
           <ContextMenuItem onSelect={() => void mergeSpace(space)}><GitMerge size={14} className="text-fg-muted" /> {t('spaces.menu.merge', { branch: space.baseBranch })}</ContextMenuItem>
         )}
         <ContextMenuItem onSelect={() => void closeSpaceOnly(space)}><X size={14} className="text-fg-muted" /> {t('spaces.menu.close')}</ContextMenuItem>
-        {!ofStili && space.kind === 'worktree' && (
+        {space.kind === 'worktree' && (
           <ContextMenuItem className="text-danger" onSelect={() => void discardSpace(space)}><Trash2 size={14} /> {t('spaces.discard')}</ContextMenuItem>
         )}
       </ContextMenuContent>

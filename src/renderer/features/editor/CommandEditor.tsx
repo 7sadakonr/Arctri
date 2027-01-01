@@ -154,6 +154,9 @@ export function CommandEditor({ sessionId, focused }: { sessionId: string; focus
   const submit = async () => {
     const command = text.replace(/\s+$/, '');
     if (!command.trim()) return;
+    // a completion still on its way belongs to the line being sent: it must not open over the empty input
+    clearTimeout(timer.current);
+    latest.current = ++requestSeq;
     const res = await api.sessions.submit(sessionId, command);
     if (res.ok) {
       setText('');

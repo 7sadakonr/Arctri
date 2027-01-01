@@ -43,6 +43,10 @@ Then:
 4. A separate worktree: look at it with `arctri worktree ID` and `arctri diff ID [--full]`, bring it back with `arctri merge ID` (it refuses with uncommitted work and stops on conflicts), or drop it with `arctri discard ID [--force]`. `arctri worktrees` lists them. Options for `--worktree`: `--name N`, `--base BRANCH`.
 5. `arctri agents` lists the agents of this workspace and which ones you started.
 
+Your own subagents and agent team need none of this: Arctri shows each member with its state, and the team's task list, under your tab. Use them for reading and reviewing; use `--worktree` when several parts of the code are edited at once.
+
+The person may have set a check for this project (Settings): a teammate's task can then only be completed when that command passes.
+
 Agents you start cannot start agents of their own, and only a limited number can be open. Without the `arctri` command (WSL, Windows) the same things are the MCP tools `agent_spawn`, `space_create`, `agent_wait`, `agent_read`, `agent_send`, `agent_close`, `space_status`, `space_diff`, `space_merge`, `space_delete`, `space_list`.
 
 The person can also ask for this with `/arctri:spawn TASK`, `/arctri:worktree TASK` and `/arctri:merge`; `/arctri:help` lists everything.

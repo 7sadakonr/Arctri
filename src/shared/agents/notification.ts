@@ -10,7 +10,9 @@ export type NotifyKind = AgentStatus['state'] | 'hint' | 'error';
 export function notificationFor(next: AgentStatus): { key: string; kind: NotifyKind } | null {
   if (!next.unread) return null;
   if (next.state === 'needs-approval' || next.state === 'waiting' || next.state === 'finished') {
-    return { key: `${next.state}@${next.since}`, kind: next.state };
+    // a member's request is named by the member and when it asked, so that one already announced stays announced when it comes back to the front
+    const key = next.member ? `member:${next.member.id}@${next.member.askedAt}` : `${next.state}@${next.since}`;
+    return { key, kind: next.state };
   }
   if (next.state === 'exited' && (next.detail?.exitCode ?? 0) !== 0) return { key: `error@${next.since}`, kind: 'error' };
   if (next.state === 'unknown' && next.source === 'terminal-signal') return { key: `hint@${next.timestamp}`, kind: 'hint' };
@@ -20,14 +22,15 @@ export function notificationFor(next: AgentStatus): { key: string; kind: NotifyK
 /** Which of the app's two own sounds an event gets: a finished turn is good news, everything else wants the user. */
 export const soundFor = (kind: NotifyKind): 'done' | 'attention' => (kind === 'finished' ? 'done' : 'attention');
 
-/** Remembers the last event announced per tab. Reloading the window or hydrating the store never goes through it. */
+/** Remembers the events announced per tab. Reloading the window or hydrating the store never goes through it. */
 export class NotificationLedger {
-  private last = new Map<string, string>();
+  private last = new Map<string, string[]>();
 
   /** True the first time this event is seen for the tab. */
   claim(sessionId: string, key: string): boolean {
-    if (this.last.get(sessionId) === key) return false;
-    this.last.set(sessionId, key);
+    const seen = this.last.get(sessionId) ?? [];
+    if (seen.includes(key)) return false;
+    this.last.set(sessionId, [...seen.slice(-19), key]);
     return true;
   }
 

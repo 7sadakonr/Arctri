@@ -1,0 +1,6 @@
+{
+  "tab.moveToNewWindow": "Move to New Window",
+  "tab.moveToMain": "Move to Main Window",
+  "windows.closeBusy": "Closing this window ends what is running in its tabs. Close it?",
+  "windows.unsaved": "Save the file before moving its tab to another window."
+}

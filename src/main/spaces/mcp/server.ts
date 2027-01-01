@@ -98,6 +98,11 @@ export class SpaceMcpServer {
   /** `POST /cli/<tool>`: the `arctri` command. A form in, plain text out (200, or 422 with the reason), through the same tools as MCP. */
   private async cli(res: import('node:http').ServerResponse, caller: string, name: string, req: IncomingMessage): Promise<void> {
     const text = (code: number, body: string) => void res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }).end(`${body}\n`);
+    // the plugin's own hook asks for it: not a tool an agent is offered
+    if (name === 'task_gate') {
+      const dir = new URLSearchParams(await readBody(req).catch(() => '')).get('dir') ?? '';
+      return void res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(this.deps.taskGate?.(caller, dir) ?? '');
+    }
     if (name !== 'whoami' && !TOOL_NAMES.includes(name)) return text(404, `Unknown command ${name}`);
     try {
       const params = Object.fromEntries(new URLSearchParams(await readBody(req)));

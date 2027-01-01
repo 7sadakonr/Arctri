@@ -15,6 +15,8 @@ export interface ToolDeps {
   report?: (sessionId: string, report: AgentReport) => boolean;
   /** The caller asks for a desktop notification; false when it was held back (too often, no such tab). */
   notify?: (sessionId: string, title: string, body: string) => boolean;
+  /** The command the person set to check a teammate's task in the folder it works in; empty when there is none. */
+  taskGate?: (sessionId: string, dir: string) => string;
 }
 
 const id = z.string().min(1).max(100);

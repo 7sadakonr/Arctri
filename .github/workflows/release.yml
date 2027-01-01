@@ -51,6 +51,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Name of this version's release folder
+        shell: bash
+        run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
       - run: npm ci
       - run: node node_modules/electron/install.js
       # Signing is switched on by the repository variable SIGN_WINDOWS=true (Azure Artifact Signing: secrets AZURE_TENANT_ID,
@@ -71,17 +74,16 @@ jobs:
       - name: Verify the signature (publisher, timestamp)
         if: vars.SIGN_WINDOWS == 'true'
         shell: pwsh
-        run: node scripts/verify-signing.mjs win (Get-ChildItem release/Arctri-Setup-*.exe).FullName --publisher "${{ vars.WIN_PUBLISHER }}"
-      - run: node scripts/smoke-installed.mjs --install (Get-ChildItem release/Arctri-Setup-*.exe).FullName
+        run: node scripts/verify-signing.mjs win (Get-ChildItem release/v${{ env.VERSION }}/Arctri-Setup-*.exe).FullName --publisher "${{ vars.WIN_PUBLISHER }}"
+      - run: node scripts/smoke-installed.mjs --install (Get-ChildItem release/v${{ env.VERSION }}/Arctri-Setup-*.exe).FullName
         shell: pwsh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
           path: |
-            release/Arctri-Setup-*.exe
-            release/Arctri-Setup-*.exe.blockmap
-            release/*.yml
-            !release/builder-*.yml
+            release/v${{ env.VERSION }}/Arctri-Setup-*.exe
+            release/v${{ env.VERSION }}/Arctri-Setup-*.exe.blockmap
+            release/v${{ env.VERSION }}/*.yml
 
   macos:
     needs: verify
@@ -92,6 +94,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Name of this version's release folder
+        shell: bash
+        run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
       - run: npm ci
       - run: node node_modules/electron/install.js
       # Developer ID signing and notarization are switched on by the repository variable SIGN_MACOS=true (secrets CSC_LINK,
@@ -113,9 +118,9 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       - name: Verify signature, hardened runtime and notarization
         if: vars.SIGN_MACOS == 'true'
-        run: node scripts/verify-signing.mjs mac release/mac-arm64/Arctri.app release/mac/Arctri.app
+        run: node scripts/verify-signing.mjs mac release/.build/mac-arm64/Arctri.app release/.build/mac/Arctri.app
       - run: node scripts/smoke-installed.mjs
-      # The double-click installer, one dmg per architecture. One at a time: both are assembled in release/Install Arctri.app.
+      # The double-click installer, one dmg per architecture. One at a time: both are assembled in release/.build/Install Arctri.app.
       - name: Build the macOS installer
         run: |
           node scripts/build-mac-installer.mjs --arch arm64
@@ -124,11 +129,10 @@ jobs:
         with:
           name: macos
           path: |
-            release/Arctri-*.dmg
-            release/Arctri-*.zip
-            release/Arctri-*.blockmap
-            release/*.yml
-            !release/builder-*.yml
+            release/v${{ env.VERSION }}/Arctri-*.dmg
+            release/v${{ env.VERSION }}/Arctri-*.zip
+            release/v${{ env.VERSION }}/Arctri-*.blockmap
+            release/v${{ env.VERSION }}/*.yml
 
   publish:
     needs: [windows, macos]

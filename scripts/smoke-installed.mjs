@@ -12,10 +12,10 @@ const installIdx = args.indexOf('--install');
 // the unpacked build of this platform (electron-builder --dir, or the app inside a dmg/zip build)
 const defaultExe =
   process.platform === 'darwin'
-    ? ['release/mac-arm64', 'release/mac'].map((d) => `${d}/Arctri.app/Contents/MacOS/Arctri`).find((p) => existsSync(p)) ??
-      'release/mac-arm64/Arctri.app/Contents/MacOS/Arctri'
-    : 'release/win-unpacked/Arctri.exe';
-let exe = args.find((a) => !a.startsWith('--') && a !== args[installIdx + 1]) ?? defaultExe;
+    ? ['release/.build/mac-arm64', 'release/.build/mac'].map((d) => `${d}/Arctri.app/Contents/MacOS/Arctri`).find((p) => existsSync(p)) ??
+      'release/.build/mac-arm64/Arctri.app/Contents/MacOS/Arctri'
+    : 'release/.build/win-unpacked/Arctri.exe';
+let exe = args.find((a) => !a.startsWith('--') && !(installIdx >= 0 && a === args[installIdx + 1])) ?? defaultExe;
 let installDir;
 
 if (installIdx >= 0) {

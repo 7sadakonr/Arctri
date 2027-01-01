@@ -170,7 +170,10 @@ case "$cmd" in
           [ -n "$id" ] || die "usage: arctri discard ID [--force]"
           if [ -n "$force" ]; then post space_delete "id=$id" "force=true"; else post space_delete "id=$id"; fi ;;
   skill)  skill_cmd "$1" ;;
-  __internal) [ "$1" = skill ] || die "unknown command"
+  __internal)
+          # what the check before a task is completed should run (nothing when none is set)
+          [ "$1" = task-gate ] && { post task_gate "dir=${2:-$PWD}"; exit 0; }
+          [ "$1" = skill ] || die "unknown command"
           case "$2" in
             '') cat "$here/guide.md" ;;
             spawn|worktree|merge|help) cat "$here/guide-$2.md" ;;

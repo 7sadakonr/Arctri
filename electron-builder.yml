@@ -2,7 +2,7 @@ appId: dev.arctri.app
 productName: Arctri
 copyright: Copyright (c) Arctri contributors
 directories:
-  output: release
+  output: release/.build
   buildResources: build
 files:
   - out/**

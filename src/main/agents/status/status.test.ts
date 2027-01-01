@@ -672,3 +672,54 @@ describe('Antigravity title callback (automatic status, model, topic)', () => {
     });
   });
 });
+
+describe('a team in the status of a tab', () => {
+  const hook = (payload: object) => ({ ...parseEnvelope(env('claude', payload), 'n1', b)!, sessionId: 'a' });
+  const make = () => {
+    const seen: string[] = [];
+    const svc = new AgentStatusService({
+      root: mkdtempSync(join(tmpdir(), 'arctri-team-')), windowFocused: () => false, settleMs: 0,
+      onChanged: (s) => s && seen.push(`${s.state}${s.member ? `:${s.member.name}` : ''}`)
+    });
+    return { svc, seen, state: () => svc.list()[0]!.state };
+  };
+
+  it('what happens inside a member is the member\'s news only', () => {
+    const e = parseEnvelope(env('claude', { hook_event_name: 'PermissionRequest', agent_id: 'agamma-96f9', agent_type: 'gamma', tool_name: 'Bash', transcript_path: '/h/x.jsonl' }), 'n1', b)!;
+    expect(e.subagent).toEqual({ phase: 'needs-approval', id: 'agamma-96f9', type: 'gamma', tool: 'Bash' });
+    expect(e.transcriptPath).toBeUndefined();
+    expect(parseEnvelope(env('claude', { hook_event_name: 'TeammateIdle', agent_id: 'agamma-96f9', agent_type: 'gamma', teammate_name: 'gamma' }), 'n1', b)!.subagent?.phase).toBe('idle');
+  });
+
+  it('task changes are read from the task events and from TaskUpdate', () => {
+    expect(hook({ hook_event_name: 'TaskCreated', task_id: '1', task_subject: 'read\na' }).task).toEqual({ op: 'created', id: '1', subject: 'read a' });
+    // TaskCompleted is only the attempt (a check may send it back): a task is done when the TaskUpdate went through
+    expect(parseEnvelope(env('claude', { hook_event_name: 'TaskCompleted', agent_id: 'aa-1', task_id: '1', teammate_name: 'alpha' }), 'n1', b)?.task).toBeUndefined();
+    expect(parseEnvelope(env('claude', { hook_event_name: 'PostToolUse', tool_name: 'TaskUpdate', tool_input: { taskId: '1', status: 'completed' }, tool_response: { success: false } }), 'n1', b)?.task).toBeUndefined();
+    expect(hook({ hook_event_name: 'PostToolUse', tool_name: 'TaskUpdate', tool_input: { taskId: '2', status: 'in_progress', owner: 'beta' } }).task)
+      .toEqual({ op: 'update', id: '2', status: 'in_progress', owner: 'beta' });
+    expect(hook({ hook_event_name: 'Stop', background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }, { id: 't9', type: 'teammate', status: 'running' }] }).running).toEqual(['a1']);
+  });
+
+  it('the notification that follows a member\'s request is not the agent\'s own', () => {
+    const { svc, state } = make();
+    svc.apply(hook({ hook_event_name: 'Stop' }));
+    svc.setTeam('a', [{ id: 'g', name: 'gamma', kind: '', state: 'needs-approval', askedAt: 1 }]);
+    svc.apply(hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }));
+    expect(state()).toBe('needs-approval');
+    svc.setTeam('a', [{ id: 'g', name: 'gamma', kind: '', state: 'working' }]);
+    expect(state()).toBe('working');
+  });
+
+  it('is finished once, when the whole team is', async () => {
+    const { svc, seen } = make();
+    svc.apply(hook({ hook_event_name: 'UserPromptSubmit' }));
+    svc.setTeam('a', [{ name: 'alpha', kind: '', state: 'working' }]);
+    svc.apply(hook({ hook_event_name: 'Stop' }));
+    svc.apply(hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt' }));
+    svc.setTeam('a', [{ name: 'alpha', kind: '', state: 'idle' }]);
+    expect(seen).not.toContain('finished');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(seen.filter((s) => s === 'finished')).toHaveLength(1);
+  });
+});

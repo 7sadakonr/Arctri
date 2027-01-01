@@ -1,0 +1,32 @@
+[package]
+name = "arctri-gpui-poc"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+alacritty_terminal = "=0.26.0"
+arctri-pty-poc = { path = "../core" }
+anyhow = "1"
+futures = "0.3"
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[features]
+# Compiles the Metal shaders at launch, for a Mac whose Xcode lacks the Metal Toolchain
+# (`xcodebuild -downloadComponent MetalToolchain`). Leave it off when measuring.
+runtime-shaders = ["gpui_platform/runtime_shaders"]
+# `ARCTRI_SHOT=<png>` saves the window after 3 seconds, without the Screen Recording permission. Not for measuring.
+screenshot = ["dep:image", "gpui/test-support", "gpui_platform/test-support"]
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[workspace]

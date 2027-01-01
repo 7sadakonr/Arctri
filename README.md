@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/7sadakonr/Arctri/actions/workflows/ci.yml"><img src="https://github.com/7sadakonr/Arctri/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
-  <img src="https://img.shields.io/badge/version-0.7.0--beta-blue" alt="Version 0.7.0-beta" />
+  <img src="https://img.shields.io/badge/version-1.0.0--beta-blue" alt="Version 1.0.0-beta" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 and 11" />
   <img src="https://img.shields.io/badge/platform-macOS%2012%2B-000000" alt="macOS 12 and later" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
@@ -19,7 +19,7 @@
 
 Arctri is a desktop terminal for Windows and macOS built around the way developers use **Claude Code**, **OpenAI Codex CLI**, and traditional shells. It combines real PTY-backed execution with command blocks, context-aware autocomplete, project navigation, file editing, Git changes, and a contextual toolbar that appears when an AI agent is running.
 
-**Current release:** [`v0.7.0-beta`](https://github.com/7sadakonr/Arctri/releases/latest) · **Windows 10 22H2 / Windows 11 (x64)** with optional WSL2 support · **macOS 12+ (Apple Silicon and Intel)** with your own zsh or bash.
+**In development:** `1.0.0-beta`, a rewrite in Rust and Tauri (not released yet). **Current release:** [`v0.7.0-beta`](https://github.com/7sadakonr/Arctri/releases/latest) · **Windows 10 22H2 / Windows 11 (x64)** with optional WSL2 support · **macOS 12+ (Apple Silicon and Intel)** with your own zsh or bash.
 
 > [!IMPORTANT]
 > Arctri does **not** include its own AI model, API keys, or cloud inference service. It runs external AI coding CLIs installed and authenticated by the user. Their subscriptions, accounts, permissions, network requests, and usage limits are managed by their respective providers.
@@ -136,7 +136,7 @@ To build a distributable **Windows x64 installer**:
 npm run dist
 ~~~
 
-The installer is written to `release/Arctri-Setup-<version>-x64.exe`. A packaged/unpacked build can also be generated using `npm run dist:dir`. The repository's GitHub Actions CI builds and uploads an installer artifact.
+The installer is written to `release/v<version>/Arctri-Setup-<version>-x64.exe`. A packaged/unpacked build can also be generated using `npm run dist:dir`. The repository's GitHub Actions CI builds and uploads an installer artifact.
 
 > [!NOTE]
 > MVP 1 installers are **not code-signed**. Windows SmartScreen may display a warning on first launch. Download or build only from a source you trust.
@@ -184,16 +184,6 @@ First install and sign in to **Claude Code** or **Codex CLI** in the environment
 - Run `claude` or `codex` inside a shell tab.
 
 When detected, Arctri changes the lower toolbar to agent controls. Use **Ctrl+G** for Rich Input, attach or reference files, inspect changed files, and open the file panel. An agent's actual execution, prompts, and approval workflow remain in the native CLI. If an agent is not found, check its installation/PATH or set a custom executable path in Settings.
-
-#### Working with stili
-
-If you run a stili task board on the same machine, Arctri can show it beside your workspaces. This works on **macOS and Linux only**, and needs the `stili` command in your shell's PATH.
-
-- **Start a worker:** right-click a git workspace and choose **Start a stili worker** (or use the command palette). Arctri opens a terminal and runs `stili work`, which you can also type yourself. The tab gets the agent toolbar, and a restored worker tab runs `stili work` again.
-- **Cards in the Agents list:** while stili's server is running, each card that is working or waiting for you in an open project is one row, marked with its key. Point at it for the steps and subagents; everything else is on the board.
-- **Open a card:** clicking its row goes to the worker's tab if there is one. Otherwise a waiting card opens the board and a working one opens its worktree. Right-click for the worktree, the pull request and the board.
-- **stili's worktrees** (`.stili/worktrees/`) can be opened and browsed, but Arctri does not merge or delete them. Do that on the board.
-- **Read-only:** Arctri reads the board from stili's local server at `127.0.0.1` only and sends none of it anywhere. Approve requests and move cards on the board (**Open stili board**) or with the stili CLI.
 
 ### 4. Explore and edit project files
 
@@ -305,7 +295,6 @@ Arctri/
 │   │   ├── persistence/         # SQLite, preferences, session metadata
 │   │   ├── pty/                 # Workers and PTY session management
 │   │   ├── shell/               # Shell discovery and launch configuration
-│   │   ├── stili/               # Read-only view of the local stili board
 │   │   └── wsl/                 # WSL discovery and invocation
 │   ├── preload/                 # Restricted, typed renderer API
 │   ├── renderer/

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 export type SkillTarget = 'codex' | 'antigravity';
 export type SkillState = 'installed' | 'outdated' | 'missing';
@@ -59,8 +59,8 @@ export function agentSkillsState(target: SkillTarget, skills: SkillText[], bundl
   const have = ourDirs(skillsRoot(target, home));
   if (have.length === 0) return 'missing';
   const want = new Set(skills.map((s) => `${PREFIX}${s.name}`));
-  const complete = [...want].every((n) => have.some((h) => h.dir.endsWith(`/${n}`) && h.bundle === bundle));
-  return complete && have.every((h) => want.has(h.dir.split('/').pop() as string)) ? 'installed' : 'outdated';
+  const complete = [...want].every((n) => have.some((h) => basename(h.dir) === n && h.bundle === bundle));
+  return complete && have.every((h) => want.has(basename(h.dir))) ? 'installed' : 'outdated';
 }
 
 /** Writes the skills, replacing only our own folders (a same-named folder without our marker is the person's: it is skipped). Returns false when one was skipped or failed. */
@@ -83,7 +83,7 @@ export function installAgentSkills(target: SkillTarget, skills: SkillText[], bun
       writeFileSync(tmp, text);
       renameSync(tmp, join(path, 'SKILL.md'));
     }
-    for (const h of ourDirs(root)) if (!want.has(h.dir.split('/').pop() as string)) rmSync(h.dir, { recursive: true, force: true });
+    for (const h of ourDirs(root)) if (!want.has(basename(h.dir))) rmSync(h.dir, { recursive: true, force: true });
   } catch {
     return false;
   }
